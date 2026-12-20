@@ -44,3 +44,19 @@ the entry and its workspace-local YAML and JSON references before writing
 project metadata. It preserves the existing project configuration location.
 Use `--dry-run` to preview changes. For example, `--entry=../events.yaml`
 is rejected because the entry must be inside its project.
+
+## Validate, lint, and bundle
+
+- `validate` runs the workspace AsyncAPI Parser against the entry and its
+  local YAML and JSON references. Diagnostics include the document path.
+- `lint` applies the project's explicit Spectral ruleset. When there is no
+  configured ruleset, the default checks for a nonempty contract title.
+  Spectral errors fail the task.
+- `bundle` writes one self-contained YAML file at
+  `dist/contracts/asyncapi/<project>/asyncapi.yaml`. It parses the result
+  again before replacing any previous bundle.
+
+The entry and optional ruleset are relative to the contract project. Document
+references may cross project directories within the workspace. Use relative
+YAML or JSON references. The executors reject remote references, symlink paths,
+and references outside the workspace.

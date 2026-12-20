@@ -1,3 +1,19 @@
 {
-  "executors": {}
+  "executors": {
+    "validate": {
+      "implementation": "./dist/executors/validate/validate",
+      "schema": "./dist/executors/validate/schema.json",
+      "description": "Validate an AsyncAPI 3.0.0 contract and its local references."
+    },
+    "lint": {
+      "implementation": "./dist/executors/lint/lint",
+      "schema": "./dist/executors/lint/schema.json",
+      "description": "Check an AsyncAPI contract against a local Spectral ruleset."
+    },
+    "bundle": {
+      "implementation": "./dist/executors/bundle/bundle",
+      "schema": "./dist/executors/bundle/schema.json",
+      "description": "Write a validated, self-contained AsyncAPI YAML bundle."
+    }
+  }
 }

@@ -1,0 +1,7 @@
+rules:
+  contract-title:
+    description: Declare a nonempty contract title.
+    severity: error
+    given: $.info.title
+    then:
+      function: truthy

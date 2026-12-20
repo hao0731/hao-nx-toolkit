@@ -9,6 +9,7 @@ import {
   readdir,
   readlink,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -194,8 +195,12 @@ it.each(['registry', 'tarball'])(
       expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual(
         plugins.map((name) => ({ plugin: scope + name })),
       );
-      if (installation === 'tarball')
+      if (installation === 'tarball') {
         await verifyContracts(workspace, nx, local);
+        await verifyExecutors(workspace, nx);
+        await verifyBundles(workspace, nx, local);
+        await verifyMissingTools(workspace, nx);
+      }
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toEqual(
         expect.arrayContaining(['fixture', 'asyncapi-governance']),
@@ -418,4 +423,146 @@ async function verifyContracts(
     stderr: expect.stringContaining('path is in use'),
   });
   expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
+}
+
+async function verifyExecutors(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<unknown>,
+): Promise<void> {
+  const root = join(workspace, 'contracts/asyncapi/single-yaml');
+  const config = join(root, 'project.json');
+  const project = JSON.parse(await readFile(config, 'utf8'));
+  const executor = '@hao-nx-toolkit/asyncapi:';
+  project.targets = {
+    validate: { executor: executor + 'validate' },
+    lint: { executor: executor + 'lint', dependsOn: ['validate'] },
+  };
+  await writeFile(config, JSON.stringify(project));
+  const source = join(root, 'asyncapi.yaml');
+  const valid = await readFile(source, 'utf8');
+  await nx(['run', 'single-yaml:validate', '--output-style=static']);
+  const invalid = valid.replace('action: send', 'action: publish');
+  expect(invalid).not.toBe(valid);
+  await writeFile(source, invalid);
+  await expect(
+    nx(['run', 'single-yaml:validate', '--output-style=static']),
+  ).rejects.toThrow('operations.publishStatus.action');
+  expect(await readFile(source, 'utf8')).toBe(invalid);
+  await writeFile(source, valid);
+
+  await writeFile(
+    join(root, '.spectral.yaml'),
+    [
+      'rules:',
+      '  team-title:',
+      '    severity: error',
+      '    given: $.info.title',
+      '    then:',
+      '      function: pattern',
+      '      functionOptions:',
+      '        match: "^Team "',
+    ].join('\n') + '\n',
+  );
+  await nx(['run', 'single-yaml:validate', '--output-style=static']);
+  await expect(
+    nx(['run', 'single-yaml:lint', '--output-style=static']),
+  ).rejects.toThrow('team-title');
+  const complying = valid.replace('title: single-yaml', 'title: Team Status');
+  expect(complying).not.toBe(valid);
+  await writeFile(source, complying);
+  await nx(['run', 'single-yaml:lint', '--output-style=static']);
+  expect(await readFile(source, 'utf8')).toBe(complying);
+}
+
+async function verifyBundles(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<unknown>,
+  local: NodeJS.Require,
+): Promise<void> {
+  const shared = join(workspace, 'shared');
+  await mkdir(shared);
+  await writeFile(
+    join(shared, 'shared-status.json'),
+    JSON.stringify({
+      type: 'object',
+      properties: { status: { type: 'string' } },
+    }),
+  );
+  const { Parser } = local('@asyncapi/parser');
+  for (const format of ['yaml', 'json']) {
+    const name = 'modular-' + format;
+    const root = join(workspace, 'contracts/asyncapi', name);
+    const config = join(root, 'project.json');
+    const project = JSON.parse(await readFile(config, 'utf8'));
+    delete project.metadata.asyncapi.ruleset;
+    const prefix = '@hao-nx-toolkit/asyncapi:';
+    project.targets = {
+      validate: { executor: prefix + 'validate' },
+      lint: { executor: prefix + 'lint', dependsOn: ['validate'] },
+      bundle: { executor: prefix + 'bundle', dependsOn: ['lint'] },
+    };
+    await writeFile(config, JSON.stringify(project));
+    const file = join(root, 'asyncapi.' + format);
+    const original = await readFile(file, 'utf8');
+    const contract = original.replace(
+      './schemas/status.' + format,
+      '../../../shared/shared-status.json',
+    );
+    expect(contract).not.toBe(original);
+    await writeFile(file, contract);
+    const runBundle = () =>
+      nx(['run', name + ':bundle', '--output-style=static']);
+    await runBundle();
+
+    const output = join(
+      workspace,
+      'dist/contracts/asyncapi',
+      name,
+      'asyncapi.yaml',
+    );
+    const bundled = await readFile(output, 'utf8');
+    expect(bundled).not.toContain('shared-status.json');
+    const parsed = await new Parser().parse(bundled);
+    expect(parsed.document, JSON.stringify(parsed.diagnostics)).toBeDefined();
+    const [message] = parsed.document.allMessages().all();
+    expect(message.payload().properties().status.type()).toBe('string');
+    expect(await readFile(file, 'utf8')).toBe(contract);
+
+    const remote = contract.replace(
+      '../../../shared/shared-status.json',
+      'https://example.invalid/shared-status.json',
+    );
+    await writeFile(file, remote);
+    await expect(runBundle()).rejects.toThrow('Unsupported reference');
+    expect(await readFile(output, 'utf8')).toBe(bundled);
+    await writeFile(file, contract);
+  }
+}
+
+async function verifyMissingTools(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<unknown>,
+): Promise<void> {
+  const bundle = join(
+    workspace,
+    'dist/contracts/asyncapi/modular-json/asyncapi.yaml',
+  );
+  const original = await readFile(bundle, 'utf8');
+  for (const [tool, target] of [
+    ['@asyncapi/parser', 'validate'],
+    ['@stoplight/spectral-cli', 'lint'],
+    ['@asyncapi/bundler', 'bundle'],
+  ]) {
+    const directory = join(workspace, 'node_modules', tool);
+    const disabled = directory + '.disabled';
+    await rename(directory, disabled);
+    try {
+      await expect(
+        nx(['run', 'modular-json:' + target, '--output-style=static']),
+      ).rejects.toThrow('Missing ' + tool + '@');
+      expect(await readFile(bundle, 'utf8')).toBe(original);
+    } finally {
+      await rename(disabled, directory);
+    }
+  }
 }

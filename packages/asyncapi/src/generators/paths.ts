@@ -30,7 +30,10 @@ export function relativePath(value: string, label: string): string {
   return normalized;
 }
 
-export function checkLocation(tree: Tree, path: string): void {
+export function checkLocation(
+  tree: Pick<Tree, 'root' | 'isFile'>,
+  path: string,
+): void {
   const parts = path.split('/');
   for (let depth = 1; depth <= parts.length; depth++) {
     const part = parts.slice(0, depth).join('/');
