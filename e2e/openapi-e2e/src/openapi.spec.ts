@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   realpathSync,
   rmSync,
@@ -796,6 +797,158 @@ it(
     expect(
       JSON.parse(await nxSuccess('show', 'projects', '--json')).sort(),
     ).toEqual(initialGraph);
+  },
+  timeout,
+);
+
+it(
+  'refuses adoption when its planned Redocly configuration is ignored',
+  async () => {
+    const directory = 'legacy/planned-ignore';
+    const config = `${directory}/redocly.yaml`;
+    const original = JSON.stringify({ ...spec, paths: {} });
+    const ignorePath = join(workspace, '.nxignore');
+    const prior = existsSync(ignorePath) ? readFileSync(ignorePath) : undefined;
+    const args = [
+      nx,
+      'generate',
+      `${core}:adopt`,
+      '--name=legacy-planned-ignore',
+      `--directory=${directory}`,
+      '--entry=openapi.json',
+      '--no-interactive',
+    ];
+    try {
+      write(workspace, `${directory}/openapi.json`, original);
+      write(workspace, `${directory}/.gitignore`, '!redocly.yaml\n');
+      write(workspace, '.nxignore', `${prior?.toString() ?? ''}\n/${config}\n`);
+      const before = await nxSuccess('show', 'projects', '--json');
+      const rejected = await run(workspace, runtime, process.execPath, args);
+      expect(rejected.code, rejected.message).toBe(1);
+      expect(rejected.message).toMatch(/redocly.yaml.*ignored by Nx.*nxignore/);
+      expect(readdirSync(join(workspace, directory)).sort()).toEqual([
+        '.gitignore',
+        'openapi.json',
+      ]);
+      expect(
+        readFileSync(join(workspace, directory, 'openapi.json'), 'utf8'),
+      ).toBe(original);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+
+      write(workspace, `${directory}/.gitignore`, 'redocly.yaml\n');
+      write(
+        workspace,
+        '.nxignore',
+        `${prior?.toString() ?? ''}\n/${config}\n!/${config}\n`,
+      );
+      await nxSuccess(...args.slice(1));
+      expect(existsSync(join(workspace, config))).toBe(true);
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')),
+      ).toContain('legacy-planned-ignore');
+    } finally {
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+      if (prior) write(workspace, '.nxignore', prior);
+      else rmSync(ignorePath, { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'checks all proposed contract files and rejects an ignored ancestor',
+  async () => {
+    const directory = 'contracts/planned-ignore';
+    const fragment = `${directory}/paths/status.yaml`;
+    const ignorePath = join(workspace, '.nxignore');
+    const prior = existsSync(ignorePath) ? readFileSync(ignorePath) : undefined;
+    const args = [
+      nx,
+      'generate',
+      `${core}:contract`,
+      '--name=contract-planned-ignore',
+      `--directory=${directory}`,
+      '--layout=modular',
+      '--no-interactive',
+    ];
+    try {
+      write(workspace, `${directory}/.gitignore`, '/paths/\n');
+      write(
+        workspace,
+        '.nxignore',
+        `${prior?.toString() ?? ''}\n!/${fragment}\n`,
+      );
+      const before = await nxSuccess('show', 'projects', '--json');
+      const rejected = await run(workspace, runtime, process.execPath, args);
+      expect(rejected.code, rejected.message).toBe(1);
+      expect(rejected.message).toContain(
+        `Cannot write "${fragment}" because it is ignored by Nx`,
+      );
+      expect(readdirSync(join(workspace, directory))).toEqual(['.gitignore']);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+
+      write(workspace, `${directory}/.gitignore`, '/paths/*\n');
+      await nxSuccess(...args.slice(1));
+      expect(existsSync(join(workspace, fragment))).toBe(true);
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')),
+      ).toContain('contract-planned-ignore');
+    } finally {
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+      if (prior) write(workspace, '.nxignore', prior);
+      else rmSync(ignorePath, { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'refuses an ignored governance project before changing workspace configuration',
+  async () => {
+    const directory = 'openapi-governance';
+    const manifest = readFileSync(join(workspace, 'package.json'));
+    const config = readFileSync(join(workspace, 'nx.json'));
+    const ignorePath = join(workspace, '.nxignore');
+    const prior = existsSync(ignorePath) ? readFileSync(ignorePath) : undefined;
+    const backup = join(temporary, 'governance-backup');
+    const args = [
+      nx,
+      'generate',
+      `${core}:init`,
+      '--governance',
+      '--skipInstall',
+      '--skipFormat',
+      '--no-interactive',
+    ];
+    renameSync(join(workspace, directory), backup);
+    try {
+      write(
+        workspace,
+        '.nxignore',
+        `${prior?.toString() ?? ''}\n/${directory}/project.json\n`,
+      );
+      const before = await nxSuccess('show', 'projects', '--json');
+      const rejected = await run(workspace, runtime, process.execPath, args);
+      expect(rejected.code, rejected.message).toBe(1);
+      expect(rejected.message).toMatch(
+        /openapi-governance\/project.json.*ignored by Nx/,
+      );
+      expect(existsSync(join(workspace, directory))).toBe(false);
+      expect(readFileSync(join(workspace, 'package.json'))).toEqual(manifest);
+      expect(readFileSync(join(workspace, 'nx.json'))).toEqual(config);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+
+      write(workspace, '.nxignore', prior ?? '');
+      await nxSuccess(...args.slice(1));
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')),
+      ).toContain(directory);
+    } finally {
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+      renameSync(backup, join(workspace, directory));
+      if (prior) write(workspace, '.nxignore', prior);
+      else rmSync(ignorePath, { force: true });
+    }
   },
   timeout,
 );

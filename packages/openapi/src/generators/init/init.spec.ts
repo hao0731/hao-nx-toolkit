@@ -147,3 +147,21 @@ describe('OpenAPI init generator', () => {
     expect(skipped.read('nx.json', 'utf-8')).toContain('\n  "plugins": [');
   });
 });
+
+it.each(['openapi-governance/project.json', 'nx.json', 'package.json'])(
+  'leaves the tree untouched if initialization would write ignored %s',
+  async (path) => {
+    const tree = createTreeWithEmptyWorkspace();
+    tree.write('.nxignore', `/${path}\n`);
+    const before = tree.listChanges();
+
+    await expect(
+      initGenerator(tree, {
+        governance: true,
+        skipInstall: true,
+        skipFormat: true,
+      }),
+    ).rejects.toThrow('because it is ignored by Nx');
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

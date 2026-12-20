@@ -20,3 +20,4 @@ export { resolveOpenApiContract } from './contract';
 export type { OpenApiContractDescriptor } from './contract';
 export { createBundleDependency, createBundleInput } from './task';
 export { readOpenApiPluginOptions, resolveOpenApiBundle } from './workspace';
+export { assertGeneratorFilesVisible } from './generator-files';

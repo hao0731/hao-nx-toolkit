@@ -25,6 +25,7 @@ import {
   type ResolvedOpenApiPluginOptions,
 } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
+import { assertGeneratorFilesVisible } from '../devkit/generator-files';
 
 export async function validateContractBundle(
   tree: Tree,
@@ -74,6 +75,7 @@ export async function validateContractBundle(
   const bundles = bundleLocations(tree.root, Object.fromEntries(managed));
   const ownBundle = bundles.find(({ task }) => task.startsWith(name + ':'));
   const files = [...proposedFiles];
+  assertGeneratorFilesVisible(tree, files);
   if (ownBundle) {
     rejectExistingOutputOverlap(
       tree.root,

@@ -11,6 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { subset, validRange } from 'semver';
+import { assertGeneratorFilesVisible } from '../../devkit/generator-files';
 import type { InitGeneratorSchema } from './schema';
 
 const redocly = '@redocly/cli';
@@ -64,6 +65,11 @@ export default async function initGenerator(
   const registered = plugins.some(
     (entry) => (typeof entry === 'string' ? entry : entry.plugin) === plugin,
   );
+  assertGeneratorFilesVisible(tree, [
+    ...(!registered ? ['nx.json'] : []),
+    ...(createGovernance ? [`${governance}/project.json`] : []),
+    ...(installed === undefined ? ['package.json'] : []),
+  ]);
   if (!registered) {
     const updated = { ...nx, plugins: [...plugins, { plugin }] };
     if (tree.exists('nx.json')) updateNxJson(tree, updated);
@@ -85,7 +91,7 @@ export default async function initGenerator(
       ? addDependenciesToPackageJson(tree, {}, { [redocly]: redoclyVersion })
       : undefined;
   if (!options.skipFormat && (!registered || createGovernance || install)) {
-    await formatFiles(tree);
+    await formatFiles(tree, { sortRootTsconfigPaths: false });
   }
   return options.skipInstall ? undefined : install;
 }

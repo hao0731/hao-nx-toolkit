@@ -232,3 +232,33 @@ it('rejects adoption when an authored bundle target removes its required lint de
   );
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('rejects an ignored default configuration before writing any adoption files', async () => {
+  const tree = fixture();
+  tree.write('.nxignore', `/${directory}/redocly.yaml\n`);
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /services\/auth\/api\/redocly.yaml.*ignore/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('applies nested ignore rules with Nx-specific rules taking precedence over Git patterns', async () => {
+  const tree = fixture();
+  tree.write('services/auth/.gitignore', '/api/redocly.yaml\n');
+  tree.write('services/auth/api/.nxignore', 'redocly.yaml\n');
+  tree.write('services/auth/api/.gitignore', '!redocly.yaml\n');
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /services\/auth\/api\/redocly.yaml.*ignore/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+
+  tree.write('services/auth/api/.nxignore', 'redocly.yaml\n!redocly.yaml\n');
+  await adopt(tree, opts);
+  expect(tree.read(`${directory}/redocly.yaml`, 'utf8')).toContain(
+    'recommended',
+  );
+});
