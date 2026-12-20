@@ -5,7 +5,16 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { posix } from 'node:path';
+import { readContractDocuments, readWorkspaceFile } from '../../config/files';
+import { collectRulesets } from '../../config/rulesets';
+import { parseAsyncApiContractMetadata } from '../../config/metadata';
+import {
+  codegenManifest,
+  parseGeneratedConfiguration,
+  projectOutput,
+} from '../../config/generated';
+import { assertManagedOutput } from '../../executors/codegen/publish';
 import {
   asyncapiPlugin,
   readAsyncApiPluginOptions,
@@ -14,9 +23,9 @@ import {
 import { resolveAsyncApiTool, type AsyncApiTool } from '../../tools/resolve';
 
 export default async function doctorGenerator(tree: Tree): Promise<void> {
-  function probe(name: string, read: () => string) {
+  async function probe(name: string, read: () => string | Promise<string>) {
     try {
-      logger.info(`${name}: ${read()}`);
+      logger.info(`${name}: ${await read()}`);
     } catch (error) {
       logger.warn(
         `${name}: ${error instanceof Error ? error.message : String(error)}`,
@@ -36,10 +45,10 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
       }).trim(),
     );
 
-  tool('@asyncapi/parser');
-  tool('@asyncapi/bundler');
-  tool('@stoplight/spectral-cli');
-  command('git', ['--version']);
+  await tool('@asyncapi/parser');
+  await tool('@asyncapi/bundler');
+  await tool('@stoplight/spectral-cli');
+  await command('git', ['--version']);
 
   const config = readNxJson(tree) ?? {};
   const registered = config.plugins?.some(
@@ -47,7 +56,7 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
       (typeof entry === 'string' ? entry : entry.plugin) === asyncapiPlugin,
   );
   if (registered) {
-    probe('AsyncAPI settings', () =>
+    await probe('AsyncAPI settings', () =>
       JSON.stringify(readAsyncApiPluginOptions(config)),
     );
   } else {
@@ -61,33 +70,50 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
     const languages = new Set<string>();
     let models = false;
     for (const { name, data } of Object.values(graph.nodes)) {
-      const settings = data.metadata?.asyncapi as
-        { entry?: string } | undefined;
-      const contractEntry = settings?.entry;
-      if (contractEntry) {
-        probe(name, () => {
-          const entry = join(data.root, contractEntry);
-          if (!tree.exists(entry))
-            throw new Error(`Missing contract entry ${entry}.`);
+      if (data.metadata?.asyncapi !== undefined) {
+        await probe(name, () => {
+          const metadata = parseAsyncApiContractMetadata(
+            data.metadata?.asyncapi,
+            name,
+          );
+          readContractDocuments(tree.root, data.root, metadata);
+          if (metadata.ruleset)
+            collectRulesets(posix.join(data.root, metadata.ruleset), (file) =>
+              readWorkspaceFile(tree.root, file),
+            );
           const descriptor = resolveAsyncApiContract(graph, name);
-          return `${entry} → ${descriptor.bundle.target} → ${descriptor.bundle.output}`;
+          return (
+            descriptor.entry +
+            ' → ' +
+            descriptor.bundle.target +
+            ' → ' +
+            descriptor.bundle.output
+          );
         });
       }
 
-      const path = join(data.root, 'asyncapi.codegen.json');
+      const path = posix.join(data.root, codegenManifest);
       const contents = tree.read(path, 'utf8');
       if (contents !== null) {
-        probe(name, () => {
-          const configuration = JSON.parse(contents);
-          if (configuration.mode === 'models') models = true;
-          if (configuration.language) languages.add(configuration.language);
+        await probe(name, async () => {
+          const configuration = parseGeneratedConfiguration(
+            JSON.parse(contents),
+          );
+          if (configuration.mode === 'models') {
+            models = true;
+            languages.add(configuration.language);
+          }
+          await assertManagedOutput(
+            tree.root,
+            projectOutput(data.root, configuration),
+          );
           return path;
         });
       }
     }
-    if (models) tool('@asyncapi/modelina');
-    if (languages.has('go')) command('go', ['version']);
-    if (languages.has('java')) command('javac', ['-version']);
+    if (models) await tool('@asyncapi/modelina');
+    if (languages.has('go')) await command('go', ['version']);
+    if (languages.has('java')) await command('javac', ['-version']);
   } catch (error) {
     logger.warn(
       `AsyncAPI project graph: ${error instanceof Error ? error.message : String(error)}`,

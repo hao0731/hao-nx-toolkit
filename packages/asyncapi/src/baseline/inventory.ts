@@ -65,7 +65,13 @@ export function historicalInventory(git: GitBaseline) {
     read<NxJsonConfiguration>('nx.json') ?? {},
   );
   const inventory = new Map<string, Contract>();
-  if (!registration) return { inventory, registration };
+  if (!registration) {
+    throw new Error(
+      'Git baseline ' +
+        git.sha +
+        ' has no AsyncAPI plugin registration. A historical inventory is required. Select an enrolled baseline or provide a baselineFile artifact for content comparison.',
+    );
+  }
   const projects = new Map<
     string,
     {

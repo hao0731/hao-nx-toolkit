@@ -31,3 +31,34 @@ it('rejects duplicate AsyncAPI metadata declarations before updating either mani
   ).rejects.toThrow(/declares metadata.asyncapi in both/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it.each(['project.json', 'package.json'])(
+  'rejects an existing command at the configured lint target before adopting %s',
+  async (manifest) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        {
+          plugin: '@hao-nx-toolkit/asyncapi',
+          options: { lintTargetName: 'verify-events' },
+        },
+      ],
+    });
+    const config = { targets: { 'verify-events': { command: 'echo keep' } } };
+    writeJson(
+      tree,
+      'legacy/' + manifest,
+      manifest === 'project.json'
+        ? { name: 'legacy', ...config }
+        : { name: 'legacy', nx: config },
+    );
+    tree.write('legacy/asyncapi.yaml', 'asyncapi: 3.0.0');
+    const before = tree.listChanges();
+    await expect(
+      adopt(tree, { project: 'legacy', entry: 'asyncapi.yaml' }),
+    ).rejects.toThrow(
+      /target "verify-events" already has a different executor/,
+    );
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

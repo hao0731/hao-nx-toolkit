@@ -452,13 +452,19 @@ export function compareBundles(before: string, after: string): Finding[] {
         'This operation changed direction.',
       );
     if (previous.action === 'send' || previous.action === 'receive') {
-      compareMessages(
-        diff,
-        operationMessages(previous),
-        operationMessages(current),
-        pointer(path, 'messages'),
-        previous.action,
-      );
+      const before = operationMessages(previous);
+      const after = operationMessages(current);
+      const messagePath = pointer(path, 'messages');
+      compareMessages(diff, before, after, messagePath, previous.action);
+      for (const name of after.keys()) {
+        if (!before.has(name)) {
+          diff.review(
+            'operation-message-added',
+            pointer(messagePath, name),
+            'An existing operation now selects an additional message.',
+          );
+        }
+      }
     }
     diff.residual(previous, current, path, [
       'action',

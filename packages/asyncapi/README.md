@@ -80,7 +80,10 @@ The inferred task sequence follows the configured names. To move bundles,
 set `bundleDirectory` to a workspace-relative directory such as
 `dist/event contracts`. Keep the inferred single-file output declaration and
 task dependencies. Nx hashes the input documents, ruleset, project
-configuration, dependency lockfile, and workspace tool identities.
+configuration, dependency lockfile, and workspace tool identities. Local
+YAML/JSON Spectral extensions also participate in inference and the lint hash.
+Lint runs without caching when Spectral dependencies cannot be enumerated, such
+as rulesets that load custom JavaScript functions or module-based extensions.
 
 Consumers can import `resolveAsyncApiContract`, `createBundleDependency`, and
 `createBundleInput` from `@hao-nx-toolkit/asyncapi/devkit`. They describe the
@@ -88,11 +91,10 @@ resolved contract and use its bundle target and output for task configuration.
 
 ## Generate Go and Java models
 
-Install the pinned workspace Modelina dependency once. Each model project
+The models generator adds pinned Modelina to the workspace on demand. Each model project
 declares its input contract and owns its output directory.
 
 ```sh
-nx generate @hao-nx-toolkit/asyncapi:init --models
 nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-go --language=go --package=events
 nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-java --language=java --package=shop.events
 nx run order-go:codegen

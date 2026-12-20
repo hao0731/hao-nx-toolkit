@@ -2,12 +2,22 @@ import {
   addProjectConfiguration,
   getProjects,
   readJson,
+  readNxJson,
   writeJson,
   type ProjectConfiguration,
   type Tree,
 } from '@nx/devkit';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  assertContractTargetAvailable,
+  contractTargets,
+} from '../../config/contract-targets';
+import {
+  asyncapiPlugin,
+  parseAsyncApiPluginOptions,
+  readAsyncApiPluginOptions,
+} from '../../config/plugin';
 import { parseYamlConfig } from '../../config/yaml';
 import {
   checkLocation,
@@ -79,6 +89,20 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   const config: Partial<ProjectConfiguration> = usePackage
     ? (manifest.nx ?? {})
     : (project ?? {});
+
+  const nx = readNxJson(tree) ?? {};
+  const registered = nx.plugins?.some(
+    (registration) =>
+      (typeof registration === 'string'
+        ? registration
+        : registration.plugin) === asyncapiPlugin,
+  );
+  const targetOptions = registered
+    ? readAsyncApiPluginOptions(nx)
+    : parseAsyncApiPluginOptions();
+  for (const [target, kind] of contractTargets(targetOptions)) {
+    assertContractTargetAvailable(file, target, kind, project, manifest);
+  }
 
   const entry = validateContractFilePath(options.entry);
   const previous = config.metadata?.asyncapi ?? existing?.metadata?.asyncapi;

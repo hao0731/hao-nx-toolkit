@@ -257,3 +257,19 @@ it('reports a changed payload with no operation to establish compatibility direc
     }),
   );
 });
+
+it('requires review when an existing send starts selecting another message', () => {
+  const baseline = source('send');
+  Object.assign(baseline.channels.orders.messages, {
+    canceled: { name: 'OrderCanceled', payload: { type: 'string' } },
+  });
+  const current = structuredClone(baseline);
+  current.operations.handle.messages.push({
+    $ref: '#/channels/orders/messages/canceled',
+  });
+  expect(compare(baseline, current)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ severity: 'review-required' }),
+    ]),
+  );
+});

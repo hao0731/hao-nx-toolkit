@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import { checkLocation, relativePath } from '../generators/paths';
 import type { AsyncApiContractMetadata } from './metadata';
 import { collectLocalDocuments } from './sources';
+import { collectRulesets } from './rulesets';
 
 export function workspacePath(
   root: string,
@@ -51,5 +52,17 @@ export function discoverInputs(
   } catch {
     // Validation reports the document error. An incomplete input set cannot be cached.
   }
-  return { files, referencesComplete, ruleset };
+  let rulesComplete = !ruleset;
+  if (ruleset) {
+    try {
+      const { documents, complete } = collectRulesets(ruleset, (file) =>
+        readWorkspaceFile(workspace, file),
+      );
+      for (const file of documents.keys()) files.add(file);
+      rulesComplete = complete;
+    } catch {
+      // The lint executor reports missing or malformed rulesets.
+    }
+  }
+  return { files, referencesComplete, rulesComplete, ruleset };
 }

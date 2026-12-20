@@ -1,4 +1,8 @@
 import {
+  assertContractTargetAvailable,
+  contractTargets,
+} from '../config/contract-targets';
+import {
   readJsonFile,
   type CreateNodesV2,
   type ProjectConfiguration,
@@ -172,11 +176,11 @@ export const createNodesV2: CreateNodesV2 = [
         projectMetadata ?? packageMetadata,
         source,
       );
-      const { files: inputFiles, referencesComplete } = discoverInputs(
-        context.workspaceRoot,
-        root,
-        metadata,
-      );
+      const {
+        files: inputFiles,
+        referencesComplete,
+        rulesComplete,
+      } = discoverInputs(context.workspaceRoot, root, metadata);
       const name =
         project.name ??
         manifest.nx?.name ??
@@ -210,54 +214,20 @@ export const createNodesV2: CreateNodesV2 = [
         })),
       ];
       const targets: Record<string, TargetConfiguration> = {};
-      const availableScripts =
-        manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
-      for (const [target, kind, tools, dependsOn] of [
-        [options.validateTargetName, 'validate', ['@asyncapi/parser'], []],
-        [
-          options.lintTargetName,
-          'lint',
-          ['@asyncapi/parser', '@stoplight/spectral-cli'],
-          [options.validateTargetName],
-        ],
-        [
-          options.bundleTargetName,
-          'bundle',
-          ['@asyncapi/parser', '@asyncapi/bundler'],
-          [options.lintTargetName],
-        ],
-        [
-          options.breakingTargetName,
-          'breaking',
-          [],
-          [options.bundleTargetName],
-        ],
-      ] as const) {
-        const executor = `${asyncapiPlugin}:${kind}`;
-        for (const authored of [
-          project.targets?.[target],
-          manifest.nx?.targets?.[target],
-        ]) {
-          if (
-            authored?.command ||
-            (authored?.executor && authored.executor !== executor)
-          ) {
-            throw new Error(
-              `${source}: target "${target}" already has a different executor. Set ${kind}TargetName in nx.json.`,
-            );
-          }
-        }
-        if (
-          availableScripts.includes(target) &&
-          !manifest.nx?.targets?.[target]
-        ) {
-          throw new Error(
-            `${source}: target "${target}" collides with a package script. Set ${kind}TargetName in nx.json.`,
-          );
-        }
+      for (const [target, kind, tools, dependsOn] of contractTargets(options)) {
+        const executor = assertContractTargetAvailable(
+          source,
+          target,
+          kind,
+          project,
+          manifest,
+        );
         targets[target] = {
           executor,
-          cache: kind !== 'breaking' && referencesComplete,
+          cache:
+            kind !== 'breaking' &&
+            referencesComplete &&
+            (kind !== 'lint' || rulesComplete),
           inputs: [
             ...inputs,
             installedToolsInput(tools),

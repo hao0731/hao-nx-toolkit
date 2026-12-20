@@ -197,12 +197,32 @@ it.each(['registry', 'tarball'])(
       expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual(
         plugins.map((name) => ({ plugin: scope + name })),
       );
+      if (installation === 'registry') {
+        await nx([
+          'generate',
+          name + ':contract',
+          '--name=events',
+          '--no-interactive',
+        ]);
+        await nx([
+          'generate',
+          name + ':models',
+          '--name=events-go',
+          '--contract=events',
+          '--language=go',
+          '--package=events',
+          '--no-interactive',
+        ]);
+        await nx(['run', 'events-go:codegen', '--output-style=static']);
+        expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
+      }
       if (installation === 'tarball') {
         await verifyContracts(workspace, nx, local);
         await verifyModels(workspace, nx, run, local);
         await verifyExecutors(workspace, nx);
         await verifyBundles(workspace, nx, local);
         await verifyCompatibility(workspace, nx, (args) => run('git', args));
+        await verifyDoctor(workspace, nx);
         await verifyMissingTools(workspace, nx);
         await run(process.execPath, [
           join(repository, 'node_modules/typescript/bin/tsc'),
@@ -397,6 +417,33 @@ async function verifyContracts(
     join(legacy, '.gitignore'),
     '# Keep legacy rules\nlocal.yml\n',
   );
+  const projectConf = join(inherited, 'project.json');
+  const fixtureBytes = JSON.stringify(originalProject);
+  const packageConf = join(legacy, 'package.json');
+  const nxConfigPath = join(workspace, 'nx.json');
+  const nxConfigBytes = await readFile(nxConfigPath, 'utf8');
+  const oldFixture = await readFile(projectConf, 'utf8');
+  await writeFile(projectConf, fixtureBytes);
+  const collisions = JSON.parse(nxConfigBytes);
+  collisions.plugins[0].options = { lintTargetName: 'verify' };
+  await writeFile(nxConfigPath, JSON.stringify(collisions));
+  const adoptionArgs = [
+    ['--project=fixture', '--entry=spec.json'],
+    ['--project=legacy-events', '--entry=events.yaml'],
+  ];
+  for (const args of adoptionArgs) {
+    await expect(generate('adopt', ...args)).rejects.toThrow(
+      /target "verify" already has a different executor/,
+    );
+  }
+  expect(await readFile(projectConf, 'utf8')).toBe(fixtureBytes);
+  expect(JSON.parse(await readFile(packageConf, 'utf8'))).toEqual(manifest);
+  await writeFile(nxConfigPath, nxConfigBytes);
+  await generate('adopt', ...adoptionArgs[0]);
+  expect(JSON.parse(await readFile(projectConf, 'utf8'))).toEqual(
+    JSON.parse(oldFixture),
+  );
+
   const adopt = ['--project=legacy-events', '--entry=events.yaml'];
   await generate('adopt', ...adopt, '--dry-run');
   expect(
@@ -637,7 +684,103 @@ async function verifyBundles(
         .status.type(),
     ).toBe('integer');
   }
+  const ignore = join(workspace, '.nxignore');
+  await writeFile(ignore, 'shared/shared-status.json\n');
+  await bundle();
+  expect((await bundle()).stdout).toMatch(
+    /modular-yaml:event-bundle +\[(?:local cache|existing outputs match the cache)/,
+  );
+  const payload = join(shared, 'shared-status.json');
+  const beforeIgnoring = await readFile(payload, 'utf8');
+  await writeFile(
+    payload,
+    JSON.stringify({
+      type: 'object',
+      properties: { status: { type: 'boolean' } },
+    }),
+  );
+  await bundle();
+  const updated = await new Parser().parse(await readFile(output, 'utf8'));
+  expect(
+    updated.document
+      .allMessages()
+      .all()[0]
+      .payload()
+      .properties()
+      .status.type(),
+  ).toBe('boolean');
+  await writeFile(payload, beforeIgnoring);
+  await rm(ignore);
+  const projectFile = join(
+    workspace,
+    'contracts/asyncapi/modular-yaml/project.json',
+  );
+  const projectBytes = await readFile(projectFile, 'utf8');
+  const project = JSON.parse(projectBytes);
+  project.metadata.asyncapi.ruleset = '.spectral.yaml';
+  await writeFile(projectFile, JSON.stringify(project));
+  const rules = join(shared, 'shared-rules.yaml');
+  await writeFile(
+    join(dirname(projectFile), '.spectral.yaml'),
+    'extends: "../../../shared/shared-rules.yaml"\n',
+  );
+  const rule = (type: string) =>
+    JSON.stringify({
+      rules: {
+        'title-type': {
+          given: '$.info.title',
+          severity: 'error',
+          then: { function: 'schema', functionOptions: { schema: { type } } },
+        },
+      },
+    });
+  await writeFile(rules, rule('string'));
+  const lint = () =>
+    nx(['run', 'modular-yaml:event-lint', '--output-style=static']);
+  await lint();
+  expect((await lint()).stdout).toMatch(
+    /modular-yaml:event-lint +\[(?:local cache|existing outputs match the cache)/,
+  );
+  await writeFile(rules, rule('number'));
+  await expect(lint()).rejects.toThrow('title-type');
+  await writeFile(projectFile, projectBytes);
+  await bundle();
   await writeFile(nxJson, settings);
+}
+
+async function verifyDoctor(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<{ stdout: string; stderr: string }>,
+): Promise<void> {
+  const contract = join(
+    workspace,
+    'contracts/asyncapi/modular-json/asyncapi.json',
+  );
+  const manual = join(
+    workspace,
+    'libs/generated/asyncapi/order-go/generated/manual.txt',
+  );
+  const original = await readFile(contract, 'utf8');
+  await writeFile(
+    contract,
+    original.replace('shared-status.json', 'missing-status.json'),
+  );
+  await mkdir(dirname(manual), { recursive: true });
+  await writeFile(manual, 'Keep my hand-written file\n');
+  const specs = await snapshot(workspace);
+  const { stdout, stderr } = await nx([
+    'generate',
+    '@hao-nx-toolkit/asyncapi:doctor',
+    '--no-interactive',
+  ]);
+  expect(stdout + stderr).toContain(
+    'Missing AsyncAPI document "shared/missing-status.json"',
+  );
+  expect(stdout + stderr).toContain('Unmanaged entry');
+  expect(stdout + stderr).toContain('manual.txt');
+  expect(await snapshot(workspace)).toBe(specs);
+  await writeFile(contract, original);
+  await rm(manual);
 }
 
 async function verifyMissingTools(
@@ -698,8 +841,6 @@ async function verifyModels(
       ...args,
       '--no-interactive',
     ]);
-  await generate('init', '--models', '--skipFormat');
-  expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
   await generate('contract', '--name=order-events', '--format=json');
   const source = join(
     workspace,
@@ -779,6 +920,7 @@ async function verifyModels(
   const goRoot = join(workspace, 'libs/generated/asyncapi/order-go');
   await expect(access(goRoot)).rejects.toThrow();
   await generate('models', ...goArgs);
+  expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
   const goManifest = await readFile(
     join(goRoot, 'asyncapi.codegen.json'),
     'utf8',
@@ -1343,7 +1485,6 @@ async function verifyCompatibility(
 
   await git(['init', '-q']);
   const payload = 'shared/shared-status.json';
-  await git(['add', 'nx.json', historicalRoot, payload]);
   const commit = (message: string) =>
     git([
       '-c',
@@ -1353,9 +1494,40 @@ async function verifyCompatibility(
       '-c',
       'commit.gpgsign=false',
       'commit',
+      '--allow-empty',
       '-qm',
       message,
     ]);
+  // Earlier consumer tests tracked a full install fixture. Reset only this
+  // temporary repository's index to construct independent historical inventories.
+  const previousHistory = (await git(['rev-parse', 'HEAD'])).stdout;
+  await git(['read-tree', '--empty']);
+  await commit('Before AsyncAPI enrollment');
+  const unregistered = (await git(['rev-parse', 'HEAD'])).stdout;
+  await expect(
+    compare('--against=' + unregistered, '--onMissingBaseline=skip-new'),
+  ).rejects.toThrow('has no AsyncAPI plugin registration');
+  await expect(
+    nx([
+      'run',
+      'asyncapi-governance:check-deletions',
+      '--against=' + unregistered,
+      '--output-style=static',
+    ]),
+  ).rejects.toThrow('has no AsyncAPI plugin registration');
+  await git(['add', 'nx.json']);
+  await commit('Enrolled with an empty inventory');
+  const emptyBaseline = (await git(['rev-parse', 'HEAD'])).stdout;
+  expect(
+    (
+      await compare(
+        '--against=' + emptyBaseline,
+        '--onMissingBaseline=skip-new',
+      )
+    ).stdout,
+  ).toContain('skipped-new');
+  await git(['read-tree', previousHistory]);
+  await git(['add', 'nx.json', historicalRoot, payload]);
   await commit('Original contract');
   const base = (await git(['rev-parse', 'HEAD'])).stdout;
   const index = (await git(['ls-files', '--stage'])).stdout;
