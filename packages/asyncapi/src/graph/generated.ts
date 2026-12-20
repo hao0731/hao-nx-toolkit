@@ -84,6 +84,55 @@ export function generatedTarget(
   return { config, output, target };
 }
 
+export function driftTarget(codegen: TargetConfiguration): TargetConfiguration {
+  return {
+    executor: asyncapiPlugin + ':check-generated',
+    cache: false,
+    dependsOn: codegen.dependsOn,
+    outputs: [],
+  };
+}
+
+export function assertDriftTarget(
+  name: string,
+  project: ProjectConfiguration,
+  targetName: string,
+  codegen: TargetConfiguration,
+) {
+  const actual = project.targets?.[targetName];
+  const expected = driftTarget(codegen);
+  if (
+    !actual ||
+    actual.executor !== expected.executor ||
+    actual.cache !== false ||
+    actual.continuous ||
+    actual.outputs?.length ||
+    actual.dependsOn?.length !== 1 ||
+    !sameBundleDependency(actual.dependsOn[0], expected.dependsOn?.[0])
+  ) {
+    throw new Error(
+      name +
+        ':' +
+        targetName +
+        ' must keep the AsyncAPI drift executor uncached and depend directly on the contract bundle.',
+    );
+  }
+}
+
+function sameBundleDependency(
+  actual: string | TargetDependencyConfig,
+  expected: string | TargetDependencyConfig | undefined,
+) {
+  return (
+    typeof actual === 'object' &&
+    typeof expected === 'object' &&
+    JSON.stringify(actual.projects) === JSON.stringify(expected.projects) &&
+    actual.target === expected.target &&
+    actual.params === 'ignore' &&
+    !actual.dependencies
+  );
+}
+
 export function checkGeneratedTarget(
   name: string,
   project: ProjectConfiguration,
@@ -92,20 +141,15 @@ export function checkGeneratedTarget(
   expected: TargetConfiguration,
 ) {
   const target = project.targets?.[targetName];
-  const prerequisite = expected.dependsOn?.[0] as TargetDependencyConfig;
+  const prerequisite = expected.dependsOn?.[0];
   if (
     target?.executor !== expected.executor ||
     target?.outputs?.length !== 1 ||
     target.outputs[0] !== '{workspaceRoot}/' + output ||
     (target.options && Object.keys(target.options).length > 0) ||
     (target.configurations && Object.keys(target.configurations).length > 0) ||
-    !target.dependsOn?.some(
-      (dependency) =>
-        typeof dependency === 'object' &&
-        JSON.stringify(dependency.projects) ===
-          JSON.stringify(prerequisite.projects) &&
-        dependency.target === prerequisite.target &&
-        dependency.params === 'ignore',
+    !target.dependsOn?.some((dependency) =>
+      sameBundleDependency(dependency, prerequisite),
     )
   ) {
     throw new Error(

@@ -7,6 +7,10 @@
     "name": {
       "type": "string"
     },
+    "consumer": {
+      "type": "string",
+      "description": "Existing consumer project with build and test targets."
+    },
     "directory": {
       "type": "string"
     },

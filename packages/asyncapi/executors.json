@@ -21,6 +21,11 @@
       "schema": "./dist/executors/codegen/schema.json",
       "description": "Generate Go or Java models from an AsyncAPI bundle."
     },
+    "check-generated": {
+      "implementation": "./dist/executors/check-generated/check-generated",
+      "schema": "./dist/executors/codegen/schema.json",
+      "description": "Compare committed AsyncAPI output with freshly generated files."
+    },
     "breaking": {
       "implementation": "./dist/executors/breaking/breaking",
       "schema": "./dist/executors/breaking/schema.json",

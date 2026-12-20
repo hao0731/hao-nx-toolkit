@@ -601,13 +601,16 @@ async function verifyBundles(
   );
 
   const output = join(workspace, descriptor.bundle.output);
+  const bundle = () =>
+    nx(['run', 'modular-yaml:event-bundle', '--output-style=static']);
+  // Warm after both projects' shared-reference edges are in place.
+  await bundle();
+  expect((await bundle()).stdout).toMatch(
+    /modular-yaml:event-bundle +\[(?:local cache|existing outputs match the cache)/,
+  );
   const originalBundle = await readFile(output, 'utf8');
   await rm(output);
-  const restored = await nx([
-    'run',
-    'modular-yaml:event-bundle',
-    '--output-style=static',
-  ]);
+  const restored = await bundle();
   expect(restored.stdout).toMatch(/modular-yaml:event-bundle +\[local cache\]/);
   expect(await readFile(output, 'utf8')).toBe(originalBundle);
   await writeFile(
@@ -806,8 +809,8 @@ async function verifyModels(
     await readFile(join(dirname(portManifest), 'generated/ports.go'), 'utf8'),
   ).toContain('package ports');
   await target('order-go');
-  await target('order-java');
   const javaRoot = join(workspace, 'libs/generated/asyncapi/order-java');
+  await verifyConsumer(workspace, nx, run);
   expect(await readFile(join(javaRoot, '.gitignore'), 'utf8')).toBe(
     '/generated/\n',
   );
@@ -815,14 +818,88 @@ async function verifyModels(
   const model = join(output, 'OrderCreated.go');
   const original = await readFile(model, 'utf8');
   expect(original).toContain('json:"reservationId"');
+  await run('git', ['add', 'libs/generated/asyncapi/order-go/generated']);
+  const index = (await run('git', ['ls-files', '--stage'])).stdout;
+  const drift = () =>
+    nx(['run', 'order-go:check-generated', '--output-style=static']);
+  await drift();
+  const missing = join(output, 'Item.go');
+  const item = await readFile(missing);
+  await rm(missing);
+  await expect(drift()).rejects.toThrow(/Missing:.*Item[.]go/);
+  await expect(access(missing)).rejects.toThrow();
+  await writeFile(missing, item);
+  await writeFile(model, original + '// edited\n');
+  await expect(drift()).rejects.toThrow(/Modified:.*OrderCreated[.]go/);
+  expect(await readFile(model, 'utf8')).toBe(original + '// edited\n');
+  await writeFile(model, original);
+  const stale = join(output, 'Old.go');
+  await writeFile(stale, original);
+  await expect(drift()).rejects.toThrow(/Unexpected:.*Old[.]go/);
+  expect(await readFile(stale, 'utf8')).toBe(original);
+  await rm(stale);
+  await rm(output, { recursive: true });
+  await expect(drift()).rejects.toThrow(/nx run order-go:codegen/);
+  await expect(access(output)).rejects.toThrow();
+  await target('order-go');
+  await drift();
+  const owner = join(goRoot, 'project.json');
+  const projectConfiguration = await readFile(owner, 'utf8');
+  try {
+    await writeFile(
+      owner,
+      JSON.stringify({
+        ...JSON.parse(projectConfiguration),
+        targets: { 'check-generated': { cache: true, inputs: [] } },
+      }),
+    );
+    await expect(drift()).rejects.toThrow(
+      /must keep the AsyncAPI drift executor uncached/,
+    );
+  } finally {
+    await writeFile(owner, projectConfiguration);
+  }
+  expect((await run('git', ['ls-files', '--stage'])).stdout).toBe(index);
   const handWritten = join(output, 'manual.go');
   await writeFile(handWritten, 'package events\n');
   await expect(target('order-go')).rejects.toThrow(/Unmanaged entry/);
   expect(await readFile(handWritten, 'utf8')).toBe('package events\n');
   await rm(handWritten);
   await rm(output, { recursive: true });
-  await target('order-go');
+  const restore = await target('order-go');
+  expect(restore.stdout).toMatch(/order-go:codegen +\[local cache\]/);
   expect(await readFile(model, 'utf8')).toBe(original);
+  expect(await readFile(missing)).toEqual(item);
+  await target('sample-ports');
+  const modelina = local.resolve('@asyncapi/modelina');
+  const executable = await readFile(modelina);
+  try {
+    await writeFile(
+      modelina,
+      Buffer.concat([executable, Buffer.from('\n// identity check\n')]),
+    );
+    expect((await target('order-go')).stdout).not.toMatch(
+      /order-go:codegen +\[local cache\]/,
+    );
+    expect((await target('sample-ports')).stdout).toMatch(
+      /sample-ports:codegen +\[(?:local cache|existing outputs match the cache)/,
+    );
+  } finally {
+    await writeFile(modelina, executable);
+  }
+  const configFile = join(goRoot, 'asyncapi.codegen.json');
+  const configuration = JSON.parse(goManifest);
+  configuration.package = 'changed';
+  try {
+    await writeFile(configFile, JSON.stringify(configuration));
+    expect((await target('order-go')).stdout).not.toMatch(
+      /order-go:codegen +\[local cache\]/,
+    );
+    expect(await readFile(model, 'utf8')).toContain('package changed');
+  } finally {
+    await writeFile(configFile, goManifest);
+    await target('order-go');
+  }
   messages.Conflicting = {
     name: 'Conflicting',
     payload: {
@@ -836,6 +913,9 @@ async function verifyModels(
     /conflicting AsyncAPI payload name/,
   );
   expect(await readFile(model, 'utf8')).toBe(original);
+  expect(
+    (await readdir(goRoot)).filter((entry) => entry.startsWith('.asyncapi-')),
+  ).toEqual([]);
   delete messages.Conflicting;
   await writeFile(source, JSON.stringify(document));
   const javaPackage = join(javaRoot, 'generated', 'shop', 'events');
@@ -852,6 +932,170 @@ async function verifyModels(
       await writeFile(source, JSON.stringify(document));
     },
     document.operations,
+  );
+}
+
+async function verifyConsumer(workspace: string, nx: NxRun, run: FixtureRun) {
+  const root = join(workspace, 'consumer');
+  await mkdir(root, { recursive: true });
+  const project = join(root, 'project.json');
+  const command = 'node consumer/read.cjs';
+  await writeFile(
+    project,
+    JSON.stringify({
+      name: 'orders-consumer',
+      targets: {
+        build: { command, cache: true, inputs: ['default'] },
+        test: { command, cache: true },
+      },
+    }),
+  );
+  await writeFile(
+    join(root, 'read.cjs'),
+    [
+      "const { readFileSync } = require('node:fs');",
+      "const source = readFileSync('libs/generated/asyncapi/order-java/generated/shop/events/OrderCreated.java', 'utf8');",
+      "console.log(source.includes('shippingAddress') ? 'shipping field present' : 'shipping field absent');",
+    ].join('\n'),
+  );
+  const connect = (...other: string[]) =>
+    nx([
+      'generate',
+      '@hao-nx-toolkit/asyncapi:connect',
+      '--consumer=orders-consumer',
+      '--generated=order-java',
+      '--no-interactive',
+      ...other,
+    ]);
+  const original = await readFile(project, 'utf8');
+  await connect('--dry-run');
+  expect(await readFile(project, 'utf8')).toBe(original);
+  await expect(connect('--targets=absent')).rejects.toThrow(
+    /no target "absent"/,
+  );
+  expect(await readFile(project, 'utf8')).toBe(original);
+  await connect();
+  const connected = await readFile(project, 'utf8');
+  await connect();
+  expect(await readFile(project, 'utf8')).toBe(connected);
+  const graph = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+  expect(graph.dependencies['orders-consumer']).toContainEqual(
+    expect.objectContaining({ target: 'order-java' }),
+  );
+  expect(graph.nodes['order-java'].data.targets).not.toHaveProperty(
+    'check-generated',
+  );
+  await run('git', ['init', '-q']);
+  const generated = 'libs/generated/asyncapi/order-java';
+  const file = generated + '/generated/shop/events/OrderCreated.java';
+  expect((await run('git', ['check-ignore', file])).stdout).toBe(file);
+  await run('git', [
+    'add',
+    'nx.json',
+    'package.json',
+    'package-lock.json',
+    'consumer',
+    'contracts/asyncapi/order-events',
+    generated,
+  ]);
+  await run('git', [
+    '-c',
+    'user.name=Contract Fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'Configure ephemeral consumer',
+  ]);
+  const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-clean-clone-'));
+  const clone = join(temporary, 'workspace');
+  try {
+    await run('git', ['clone', '--quiet', '--', workspace, clone]);
+    await expect(access(join(clone, file))).rejects.toThrow();
+    await cp(join(workspace, 'asyncapi.tgz'), join(clone, 'asyncapi.tgz'));
+    await run('npm', ['ci', '--no-audit', '--no-fund'], clone);
+    const build = () =>
+      run(
+        process.execPath,
+        [
+          join(clone, 'node_modules/nx/dist/bin/nx.js'),
+          'run',
+          'orders-consumer:build',
+          '--output-style=static',
+        ],
+        clone,
+      );
+    const first = await build();
+    expect(first.stdout).toContain('shipping field absent');
+    const generatedBefore = await readFile(join(clone, file));
+    const again = await build();
+    expect(again.stdout).toMatch(/orders-consumer:build +\[local cache\]/);
+    const input = join(clone, 'contracts/asyncapi/order-events/asyncapi.json');
+    const document = JSON.parse(await readFile(input, 'utf8'));
+    document.channels.statusChanged.messages.StatusChanged.payload.properties.shippingAddress =
+      { type: 'string' };
+    await writeFile(input, JSON.stringify(document));
+    const changed = await build();
+    expect(changed.stdout).toContain('shipping field present');
+    expect(changed.stdout).not.toMatch(
+      /orders-consumer:build +\[local cache\]/,
+    );
+    expect(await readFile(join(clone, file))).not.toEqual(generatedBefore);
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+  await nx(['run', 'order-java:codegen', '--output-style=static']);
+  const inline = (
+    kind: string,
+    name: string,
+    consumer: string,
+    options: string[],
+  ) =>
+    nx([
+      'generate',
+      '@hao-nx-toolkit/asyncapi:' + kind,
+      '--contract=order-events',
+      '--name=' + name,
+      '--consumer=' + consumer,
+      '--no-interactive',
+      ...options,
+    ]);
+  const modelArgs = ['--language=go', '--package=linked'];
+  const name = 'inline-models';
+  const place = join(workspace, 'libs/generated/asyncapi', name);
+  await expect(inline('models', name, 'absent', modelArgs)).rejects.toThrow(
+    /does not exist/,
+  );
+  await expect(access(place)).rejects.toThrow();
+  await inline('models', name, 'orders-consumer', [...modelArgs, '--dry-run']);
+  await expect(access(place)).rejects.toThrow();
+  expect(await readFile(project, 'utf8')).toBe(connected);
+  await inline('models', name, 'orders-consumer', modelArgs);
+  const consumerConfiguration = await readFile(project, 'utf8');
+  await cp(join(workspace, 'tools/ports'), join(root, 'template'), {
+    recursive: true,
+  });
+  await expect(
+    inline('template', 'inline-cycle', 'orders-consumer', [
+      '--template=consumer/template',
+    ]),
+  ).rejects.toThrow(/would create a project dependency cycle/);
+  expect(await readFile(project, 'utf8')).toBe(consumerConfiguration);
+  await expect(
+    access(join(workspace, 'libs/generated/asyncapi/inline-cycle')),
+  ).rejects.toThrow();
+  await inline('template', 'inline-ports', 'orders-consumer', [
+    '--template=tools/ports',
+  ]);
+  const linked = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+  expect(linked.dependencies['orders-consumer']).toEqual(
+    expect.arrayContaining(
+      [name, 'inline-ports', 'order-java'].map((target) =>
+        expect.objectContaining({ target }),
+      ),
+    ),
   );
 }
 

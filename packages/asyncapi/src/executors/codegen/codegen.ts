@@ -25,10 +25,7 @@ export async function readCodegen(root: string, projectRoot: string) {
   return { text, config, output: projectOutput(projectRoot, config) };
 }
 
-export default async function codegen(
-  _options: Record<string, never>,
-  context: ExecutorContext,
-) {
+export async function prepareGeneration(context: ExecutorContext) {
   const project = context.projectGraph.nodes[context.projectName ?? ''];
   if (!project) throw new Error('Choose an AsyncAPI generated project.');
   const { config, output } = await readCodegen(context.root, project.data.root);
@@ -36,7 +33,7 @@ export default async function codegen(
     context.projectGraph,
     config.contract,
   );
-  await publishModels(context.root, output, async () => {
+  const render = async () => {
     const source = await readFile(
       workspacePath(context.root, 'AsyncAPI bundle', bundle.output),
       'utf8',
@@ -44,6 +41,15 @@ export default async function codegen(
     return config.mode === 'template'
       ? renderTemplate(context.root, source, config)
       : renderModels(context.root, source, config);
-  });
+  };
+  return { config, output, render };
+}
+
+export default async function codegen(
+  _options: Record<string, never>,
+  context: ExecutorContext,
+) {
+  const { output, render } = await prepareGeneration(context);
+  await publishModels(context.root, output, render);
   return { success: true };
 }

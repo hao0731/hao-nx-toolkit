@@ -20,6 +20,11 @@
       "schema": "./dist/generators/adopt/schema.json",
       "description": "Adopt an existing AsyncAPI 3.0.0 contract."
     },
+    "connect": {
+      "factory": "./dist/generators/connect/connect",
+      "schema": "./dist/generators/connect/schema.json",
+      "description": "Connect consumer tasks to an AsyncAPI generated project."
+    },
     "models": {
       "factory": "./dist/generators/models/models",
       "schema": "./dist/generators/models/schema.json",

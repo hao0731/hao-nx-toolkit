@@ -16,6 +16,7 @@ type Options = Pick<
   Partial<Pick<TemplateConfiguration, 'outputDirectory' | 'generatedMode'>> & {
     name: string;
     directory?: string;
+    consumer?: string;
     parameters?: string;
   };
 
@@ -61,5 +62,5 @@ export default async function template(tree: Tree, options: Options) {
     JSON.parse(tree.read(schema, 'utf8') ?? ''),
     config.parameters,
   );
-  addGeneratedProject(tree, options, config);
+  await addGeneratedProject(tree, options, config);
 }

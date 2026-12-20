@@ -10,7 +10,7 @@ import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit/contract';
 import { discoverInputs, workspacePath } from '../config/files';
 import { codegenManifest } from '../config/generated';
-import { generatedTarget } from './generated';
+import { driftTarget, generatedTarget } from './generated';
 export { createDependencies } from './dependencies';
 
 /** Include actual installed identities so a removed or replaced tool cannot reuse a cached result. */
@@ -31,7 +31,7 @@ function installedToolsInput(tools: readonly string[]): { runtime: string } {
     "} catch { return 'unavailable'; }",
     "}).join(',')",
   ].join(' ');
-  return { runtime: `node -p "${script}"` };
+  return { runtime: `node --no-warnings -p "${script}"` };
 }
 
 interface PackageConfig {
@@ -97,7 +97,7 @@ export const createNodesV2: CreateNodesV2 = [
               ' has a conflicting target. Set codegenTargetName in nx.json.',
           );
         }
-        const { target } = generatedTarget(
+        const { config, target } = generatedTarget(
           context.workspaceRoot,
           root,
           options,
@@ -108,7 +108,14 @@ export const createNodesV2: CreateNodesV2 = [
             paths.generated,
             {
               projects: {
-                [root]: { targets: { [options.codegenTargetName]: target } },
+                [root]: {
+                  targets: {
+                    [options.codegenTargetName]: target,
+                    ...(config.generatedMode === 'committed' && {
+                      [options.checkGeneratedTargetName]: driftTarget(target),
+                    }),
+                  },
+                },
               },
             },
           ],
@@ -196,7 +203,7 @@ export const createNodesV2: CreateNodesV2 = [
         ].map((file) => `{workspaceRoot}/${file}`),
         {
           runtime:
-            'node -p "process.version + process.platform + process.arch"',
+            'node --no-warnings -p "process.version + process.platform + process.arch"',
         },
         ...['NODE_OPTIONS', 'NODE_PATH', 'TZ', 'LANG', 'LC_ALL'].map((env) => ({
           env,

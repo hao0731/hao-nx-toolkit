@@ -9,10 +9,11 @@ type Options = Pick<ModelConfiguration, 'contract' | 'language' | 'package'> &
   Partial<Pick<ModelConfiguration, 'outputDirectory' | 'generatedMode'>> & {
     name: string;
     directory?: string;
+    consumer?: string;
   };
 
 export default async function models(tree: Tree, options: Options) {
-  addGeneratedProject(
+  await addGeneratedProject(
     tree,
     options,
     parseModelConfiguration({ ...options, mode: 'models' }),

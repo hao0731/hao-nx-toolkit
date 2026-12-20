@@ -1,8 +1,10 @@
 import {
   addProjectConfiguration,
+  createProjectGraphAsync,
   getProjects,
   readJson,
   writeJson,
+  type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
 import { posix } from 'node:path';
@@ -12,11 +14,17 @@ import {
   projectOutput,
   type GeneratedConfiguration,
 } from '../config/generated';
+import { templateInputs } from '../config/template';
+import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
 
-export function addGeneratedProject(
+export async function addGeneratedProject(
   tree: Tree,
-  options: { name: string; directory?: string },
+  options: {
+    name: string;
+    directory?: string;
+    consumer?: string;
+  },
   config: GeneratedConfiguration,
 ) {
   const name = projectName(options.name);
@@ -36,11 +44,28 @@ export function addGeneratedProject(
       'Project "' + config.contract + '" must declare metadata.asyncapi.',
     );
   }
+  let connect: () => void = () => undefined;
+  if (options.consumer !== undefined) {
+    const graph = await createProjectGraphAsync();
+    connect = planConnection(tree, graph, options.consumer, {
+      name,
+      outputDirectory: output,
+      contract: config.contract,
+      additionalProjects: prospectiveTemplateDependencies(
+        tree.root,
+        config,
+        graph,
+      ),
+    });
+  }
   const contents = { $schema: generatedSchema, ...config };
   const existing = projects.get(name);
   if (existing?.root === root && tree.isFile(manifest)) {
     const current = readJson(tree, manifest);
-    if (JSON.stringify(current) === JSON.stringify(contents)) return;
+    if (JSON.stringify(current) === JSON.stringify(contents)) {
+      connect();
+      return;
+    }
   }
   if (
     existing ||
@@ -67,4 +92,27 @@ export function addGeneratedProject(
       posix.join(root, '.gitignore'),
       '/' + config.outputDirectory + '/\n',
     );
+  connect();
+}
+
+/** A new template project has no graph edges yet. Plan the edges that could close a cycle. */
+function prospectiveTemplateDependencies(
+  workspace: string,
+  config: GeneratedConfiguration,
+  graph: ProjectGraph,
+): string[] {
+  if (config.mode !== 'template') return [];
+  const inputs = templateInputs(workspace, config.template);
+  const roots = Object.values(graph.nodes).sort(
+    (a, b) => b.data.root.length - a.data.root.length,
+  );
+  const dependencies = new Set<string>();
+  if (config.modelProject) dependencies.add(config.modelProject);
+  for (const file of inputs.files) {
+    const owner = roots.find(
+      ({ data: { root } }) => root === '.' || file.startsWith(root + '/'),
+    );
+    if (owner) dependencies.add(owner.name);
+  }
+  return [...dependencies];
 }

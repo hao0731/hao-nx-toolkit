@@ -186,3 +186,29 @@ compatibility for a consumer with stricter deserialization rules than the contra
 The task exits nonzero for `breaking`, `review-required`, or `error`. A mixed
 report retains both breaking and review findings. Console output supports text and
 JSON. Saved reports use JSON and isolate files by protocol and project.
+
+### Connect a consumer and check generated files
+
+```sh
+nx generate @hao-nx-toolkit/asyncapi:connect --consumer=orders --generated=order-go --targets=build,test
+nx run orders:build
+nx run order-go:check-generated
+```
+
+The consumer must already have the selected targets. The generator preserves
+their commands and adds an explicit dependency on the configured code generation
+target and a hash input for its outputs. The default targets are `build,test`.
+You can also specify `--consumer=orders` when creating a models or template
+project for a consumer that already has both targets. Set the language's import
+paths and dependencies in the consumer separately.
+
+Use `check-generated` for committed sources. It rerenders from the contract
+bundle, compares file contents, and reports missing, modified and unexpected
+files without writing to the generated directory. Review the differences,
+move unmanaged files outside the output directory, then run the printed
+codegen command and commit the regenerated files. Use
+`checkGeneratedTargetName` to rename this task. Projects with
+`generatedMode: ephemeral` omit the drift task.
+
+The [standalone AsyncAPI example](../../examples/asyncapi-only/) runs a Go
+consumer from a local package archive.

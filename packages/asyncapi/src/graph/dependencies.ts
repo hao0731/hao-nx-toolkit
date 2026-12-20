@@ -10,7 +10,12 @@ import {
   codegenManifest,
   parseGeneratedConfiguration,
 } from '../config/generated';
-import { checkGeneratedTarget, generatedTarget, overlaps } from './generated';
+import {
+  assertDriftTarget,
+  checkGeneratedTarget,
+  generatedTarget,
+  overlaps,
+} from './generated';
 import { discoverInputs, workspacePath } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
@@ -178,6 +183,13 @@ export const createDependencies: CreateDependencies = (
       options.codegenTargetName,
       target,
     );
+    if (config.generatedMode === 'committed')
+      assertDriftTarget(
+        name,
+        project,
+        options.checkGeneratedTargetName,
+        target,
+      );
     if (
       [...generated, ...bundleOutputs].some((path) => overlaps(output, path)) ||
       Object.entries(projects).some(
