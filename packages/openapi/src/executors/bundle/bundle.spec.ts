@@ -19,14 +19,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import bundle from './bundle';
 
-const projectName = 'auth-api';
-const projectRoot = 'contracts/auth service';
+const projectName = 'shipping-api';
+const projectRoot = 'contracts/shipping service';
 const entry = 'versions/v1 spec.yaml';
 const redoclyConfig = 'rules/local rules.yaml';
 const target = 'assemble';
-const output = 'dist custom/auth-api/openapi.yaml';
+const output = 'dist custom/shipping-api/openapi.yaml';
 const bundled =
-  'openapi: 3.0.3\ninfo: { title: Auth API, version: 1.0.0 }\npaths: {}\n';
+  'openapi: 3.0.3\ninfo: { title: Shipping API, version: 1.0.0 }\npaths: {}\n';
 
 let context: ExecutorContext;
 let bundleTarget: TargetConfiguration;
@@ -103,7 +103,7 @@ describe('OpenAPI bundle executor', () => {
     await expect(bundle({}, context)).resolves.toEqual({ success: true });
     expect(parse(readFileSync(join(workspace, output), 'utf8'))).toEqual({
       openapi: '3.0.3',
-      info: { title: 'Auth API', version: '1.0.0' },
+      info: { title: 'Shipping API', version: '1.0.0' },
       paths: {},
     });
   });
@@ -162,7 +162,7 @@ describe('OpenAPI bundle executor', () => {
     installCli(`
       const fs = require('node:fs');
       const args = process.argv.slice(2);
-      fs.writeFileSync(args[args.indexOf('--output') + 1], ${JSON.stringify(bundled.replace('Auth API', 'Published API'))});
+      fs.writeFileSync(args[args.indexOf('--output') + 1], ${JSON.stringify(bundled.replace('Shipping API', 'Published API'))});
     `);
 
     await expect(bundle({}, context)).rejects.toThrow(
@@ -172,12 +172,12 @@ describe('OpenAPI bundle executor', () => {
   });
 
   it('keeps a referenced schema intact when the bundle output overlaps it', async () => {
-    const fragment = 'versions/token-request.yaml';
+    const fragment = 'versions/quote-request.yaml';
     const bytes = 'type: string';
     write(
       join(project, entry),
       bundled +
-        'components: {schemas: {Token: {$ref: "./token-request.yaml"}}}\n',
+        'components: {schemas: {PostalCode: {$ref: "./quote-request.yaml"}}}\n',
     );
     write(join(project, fragment), bytes);
     bundleTarget.outputs = ['{projectRoot}/' + fragment];
@@ -188,7 +188,7 @@ describe('OpenAPI bundle executor', () => {
     );
 
     await expect(bundle({}, context)).rejects.toThrow(
-      /bundle output.*overlaps.*token-request.yaml/,
+      /bundle output.*overlaps.*quote-request.yaml/,
     );
     expect(readFileSync(join(project, fragment), 'utf8')).toBe(bytes);
   });

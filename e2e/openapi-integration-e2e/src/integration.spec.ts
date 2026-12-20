@@ -22,10 +22,10 @@ const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const core = '@hao-nx-toolkit/openapi';
 const adapter = '@hao-nx-toolkit/openapi-go';
-const auth = 'contracts/openapi/auth-api';
+const shipping = 'contracts/openapi/shipping-api';
 const generated = 'libs/generated/go';
-const server = 'auth-server';
-const client = 'auth-client';
+const server = 'shipping-server';
+const client = 'shipping-client';
 const moduleName = 'example.com/openapi-fixture';
 const serverImport = `${moduleName}/${generated}/${server}/generated`;
 const clientImport = `${moduleName}/${generated}/${client}/generated`;
@@ -256,35 +256,35 @@ beforeAll(async () => {
   await nx(
     'generate',
     `${core}:contract`,
-    '--name=auth-api',
+    '--name=shipping-api',
     '--layout=single',
     '--no-interactive',
   );
-  copyFixture('auth-api.yaml', `${auth}/openapi.yaml`);
-  copyFixture('token-request.yaml', 'shared/token-request.yaml');
+  copyFixture('shipping-api.yaml', `${shipping}/openapi.yaml`);
+  copyFixture('quote-request.yaml', 'shared/quote-request.yaml');
   copyFixture('go.mod');
   copyFixture('go.sum');
   json('shared/project.json', { name: 'shared', projectType: 'library' });
-  const authProject = JSON.parse(
-    readFileSync(join(workspace, auth, 'project.json'), 'utf8'),
+  const shippingProject = JSON.parse(
+    readFileSync(join(workspace, shipping, 'project.json'), 'utf8'),
   );
-  json(`${auth}/project.json`, {
-    ...authProject,
+  json(`${shipping}/project.json`, {
+    ...shippingProject,
     implicitDependencies: ['shared'],
   });
   const audit = 'contracts/openapi/audit-api';
-  copyFixture('auth-api.yaml', `${audit}/openapi.yaml`);
+  copyFixture('shipping-api.yaml', `${audit}/openapi.yaml`);
   copyFileSync(
-    join(workspace, auth, 'redocly.yaml'),
+    join(workspace, shipping, 'redocly.yaml'),
     join(workspace, audit, 'redocly.yaml'),
   );
   json(`${audit}/project.json`, {
-    ...authProject,
+    ...shippingProject,
     name: 'audit-api',
     implicitDependencies: ['shared'],
   });
-  consumer('auth-service', 'Auth', serverImport, 'Handler');
-  consumer('sidecar', 'Sidecar', clientImport, 'NewClient');
+  consumer('shipping-service', 'Shipping', serverImport, 'Handler');
+  consumer('storefront', 'Storefront', clientImport, 'NewClient');
   json('apps/unrelated/project.json', {
     name: 'unrelated',
     projectType: 'application',
@@ -293,18 +293,18 @@ beforeAll(async () => {
   await nx(
     'generate',
     `${adapter}:server`,
-    '--contract=auth-api',
+    '--contract=shipping-api',
     `--name=${server}`,
-    '--consumer=auth-service',
+    '--consumer=shipping-service',
     '--generatedMode=ephemeral',
     '--no-interactive',
   );
   await nx(
     'generate',
     `${adapter}:client`,
-    '--contract=auth-api',
+    '--contract=shipping-api',
     `--name=${client}`,
-    '--consumer=sidecar',
+    '--consumer=storefront',
     '--generatedMode=ephemeral',
     '--no-interactive',
   );
@@ -331,17 +331,21 @@ it(
     expect(existsSync(join(workspace, serverFile))).toBe(false);
     expect(existsSync(join(workspace, clientFile))).toBe(false);
 
-    const build = await nx('build', 'auth-service', '--output-style=static');
+    const build = await nx(
+      'build',
+      'shipping-service',
+      '--output-style=static',
+    );
     expect(build.match(/^> nx run .+$/gm)).toEqual([
-      '> nx run auth-api:verify-api',
-      '> nx run auth-api:assemble',
-      '> nx run auth-server:generate-go',
-      '> nx run auth-service:build',
+      '> nx run shipping-api:verify-api',
+      '> nx run shipping-api:assemble',
+      '> nx run shipping-server:generate-go',
+      '> nx run shipping-service:build',
     ]);
     expect(existsSync(join(workspace, serverFile))).toBe(true);
     expect(existsSync(join(workspace, clientFile))).toBe(false);
     expect(
-      existsSync(join(workspace, 'compiled specs/auth-api/openapi.yaml')),
+      existsSync(join(workspace, 'compiled specs/shipping-api/openapi.yaml')),
     ).toBe(true);
     expect(await git('status', '--porcelain')).toBe('');
   },
@@ -389,7 +393,7 @@ it(
   'reuses codegen output, restores the complete generated directories, and invalidates on changed tool bytes',
   async () => {
     const first = await generateBoth();
-    expect(taskLine(first, 'auth-api:assemble')).toBeTruthy();
+    expect(taskLine(first, 'shipping-api:assemble')).toBeTruthy();
     expect(taskLine(first, `${client}:generate-go`)).toBe(
       `> nx run ${client}:generate-go`,
     );
@@ -422,7 +426,7 @@ it(
       /^v2\.9\.0\s*$/m,
     );
     const changed = await generateBoth();
-    expect(taskLine(changed, 'auth-api:assemble')).toContain('cache');
+    expect(taskLine(changed, 'shipping-api:assemble')).toContain('cache');
     for (const project of projects) {
       expect(taskLine(changed, `${project}:generate-go`)).toBe(
         `> nx run ${project}:generate-go`,
@@ -436,8 +440,8 @@ it(
 it(
   'rechecks a changed Redocly rule and keeps the identical Go generation cached',
   async () => {
-    const config = `${auth}/redocly.yaml`;
-    const rule = `${auth}/cache-test-rule.mjs`;
+    const config = `${shipping}/redocly.yaml`;
+    const rule = `${shipping}/cache-test-rule.mjs`;
     const original = readFileSync(join(workspace, config), 'utf8');
     function writeRule(message: string) {
       write(
@@ -446,9 +450,9 @@ it(
   id: 'fixture',
   rules: {
     oas3: {
-      'exchange-warning': () => ({
+      'quote-warning': () => ({
         Operation(operation, { report, location }) {
-          if (operation.operationId === 'exchange') {
+          if (operation.operationId === 'quote') {
             report({ message: ${JSON.stringify(message)}, location });
           }
         },
@@ -461,14 +465,14 @@ it(
     try {
       write(
         config,
-        'extends: [recommended]\nplugins: [./cache-test-rule.mjs]\nrules:\n  fixture/exchange-warning: warn\n',
+        'extends: [recommended]\nplugins: [./cache-test-rule.mjs]\nrules:\n  fixture/quote-warning: warn\n',
       );
-      writeRule('Original exchange warning');
-      expect(await generateBoth()).toContain('Original exchange warning');
+      writeRule('Original quote warning');
+      expect(await generateBoth()).toContain('Original quote warning');
       const repeat = await generateBoth();
       for (const task of [
-        'auth-api:verify-api',
-        'auth-api:assemble',
+        'shipping-api:verify-api',
+        'shipping-api:assemble',
         `${server}:generate-go`,
         `${client}:generate-go`,
       ]) {
@@ -476,14 +480,14 @@ it(
       }
       const bundlePath = join(
         workspace,
-        'compiled specs/auth-api/openapi.yaml',
+        'compiled specs/shipping-api/openapi.yaml',
       );
       const bundle = readFileSync(bundlePath);
-      writeRule('Updated exchange warning');
+      writeRule('Updated quote warning');
       const changed = await generateBoth();
-      expect(changed).toContain('Updated exchange warning');
-      expect(changed).not.toContain('Original exchange warning');
-      for (const task of ['auth-api:verify-api', 'auth-api:assemble']) {
+      expect(changed).toContain('Updated quote warning');
+      expect(changed).not.toContain('Original quote warning');
+      for (const task of ['shipping-api:verify-api', 'shipping-api:assemble']) {
         expect(taskLine(changed, task)).toBe(`> nx run ${task}`);
       }
       expect(readFileSync(bundlePath)).toEqual(bundle);
@@ -539,7 +543,10 @@ it(
     for (const project of [server, client]) {
       expect(taskLine(repeat, `${project}:generate-go`)).toContain('cache');
     }
-    const bundlePath = join(workspace, 'compiled specs/auth-api/openapi.yaml');
+    const bundlePath = join(
+      workspace,
+      'compiled specs/shipping-api/openapi.yaml',
+    );
     const bundle = readFileSync(bundlePath);
     const output = [server, client].map(outputHashes);
     const root = JSON.parse(manifest);
@@ -579,10 +586,10 @@ async function affectedProjects(path: string) {
 it(
   'selects both consumers from a shared schema change and runs the renamed prerequisites',
   async () => {
-    const path = 'shared/token-request.yaml';
+    const path = 'shared/quote-request.yaml';
     const schema = readFileSync(join(workspace, path), 'utf8');
     const previous = readFileSync(
-      join(workspace, auth, 'openapi.yaml'),
+      join(workspace, shipping, 'openapi.yaml'),
       'utf8',
     );
     try {
@@ -590,17 +597,17 @@ it(
       expect(await affectedProjects(path)).toEqual(
         [
           'audit-api',
-          'auth-api',
+          'shipping-api',
           client,
           server,
-          'auth-service',
+          'shipping-service',
           'shared',
-          'sidecar',
+          'storefront',
         ].sort(),
       );
-      expect(readFileSync(join(workspace, auth, 'openapi.yaml'), 'utf8')).toBe(
-        previous,
-      );
+      expect(
+        readFileSync(join(workspace, shipping, 'openapi.yaml'), 'utf8'),
+      ).toBe(previous);
 
       const graphFile = '.nx/affected-task-graph.json';
       await nx(
@@ -624,12 +631,12 @@ it(
         ]),
       );
       expect(dependencies).toEqual({
-        'auth-api:assemble': ['auth-api:verify-api'],
-        'auth-api:verify-api': [],
-        'auth-server:generate-go': ['auth-api:assemble'],
-        'auth-client:generate-go': ['auth-api:assemble'],
-        'auth-service:build': ['auth-server:generate-go'],
-        'sidecar:build': ['auth-client:generate-go'],
+        'shipping-api:assemble': ['shipping-api:verify-api'],
+        'shipping-api:verify-api': [],
+        'shipping-server:generate-go': ['shipping-api:assemble'],
+        'shipping-client:generate-go': ['shipping-api:assemble'],
+        'shipping-service:build': ['shipping-server:generate-go'],
+        'storefront:build': ['shipping-client:generate-go'],
       });
 
       const build = await nx(
@@ -639,7 +646,7 @@ it(
         `--files=${path}`,
         '--output-style=static',
       );
-      for (const task of ['auth-service:build', 'sidecar:build']) {
+      for (const task of ['shipping-service:build', 'storefront:build']) {
         expect(taskLine(build, task)).toBe(`> nx run ${task}`);
       }
       for (const [project, role] of [
@@ -718,10 +725,10 @@ type {{.TypeName}} {{if .IsAlias}}={{end}} {{.Schema.TypeDecl}}
 
       write(path, template('Updated shared template'));
       expect(await affectedProjects(path)).toEqual(
-        [owner, server, client, 'auth-service', 'sidecar'].sort(),
+        [owner, server, client, 'shipping-service', 'storefront'].sort(),
       );
       const changed = await generateBoth();
-      expect(taskLine(changed, 'auth-api:assemble')).toContain('cache');
+      expect(taskLine(changed, 'shipping-api:assemble')).toContain('cache');
       for (const [project, file] of roles) {
         const task = `${project}:generate-go`;
         expect(taskLine(changed, task)).toBe(`> nx run ${task}`);
@@ -757,9 +764,9 @@ it(
         const root = dirname(manifestPath);
         const { executors } = require(resolve(root, require(manifestPath).executors));
         const hasher = require(resolve(root, executors.codegen.hasher)).default;
-        const task = { id: 'auth-client:generate-go', target: { project: 'auth-client', target: 'generate-go' } };
+        const task = { id: 'shipping-client:generate-go', target: { project: 'shipping-client', target: 'generate-go' } };
         const context = {
-          projectGraph: { nodes: { 'auth-client': { data: { root: process.argv[1] } } } },
+          projectGraph: { nodes: { 'shipping-client': { data: { root: process.argv[1] } } } },
           taskGraph: {},
           hasher: { hashTask: async () => ({ value: 'fixed-base-hash' }) }
         };
@@ -790,7 +797,7 @@ it(
 );
 
 it(
-  'selects the Client and Sidecar when the Client config alone is edited',
+  'selects the Client and Storefront when the Client config alone is edited',
   async () => {
     const path = `${generated}/${client}/oapi-codegen.yaml`;
     const configuration = readFileSync(join(workspace, path), 'utf8');
@@ -800,17 +807,15 @@ it(
       client,
       'generated/client.gen.go',
     );
-    await nx('build', 'auth-service', '--output-style=static');
-    await nx('build', 'sidecar', '--output-style=static');
-    expect(readFileSync(output, 'utf8')).toContain(
-      'type ExchangeResponse struct',
-    );
+    await nx('build', 'shipping-service', '--output-style=static');
+    await nx('build', 'storefront', '--output-style=static');
+    expect(readFileSync(output, 'utf8')).toContain('type QuoteResponse struct');
     try {
       write(
         path,
         configuration + 'output-options:\n  response-type-suffix: ApiResult\n',
       );
-      expect(await affectedProjects(path)).toEqual([client, 'sidecar']);
+      expect(await affectedProjects(path)).toEqual([client, 'storefront']);
       const build = await nx(
         'affected',
         '-t',
@@ -819,17 +824,17 @@ it(
         '--output-style=static',
       );
       const contents = readFileSync(output, 'utf8');
-      expect(contents, build).toContain('type ExchangeApiResult struct');
-      expect(contents, build).not.toContain('type ExchangeResponse struct');
+      expect(contents, build).toContain('type QuoteApiResult struct');
+      expect(contents, build).not.toContain('type QuoteResponse struct');
       expect(taskLine(build, `${client}:generate-go`), build).toBe(
         `> nx run ${client}:generate-go`,
       );
-      expect(taskLine(build, 'sidecar:build'), build).toBe(
-        '> nx run sidecar:build',
+      expect(taskLine(build, 'storefront:build'), build).toBe(
+        '> nx run storefront:build',
       );
       // The task-level selection in Nx 24 may include cached prerequisites from
       // the other consumer. Project selection and actual execution are separate checks.
-      for (const task of [`${server}:generate-go`, 'auth-service:build']) {
+      for (const task of [`${server}:generate-go`, 'shipping-service:build']) {
         expect(build.split(/\r?\n/)).not.toContain(`> nx run ${task}`);
       }
     } finally {
@@ -843,7 +848,7 @@ it(
   'round-trips HTTP between the generated Client and Strict Server',
   async () => {
     const generation = await generateBoth();
-    expect(taskLine(generation, 'auth-api:assemble')).toBeTruthy();
+    expect(taskLine(generation, 'shipping-api:assemble')).toBeTruthy();
     const serverCode = readFileSync(
       join(workspace, generated, server, 'generated/server.gen.go'),
       'utf8',
@@ -856,9 +861,9 @@ it(
     expect(serverCode).not.toContain('func NewClient');
     expect(clientCode).toContain('func NewClientWithResponses');
     expect(clientCode).not.toContain('type StrictServerInterface');
-    const sidecar = await nx('test', 'sidecar', '--output-style=static');
-    expect(taskLine(sidecar, `${client}:generate-go`)).toBeTruthy();
-    expect(taskLine(sidecar, 'sidecar:test')).toBeTruthy();
+    const storefront = await nx('test', 'storefront', '--output-style=static');
+    expect(taskLine(storefront, `${client}:generate-go`)).toBeTruthy();
+    expect(taskLine(storefront, 'storefront:test')).toBeTruthy();
 
     copyFixture('roundtrip_test.go', 'roundtrip_test.go');
     const { stdout } = await command('go', ['test', '-count=1', '-v', '.']);
@@ -875,18 +880,18 @@ it(
 it(
   'reconnects an existing build when the codegen target and ignored output are renamed',
   async () => {
-    const consumerName = 'auth-service';
+    const consumerName = 'shipping-service';
     const projectPath = `apps/${consumerName}/project.json`;
     const serverRoot = `${generated}/${server}`;
     const toolConfig = `${serverRoot}/oapi-codegen.yaml`;
-    const schemaPath = 'shared/token-request.yaml';
+    const schemaPath = 'shared/quote-request.yaml';
     const files = ['nx.json', projectPath, toolConfig, schemaPath];
     const originals = Object.fromEntries(
       files.map((path) => [path, readFileSync(join(workspace, path), 'utf8')]),
     );
     const directory = `${serverRoot}/generated`;
-    const output = `${directory}/auth [v2].go`;
-    const outputGlob = `${directory}/auth [[]v2[]].go`;
+    const output = `${directory}/shipping [v2].go`;
+    const outputGlob = `${directory}/shipping [[]v2[]].go`;
     const buildTask = `${consumerName}:build`;
     const newTarget = 'generate-renamed';
     const build = () => nx('build', consumerName, '--output-style=static');
@@ -921,7 +926,7 @@ it(
         toolConfig,
         originals[toolConfig].replace(
           'output: generated/server.gen.go',
-          'output: generated/auth [v2].go',
+          'output: generated/shipping [v2].go',
         ),
       );
       await connect();
@@ -967,7 +972,7 @@ it(
 
       write(
         schemaPath,
-        originals[schemaPath] + '  tenant:\n    type: string\n',
+        originals[schemaPath] + '  carrier:\n    type: string\n',
       );
       const changed = await build();
       expect(taskLine(changed, `${server}:${newTarget}`)).toBe(
@@ -975,7 +980,7 @@ it(
       );
       expect(taskLine(changed, buildTask)).toBe(`> nx run ${buildTask}`);
       expect(readFileSync(join(workspace, output), 'utf8')).toMatch(
-        /Tenant\s+\*string/,
+        /Carrier\s+\*string/,
       );
     } finally {
       for (const [file, contents] of Object.entries(originals)) {
@@ -997,27 +1002,27 @@ it(
     expect(await check()).toContain('are accounted for');
 
     for (const path of [
-      auth,
+      shipping,
       `${generated}/${server}`,
       `${generated}/${client}`,
     ]) {
       rmSync(join(workspace, path), { recursive: true });
     }
-    for (const name of ['auth-service', 'sidecar']) {
+    for (const name of ['shipping-service', 'storefront']) {
       json(`apps/${name}/project.json`, { name, projectType: 'application' });
     }
     const projects: string[] = JSON.parse(
       await nx('show', 'projects', '--json'),
     );
     expect(projects).toEqual(
-      expect.arrayContaining(['audit-api', 'auth-service', 'sidecar']),
+      expect.arrayContaining(['audit-api', 'shipping-service', 'storefront']),
     );
-    for (const removed of ['auth-api', server, client]) {
+    for (const removed of ['shipping-api', server, client]) {
       expect(projects).not.toContain(removed);
     }
 
     await expect(check()).rejects.toThrow(
-      /removed or no longer managed.*"auth-api"/,
+      /removed or no longer managed.*"shipping-api"/,
     );
   },
   timeout,

@@ -16,11 +16,11 @@ const options = {
 // Captured from oasdiff 1.46.0 for a new required request property.
 const requiredProperty = {
   id: 'request-property-became-required',
-  text: 'the request property `serviceAccountName` became required',
+  text: 'the request property `deliveryMethod` became required',
   level: 3,
   operation: 'POST',
-  operationId: 'exchange',
-  path: '/tokens/exchange',
+  operationId: 'quote',
+  path: '/shipping/quotes',
 };
 
 function completed(status: number, stdout: string, stderr = '') {
@@ -56,11 +56,11 @@ describe('compareOpenApi', () => {
   it('applies the selected severity threshold and keeps the warning in both reports', () => {
     const warning = {
       id: 'request-property-pattern-changed',
-      text: 'changed the pattern of the request property `token` from `a+` to `a*b`',
+      text: 'changed the pattern of the request property `postalCode` from `a+` to `a*b`',
       level: 2,
       operation: 'POST',
-      operationId: 'exchange',
-      path: '/tokens/exchange',
+      operationId: 'quote',
+      path: '/shipping/quotes',
     };
     completed(0, JSON.stringify([warning]));
     expect(compareOpenApi(options)).toMatchObject({

@@ -51,18 +51,22 @@ describe('paths in an OpenAPI workspace', () => {
     symlinkSync(outside, join(workspace, 'dist'), 'junction');
 
     expect(() =>
-      resolveWorkspacePath(workspace, 'dist/auth/openapi.yaml', 'bundle'),
+      resolveWorkspacePath(workspace, 'dist/shipping/openapi.yaml', 'bundle'),
     ).toThrow(/bundle.*outside/);
   });
 });
 
 describe('bundle outputs', () => {
   it('assigns each scoped and unscoped project a distinct portable output', () => {
-    const outputs = ['auth', '@scope/auth', '@scope-auth', 'Auth', 'CON'].map(
-      (name) => resolveBundleOutput(name, 'outputs\\API bundles'),
-    );
+    const outputs = [
+      'shipping',
+      '@scope/shipping',
+      '@scope-shipping',
+      'Shipping',
+      'CON',
+    ].map((name) => resolveBundleOutput(name, 'outputs\\API bundles'));
 
-    expect(outputs[0]).toBe('outputs/API bundles/auth/openapi.yaml');
+    expect(outputs[0]).toBe('outputs/API bundles/shipping/openapi.yaml');
     expect(
       outputs.every((output) =>
         /^outputs\/API bundles\/[^/]+\/openapi\.yaml$/.test(output),

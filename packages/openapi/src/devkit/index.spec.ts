@@ -9,13 +9,13 @@ import {
 } from './index';
 
 const project: ProjectConfiguration = {
-  root: 'contracts/openapi/auth',
-  metadata: { openapi: { entry: 'specs\\auth.yaml' } },
+  root: 'contracts/openapi/shipping',
+  metadata: { openapi: { entry: 'specs\\shipping.yaml' } },
   targets: {
     'package-api': {
       executor: '@hao-nx-toolkit/openapi:bundle',
       outputs: [
-        '{workspaceRoot}/artifacts/spec archives/auth-api/openapi.yaml',
+        '{workspaceRoot}/artifacts/spec archives/shipping-api/openapi.yaml',
       ],
     },
     bundle: { executor: 'nx:run-commands' },
@@ -24,7 +24,7 @@ const project: ProjectConfiguration = {
 
 function graphWith(data: ProjectConfiguration = project): ProjectGraph {
   return {
-    nodes: { 'auth-api': { name: 'auth-api', type: 'lib', data } },
+    nodes: { 'shipping-api': { name: 'shipping-api', type: 'lib', data } },
     dependencies: {},
   };
 }
@@ -43,13 +43,13 @@ function graphWithOutput(output: string): ProjectGraph {
 
 describe('OpenAPI devkit', () => {
   it('reads the actual bundle target and workspace-relative paths from the graph', () => {
-    expect(resolveOpenApiContract(graphWith(), 'auth-api')).toEqual({
-      name: 'auth-api',
-      root: 'contracts/openapi/auth',
-      entry: 'contracts/openapi/auth/specs/auth.yaml',
+    expect(resolveOpenApiContract(graphWith(), 'shipping-api')).toEqual({
+      name: 'shipping-api',
+      root: 'contracts/openapi/shipping',
+      entry: 'contracts/openapi/shipping/specs/shipping.yaml',
       bundle: {
         target: 'package-api',
-        output: 'artifacts/spec archives/auth-api/openapi.yaml',
+        output: 'artifacts/spec archives/shipping-api/openapi.yaml',
       },
     });
   });
@@ -58,8 +58,8 @@ describe('OpenAPI devkit', () => {
     const graph = graphWithOutput(
       '{projectRoot}/../other-project/openapi.yaml',
     );
-    expect(() => resolveOpenApiContract(graph, 'auth-api')).toThrow(
-      /auth-api.*package-api.*relative path/,
+    expect(() => resolveOpenApiContract(graph, 'shipping-api')).toThrow(
+      /shipping-api.*package-api.*relative path/,
     );
   });
 
@@ -70,9 +70,9 @@ describe('OpenAPI devkit', () => {
     expect(() =>
       resolveOpenApiContract(
         graphWith({ ...project, metadata: {} }),
-        'auth-api',
+        'shipping-api',
       ),
-    ).toThrow(/auth-api.*metadata.openapi.*:adopt/);
+    ).toThrow(/shipping-api.*metadata.openapi.*:adopt/);
   });
 
   it('reports an ambiguous or absent bundle target', () => {
@@ -85,17 +85,20 @@ describe('OpenAPI devkit', () => {
     ];
     for (const targets of invalidTargets) {
       expect(() =>
-        resolveOpenApiContract(graphWith({ ...project, targets }), 'auth-api'),
+        resolveOpenApiContract(
+          graphWith({ ...project, targets }),
+          'shipping-api',
+        ),
       ).toThrow(
-        /auth-api.*exactly one OpenAPI bundle target.*bundleTargetName/,
+        /shipping-api.*exactly one OpenAPI bundle target.*bundleTargetName/,
       );
     }
   });
 
   it('schedules exactly the selected contract bundle without forwarding params', () => {
-    const descriptor = resolveOpenApiContract(graphWith(), 'auth-api');
+    const descriptor = resolveOpenApiContract(graphWith(), 'shipping-api');
     expect(createBundleDependency(descriptor)).toEqual({
-      projects: ['auth-api'],
+      projects: ['shipping-api'],
       target: 'package-api',
       params: 'ignore',
     });
@@ -103,9 +106,9 @@ describe('OpenAPI devkit', () => {
 
   it('uses the actual bundle filename when hashing a prerequisite output', () => {
     const graph = graphWithOutput('{projectRoot}/dist/bundled contract.json');
-    const descriptor = resolveOpenApiContract(graph, 'auth-api');
+    const descriptor = resolveOpenApiContract(graph, 'shipping-api');
     expect(descriptor.bundle.output).toBe(
-      'contracts/openapi/auth/dist/bundled contract.json',
+      'contracts/openapi/shipping/dist/bundled contract.json',
     );
     expect(createBundleInput(descriptor)).toEqual({
       dependentTasksOutputFiles: '**/bundled contract.json',
@@ -154,13 +157,13 @@ describe('OpenAPI devkit', () => {
 
   it('computes the renamed bundle target and relocated output before graph inference', () => {
     expect(
-      resolveOpenApiBundle('auth-api', {
+      resolveOpenApiBundle('shipping-api', {
         bundleTargetName: 'package-api',
         bundleDirectory: 'artifacts\\spec archives',
       }),
     ).toEqual({
       target: 'package-api',
-      output: 'artifacts/spec archives/auth-api/openapi.yaml',
+      output: 'artifacts/spec archives/shipping-api/openapi.yaml',
     });
   });
 
@@ -168,9 +171,9 @@ describe('OpenAPI devkit', () => {
     const options = readOpenApiPluginOptions({
       plugins: ['@hao-nx-toolkit/openapi'],
     });
-    expect(resolveOpenApiBundle('auth-api', options)).toEqual({
+    expect(resolveOpenApiBundle('shipping-api', options)).toEqual({
       target: 'bundle',
-      output: 'dist/contracts/auth-api/openapi.yaml',
+      output: 'dist/contracts/shipping-api/openapi.yaml',
     });
   });
 });

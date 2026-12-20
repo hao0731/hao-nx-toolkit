@@ -25,7 +25,7 @@
   },
   "examples": [
     {
-      "command": "nx run auth-server-go:check-generated",
+      "command": "nx run shipping-server-go:check-generated",
       "description": "Report generated file differences."
     }
   ]

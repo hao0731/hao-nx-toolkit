@@ -7,31 +7,31 @@ import modelsGenerator from './models';
 describe('OpenAPI Go models generator', () => {
   it('scaffolds models with unused schemas retained and no client or server generation', async () => {
     const tree = createTreeWithEmptyWorkspace();
-    addProjectConfiguration(tree, 'auth-api', {
-      root: 'contracts/auth',
+    addProjectConfiguration(tree, 'shipping-api', {
+      root: 'contracts/shipping',
       projectType: 'library',
       metadata: { openapi: { entry: 'openapi.yaml' } },
     });
 
     const options = {
-      contract: 'auth-api',
-      name: 'auth-models',
-      directory: 'libs/auth models',
-      package: 'Auth-Models',
+      contract: 'shipping-api',
+      name: 'shipping-models',
+      directory: 'libs/shipping models',
+      package: 'Shipping-Models',
       outputDirectory: 'codegen/types',
       generatedMode: 'ephemeral' as const,
-      tags: 'domain:auth',
+      tags: 'domain:shipping',
     };
     await modelsGenerator(tree, options);
 
-    const root = 'libs/auth models';
-    expect(getProjects(tree).get('auth-models')).toMatchObject({
+    const root = 'libs/shipping models';
+    expect(getProjects(tree).get('shipping-models')).toMatchObject({
       root,
       projectType: 'library',
-      tags: ['type:generated', 'protocol:openapi', 'domain:auth'],
+      tags: ['type:generated', 'protocol:openapi', 'domain:shipping'],
     });
     expect(readJson(tree, `${root}/openapi-go.json`)).toEqual({
-      contract: 'auth-api',
+      contract: 'shipping-api',
       config: 'oapi-codegen.yaml',
       outputDirectory: 'codegen/types',
       generatedMode: 'ephemeral',
@@ -39,7 +39,7 @@ describe('OpenAPI Go models generator', () => {
     expect(
       parse(tree.read(`${root}/oapi-codegen.yaml`, 'utf-8') ?? ''),
     ).toEqual({
-      package: 'auth_models',
+      package: 'shipping_models',
       generate: { models: true },
       'output-options': { 'skip-prune': true },
       output: 'codegen/types/models.gen.go',

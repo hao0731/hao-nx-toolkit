@@ -32,11 +32,11 @@ import {
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const manager = process.env.TOOLKIT_E2E_NPM === 'true' ? 'npm' : 'pnpm';
-const contract = 'contracts/auth API';
+const contract = 'contracts/shipping API';
 const entry = `${contract}/openapi.json`;
-const schema = `${contract}/token-request.json`;
+const schema = `${contract}/quote-request.json`;
 const reports = 'reports/comparison.json';
-const bundle = 'dist/contracts/auth-api/openapi.yaml';
+const bundle = 'dist/contracts/shipping-api/openapi.yaml';
 
 interface Comparison {
   result: 'pass' | 'breaking' | 'error' | 'skipped-new';
@@ -58,39 +58,39 @@ let originalEntry: Buffer;
 const spec = {
   openapi: '3.0.3',
   info: {
-    title: 'Auth API',
+    title: 'Shipping API',
     version: '1.0.0',
     license: { name: 'MIT', url: 'https://opensource.org/license/mit' },
   },
-  servers: [{ url: 'https://auth.example.invalid' }],
+  servers: [{ url: 'https://shipping.example.invalid' }],
   security: [],
   paths: {
-    '/tokens/exchange': {
+    '/shipping/quotes': {
       post: {
-        summary: 'Exchange a token',
-        operationId: 'exchange',
+        summary: 'Get a shipping quote',
+        operationId: 'quote',
         requestBody: {
           required: true,
           content: {
             'application/json': {
-              schema: { $ref: './token-request.json' },
+              schema: { $ref: './quote-request.json' },
             },
           },
         },
         responses: {
           '200': {
-            description: 'The exchanged token',
+            description: 'Shipping cost in US cents',
             content: {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['jwt'],
-                  properties: { jwt: { type: 'string' } },
+                  required: ['priceCents'],
+                  properties: { priceCents: { type: 'integer' } },
                 },
               },
             },
           },
-          '400': { description: 'Invalid token' },
+          '400': { description: 'Invalid postal code' },
         },
       },
     },
@@ -101,10 +101,12 @@ function request(property?: 'optional' | 'required') {
   json(workspace, schema, {
     type: 'object',
     required:
-      property === 'required' ? ['token', 'serviceAccountName'] : ['token'],
+      property === 'required'
+        ? ['postalCode', 'deliveryMethod']
+        : ['postalCode'],
     properties: {
-      token: { type: 'string' },
-      ...(property ? { serviceAccountName: { type: 'string' } } : {}),
+      postalCode: { type: 'string' },
+      ...(property ? { deliveryMethod: { type: 'string' } } : {}),
     },
   });
 }
@@ -156,7 +158,7 @@ async function compare(
   expected: Comparison['result'],
   root = workspace,
   cli = nx,
-  project = 'auth-api',
+  project = 'shipping-api',
 ) {
   // A previous report cannot satisfy the next check.
   rmSync(join(root, reports), { force: true });
@@ -294,7 +296,7 @@ beforeAll(async () => {
   await nxSuccess(
     'generate',
     `${core}:contract`,
-    '--name=auth-api',
+    '--name=shipping-api',
     `--directory=${contract}`,
     '--format=json',
     '--layout=single',
@@ -315,10 +317,10 @@ afterAll(() => {
 it(
   'lints, bundles and compares the Core package with no adapter installed',
   async () => {
-    await nxSuccess('run', 'auth-api:lint', '--output-style=static');
-    await nxSuccess('run', 'auth-api:bundle', '--output-style=static');
+    await nxSuccess('run', 'shipping-api:lint', '--output-style=static');
+    await nxSuccess('run', 'shipping-api:bundle', '--output-style=static');
     expect(readFileSync(join(workspace, bundle), 'utf8')).toContain(
-      '/tokens/exchange:',
+      '/shipping/quotes:',
     );
     const current = await compare([`--against=${sha}`], 'pass');
     expect(current.baseline.sha).toBe(sha);
@@ -358,15 +360,15 @@ it(
     expect(report.changes).toContainEqual(
       expect.objectContaining({
         operation: 'POST',
-        path: '/tokens/exchange',
+        path: '/shipping/quotes',
         rule: 'new-required-request-property',
-        summary: expect.stringContaining('serviceAccountName'),
+        summary: expect.stringContaining('deliveryMethod'),
       }),
     );
     expect(await git('status', '--porcelain')).toBe(status);
     expect(await git('ls-files', '--stage')).toBe(index);
     expect(readFileSync(join(workspace, entry))).toEqual(originalEntry);
-    const requiredRevision = await commit('Require the service account');
+    const requiredRevision = await commit('Require the delivery method');
     await git('branch', '-f', ref, requiredRevision);
     expect((await compare([`--against=${ref}`], 'pass')).baseline.sha).toBe(
       requiredRevision,
@@ -385,7 +387,7 @@ it(
       [`--against=${'0'.repeat(40)}`, /resolve.*Git baseline/i],
       [
         `--against=${brokenSnapshot}`,
-        /Missing tracked baseline file.*token-request/,
+        /Missing tracked baseline file.*quote-request/,
       ],
       [
         '--baselineFile=reports/corrupt.yaml',
@@ -441,16 +443,16 @@ it(
   'prevents a custom bundle destination from replacing another contract entry',
   async () => {
     const configuration = readFileSync(join(workspace, 'nx.json'));
-    const other = 'openapi-artifacts/auth-api';
+    const other = 'openapi-artifacts/shipping-api';
     const otherEntry = other + '/openapi.yaml';
     const original = JSON.stringify(spec).replace(
-      './token-request.json',
-      '#/components/schemas/Token',
+      './quote-request.json',
+      '#/components/schemas/PostalCode',
     );
     // The conflicting entry is a valid contract document with an independent schema.
     const protectedContract = {
       ...JSON.parse(original),
-      components: { schemas: { Token: { type: 'string' } } },
+      components: { schemas: { PostalCode: { type: 'string' } } },
     };
     try {
       json(workspace, other + '/project.json', {
@@ -470,12 +472,12 @@ it(
       const result = await run(workspace, runtime, process.execPath, [
         nx,
         'run',
-        'auth-api:bundle',
+        'shipping-api:bundle',
         '--output-style=static',
       ]);
       expect(result.code, result.message).toBe(1);
       expect(result.message).toMatch(
-        /auth-api:bundle bundle output.*overlaps.*openapi-artifacts\/auth-api\/openapi.yaml/,
+        /shipping-api:bundle bundle output.*overlaps.*openapi-artifacts\/shipping-api\/openapi.yaml/,
       );
       expect(readFileSync(join(workspace, otherEntry))).toEqual(before);
     } finally {
@@ -494,7 +496,11 @@ it(
   async () => {
     const configuration = readFileSync(join(workspace, 'nx.json'));
     const bundleDirectory = 'dist/[ab] {spec,test}';
-    const output = join(workspace, bundleDirectory, 'auth-api/openapi.yaml');
+    const output = join(
+      workspace,
+      bundleDirectory,
+      'shipping-api/openapi.yaml',
+    );
     const sentinel = 'dist/unrelated-cache-sentinel.txt';
     try {
       write(workspace, sentinel, 'before bundling');
@@ -502,16 +508,18 @@ it(
         ...JSON.parse(configuration.toString()),
         plugins: [{ plugin: core, options: { bundleDirectory } }],
       });
-      await nxSuccess('run', 'auth-api:bundle', '--output-style=static');
+      await nxSuccess('run', 'shipping-api:bundle', '--output-style=static');
       const contents = readFileSync(output);
       rmSync(output);
       write(workspace, sentinel, 'after bundling');
       const replay = await nxSuccess(
         'run',
-        'auth-api:bundle',
+        'shipping-api:bundle',
         '--output-style=static',
       );
-      expect(replay).toMatch(/> nx run auth-api:bundle[^\n]*\[local cache\]/);
+      expect(replay).toMatch(
+        /> nx run shipping-api:bundle[^\n]*\[local cache\]/,
+      );
       expect(existsSync(output), replay).toBe(true);
       expect(readFileSync(output)).toEqual(contents);
       expect(readFileSync(join(workspace, sentinel), 'utf8')).toBe(
@@ -583,7 +591,11 @@ it(
           },
         ],
       });
-      await nxSuccess('run', 'auth-api:assemble-spec', '--output-style=static');
+      await nxSuccess(
+        'run',
+        'shipping-api:assemble-spec',
+        '--output-style=static',
+      );
       const previousBundle = readFileSync(join(workspace, bundle));
       for (const [target, prerequisite] of [
         ['assemble-spec', 'verify-spec'],
@@ -596,15 +608,15 @@ it(
         const result = await run(workspace, runtime, process.execPath, [
           nx,
           'run',
-          'auth-api:compare-spec',
+          'shipping-api:compare-spec',
           '--against=' + sha,
           '--output-style=static',
         ]);
         expect(result.code, result.message).toBe(1);
         expect(result.message).toContain(
-          'auth-api:' +
+          'shipping-api:' +
             target +
-            ' must depend directly on auth-api:' +
+            ' must depend directly on shipping-api:' +
             prerequisite,
         );
         expect(readFileSync(join(workspace, bundle))).toEqual(previousBundle);
@@ -703,7 +715,7 @@ it(
       json(workspace, entry, {
         ...spec,
         components: {
-          schemas: { Token: { $ref: './cross-contract/openapi.yaml' } },
+          schemas: { PostalCode: { $ref: './cross-contract/openapi.yaml' } },
         },
       });
       const before = await nxSuccess('show', 'projects', '--json');
@@ -717,7 +729,7 @@ it(
       ]);
       expect(result.code, result.message).toBe(1);
       expect(result.message).toMatch(
-        /cross-contract:bundle.*auth API\/cross-contract\/openapi.yaml.*bundleDirectory/,
+        /cross-contract:bundle.*shipping API\/cross-contract\/openapi.yaml.*bundleDirectory/,
       );
       expect(readFileSync(join(workspace, conflict), 'utf8')).toBe(fragment);
       expect(existsSync(join(workspace, root))).toBe(false);
@@ -743,7 +755,7 @@ it(
     const file = `${root}/openapi.yaml`;
     const configFile = `${root}/redocly.yaml`;
     const shared = 'legacy/shared';
-    const sharedFile = `${shared}/token.yaml`;
+    const sharedFile = `${shared}/postal-code.yaml`;
     const ignoreFile = join(workspace, '.nxignore');
     const ignore = existsSync(ignoreFile)
       ? readFileSync(ignoreFile)
@@ -766,7 +778,7 @@ it(
         openapi: '3.0.3',
         info: { title: 'Legacy API', version: '1.0.0' },
         paths: {},
-        components: { schemas: { Token: { $ref: reference } } },
+        components: { schemas: { PostalCode: { $ref: reference } } },
       });
     async function reject(expected: RegExp, contents: string) {
       const before = JSON.parse(
@@ -801,12 +813,12 @@ it(
         ignored,
       );
 
-      const linked = withReference('../shared/token.yaml');
+      const linked = withReference('../shared/postal-code.yaml');
       write(workspace, file, linked);
       json(workspace, `${shared}/project.json`, { name: 'legacy-shared' });
       write(workspace, sharedFile, 'type: string\n');
       await reject(
-        /legacy\/shared\/token.yaml.*implicitDependencies.*legacy-shared/,
+        /legacy\/shared\/postal-code.yaml.*implicitDependencies.*legacy-shared/,
         linked,
       );
 
@@ -1011,7 +1023,10 @@ it(
       workspace,
       `${moved}/project.json`,
     );
-    json(workspace, `${moved}/project.json`, { ...project, name: 'auth-v2' });
+    json(workspace, `${moved}/project.json`, {
+      ...project,
+      name: 'shipping-v2',
+    });
     expect(
       (
         await compare(
@@ -1019,27 +1034,27 @@ it(
           'error',
           workspace,
           nx,
-          'auth-v2',
+          'shipping-v2',
         )
       ).summary,
-    ).toContain('auth-api');
+    ).toContain('shipping-api');
     const nxJson = read<Record<string, unknown>>(workspace, 'nx.json');
     json(workspace, 'nx.json', {
       ...nxJson,
       plugins: [
         {
           plugin: core,
-          options: { breaking: { renames: { 'auth-api': 'auth-v2' } } },
+          options: { breaking: { renames: { 'shipping-api': 'shipping-v2' } } },
         },
       ],
     });
     await nxSuccess('run', check, `--against=${sha}`);
-    json(workspace, `${moved}/token-request.json`, {
+    json(workspace, `${moved}/quote-request.json`, {
       type: 'object',
-      required: ['token', 'serviceAccountName'],
+      required: ['postalCode', 'deliveryMethod'],
       properties: {
-        token: { type: 'string' },
-        serviceAccountName: { type: 'string' },
+        postalCode: { type: 'string' },
+        deliveryMethod: { type: 'string' },
       },
     });
     expect(
@@ -1049,7 +1064,7 @@ it(
           'breaking',
           workspace,
           nx,
-          'auth-v2',
+          'shipping-v2',
         )
       ).baseline.entry,
     ).toBe(entry);
@@ -1057,7 +1072,7 @@ it(
     rmSync(join(workspace, moved), { recursive: true });
     expect(
       JSON.parse(await nxSuccess('show', 'projects', '--json')),
-    ).not.toContain('auth-api');
+    ).not.toContain('shipping-api');
     const deletion = await run(workspace, runtime, process.execPath, [
       nx,
       'run',
@@ -1066,7 +1081,9 @@ it(
       '--output-style=static',
     ]);
     expect(deletion.code, deletion.message).toBe(1);
-    expect(deletion.message).toMatch(/removed or no longer managed.*auth-api/);
+    expect(deletion.message).toMatch(
+      /removed or no longer managed.*shipping-api/,
+    );
   },
   timeout,
 );

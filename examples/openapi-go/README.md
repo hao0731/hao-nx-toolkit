@@ -8,4 +8,6 @@ sh examples/openapi-go/run.sh \
   /path/to/hao-nx-toolkit-openapi-go-0.3.1.tgz
 ```
 
-The demo adopts one contract and scaffolds a chi Strict Server and an HTTP client in ephemeral mode. The first `auth-service:build` schedules lint, bundle, and Server generation on demand. The `sidecar:test` target uses both packages for an in-process HTTP test. Its generated client decodes a successful exchange and checks the handler's error response. All token values in the example are fixtures.
+The storefront requests a shipping quote from `shipping-service` using `POST /shipping/quotes`. The demo adopts a single contract and generates a chi Strict Server and HTTP client in ephemeral mode.
+
+Running `shipping-service:build` first schedules lint, bundle, and server generation. Then `storefront:test` starts an in-process HTTP server and calls it with the generated client. Postal code `02108` returns a quote of 499 US cents. An invalid postal code returns HTTP 400 with the message `invalid postal code`.

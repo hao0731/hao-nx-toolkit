@@ -1,48 +1,48 @@
 openapi: 3.0.3
 info:
-  title: Auth API
+  title: Shipping API
   version: 1.0.0
   license:
     name: MIT
     url: https://opensource.org/license/mit
 servers:
-  - url: https://auth.example.invalid
+  - url: https://shipping.example.invalid
 security: []
 paths:
-  /tokens/exchange:
+  /shipping/quotes:
     post:
-      summary: Exchange a token
-      operationId: exchange
+      summary: Get a shipping quote
+      operationId: quote
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TokenRequest'
+              $ref: '#/components/schemas/QuoteRequest'
       responses:
         '200':
-          description: The exchanged token
+          description: Shipping cost in US cents
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TokenResponse'
+                $ref: '#/components/schemas/ShippingQuote'
         '400':
-          description: Invalid token
+          description: Invalid postal code
           content:
             text/plain:
               schema:
                 type: string
 components:
   schemas:
-    TokenRequest:
+    QuoteRequest:
       type: object
-      required: [token]
+      required: [postalCode]
       properties:
-        token:
+        postalCode:
           type: string
-    TokenResponse:
+    ShippingQuote:
       type: object
-      required: [jwt]
+      required: [priceCents]
       properties:
-        jwt:
-          type: string
+        priceCents:
+          type: integer

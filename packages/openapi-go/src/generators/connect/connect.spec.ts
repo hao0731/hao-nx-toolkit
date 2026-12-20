@@ -30,13 +30,13 @@ function fixture() {
     ],
     targetDefaults: { test: { dependsOn: ['prepare'], inputs: ['default'] } },
   });
-  addProjectConfiguration(tree, 'auth-api', {
-    root: 'contracts/auth',
+  addProjectConfiguration(tree, 'shipping-api', {
+    root: 'contracts/shipping',
     metadata: { openapi: { entry: 'openapi.yaml' } },
   });
   const service = {
-    name: 'auth-service',
-    root: 'apps/auth',
+    name: 'shipping-service',
+    root: 'apps/shipping',
     targets: {
       build: {
         executor: 'nx:run-commands',
@@ -49,11 +49,11 @@ function fixture() {
       },
     },
   };
-  addProjectConfiguration(tree, 'auth-service', service);
+  addProjectConfiguration(tree, 'shipping-service', service);
   const graph: ProjectGraph = {
     nodes: {
-      'auth-service': {
-        name: 'auth-service',
+      'shipping-service': {
+        name: 'shipping-service',
         type: 'app',
         data: {
           ...service,
@@ -76,20 +76,20 @@ function fixture() {
 
 it('connects the generated server to its consumer while retaining authored and inherited target settings', async () => {
   const { tree } = fixture();
-  const options = { contract: 'auth-api', consumer: 'auth-service' };
+  const options = { contract: 'shipping-api', consumer: 'shipping-service' };
   await serverGenerator(tree, options);
 
   const dependency = {
-    projects: ['auth-api-server-go'],
+    projects: ['shipping-api-server-go'],
     target: 'generate-go',
     params: 'ignore',
   };
   const output = {
     dependentTasksOutputFiles:
-      'libs/generated/go/auth-api-server-go/generated/server.gen.go',
+      'libs/generated/go/shipping-api-server-go/generated/server.gen.go',
   };
-  expect(readJson(tree, 'apps/auth/project.json')).toMatchObject({
-    implicitDependencies: ['auth-api-server-go'],
+  expect(readJson(tree, 'apps/shipping/project.json')).toMatchObject({
+    implicitDependencies: ['shipping-api-server-go'],
     targets: {
       build: {
         executor: 'nx:run-commands',
@@ -112,18 +112,22 @@ it('connects the generated server to its consumer while retaining authored and i
 
 it('preserves an existing project edge to the generated package', async () => {
   const { tree, graph } = fixture();
-  await serverGenerator(tree, { contract: 'auth-api' });
-  graph.dependencies['auth-service'] = [
-    { source: 'auth-service', target: 'auth-api-server-go', type: 'static' },
+  await serverGenerator(tree, { contract: 'shipping-api' });
+  graph.dependencies['shipping-service'] = [
+    {
+      source: 'shipping-service',
+      target: 'shipping-api-server-go',
+      type: 'static',
+    },
   ];
   await serverGenerator(tree, {
-    contract: 'auth-api',
-    consumer: 'auth-service',
+    contract: 'shipping-api',
+    consumer: 'shipping-service',
   });
-  const config = readJson(tree, 'apps/auth/project.json');
+  const config = readJson(tree, 'apps/shipping/project.json');
   expect(config.implicitDependencies).toBeUndefined();
   expect(config.targets.build.dependsOn).toContainEqual({
-    projects: ['auth-api-server-go'],
+    projects: ['shipping-api-server-go'],
     target: 'generate-go',
     params: 'ignore',
   });
@@ -131,43 +135,52 @@ it('preserves an existing project edge to the generated package', async () => {
 
 it('rejects a missing consumer target before adding the generated project or changing the consumer', async () => {
   const { tree, graph } = fixture();
-  delete graph.nodes['auth-service'].data.targets?.test;
+  delete graph.nodes['shipping-service'].data.targets?.test;
   const changes = tree.listChanges();
   await expect(
-    serverGenerator(tree, { contract: 'auth-api', consumer: 'auth-service' }),
-  ).rejects.toThrow(/auth-service.*has no target "test"/);
+    serverGenerator(tree, {
+      contract: 'shipping-api',
+      consumer: 'shipping-service',
+    }),
+  ).rejects.toThrow(/shipping-service.*has no target "test"/);
   expect(tree.listChanges()).toEqual(changes);
 });
 
 it('rejects a dependency cycle through the generated project contract without writing', async () => {
   const { tree, graph } = fixture();
-  graph.dependencies['auth-api'] = [
-    { source: 'auth-api', target: 'auth-service', type: 'implicit' },
+  graph.dependencies['shipping-api'] = [
+    { source: 'shipping-api', target: 'shipping-service', type: 'implicit' },
   ];
   const changes = tree.listChanges();
   await expect(
-    serverGenerator(tree, { contract: 'auth-api', consumer: 'auth-service' }),
+    serverGenerator(tree, {
+      contract: 'shipping-api',
+      consumer: 'shipping-service',
+    }),
   ).rejects.toThrow(/project dependency cycle/);
   expect(tree.listChanges()).toEqual(changes);
 });
 
 it('rejects a package manifest Nx does not use for the inferred consumer', async () => {
   const { tree } = fixture();
-  tree.delete('apps/auth/project.json');
-  writeJson(tree, 'apps/auth/package.json', {
+  tree.delete('apps/shipping/project.json');
+  writeJson(tree, 'apps/shipping/package.json', {
     name: 'internal-tooling',
     scripts: { build: 'different-build' },
   });
   const changes = tree.listChanges();
   await expect(
-    serverGenerator(tree, { contract: 'auth-api', consumer: 'auth-service' }),
-  ).rejects.toThrow(/apps\/auth\/package.json.*resolved consumer/);
+    serverGenerator(tree, {
+      contract: 'shipping-api',
+      consumer: 'shipping-service',
+    }),
+  ).rejects.toThrow(/apps\/shipping\/package.json.*resolved consumer/);
   expect(tree.listChanges()).toEqual(changes);
 });
 
-const generated = 'auth-api-server-go';
+const generated = 'shipping-api-server-go';
 const generatedRoot = `libs/generated/go/${generated}`;
-const consumerFile = 'apps/auth/project.json';
+const consumerFile = 'apps/shipping/project.json';
 const originalDependency = {
   projects: [generated],
   target: 'codegen',
@@ -201,8 +214,8 @@ async function withRenamedConnection(
     }
     writeJson(tree, consumerFile, before);
     await serverGenerator(tree, {
-      contract: 'auth-api',
-      consumer: 'auth-service',
+      contract: 'shipping-api',
+      consumer: 'shipping-service',
       generatedMode: 'ephemeral',
     });
 
@@ -213,7 +226,7 @@ async function withRenamedConnection(
       connected.targets.build.inputs.push({ env: 'GOFLAGS' });
     }
     writeJson(tree, consumerFile, connected);
-    const consumer = graph.nodes['auth-service'].data;
+    const consumer = graph.nodes['shipping-service'].data;
     consumer.targets = {
       ...connected.targets,
       test: {
@@ -229,7 +242,7 @@ async function withRenamedConnection(
     );
     writeFileSync(
       join(root, generatedRoot, 'oapi-codegen.yaml'),
-      'package: auth_api_server_go\noutput: generated/auth [v2].go\n',
+      'package: shipping_api_server_go\noutput: generated/shipping [v2].go\n',
     );
     writeJson(tree, 'nx.json', {
       plugins: [
@@ -255,7 +268,7 @@ async function withRenamedConnection(
   }
 }
 
-const reconnectOptions = { consumer: 'auth-service', generated };
+const reconnectOptions = { consumer: 'shipping-service', generated };
 it('reconnects a consumer after codegen and its ignored output file are renamed', async () => {
   await withRenamedConnection(async ({ tree }, before) => {
     await connectGenerator(tree, reconnectOptions);
@@ -265,7 +278,7 @@ it('reconnects a consumer after codegen and its ignored output file are renamed'
       params: 'ignore',
     };
     const output = {
-      dependentTasksOutputFiles: `${generatedRoot}/generated/auth [[]v2[]].go`,
+      dependentTasksOutputFiles: `${generatedRoot}/generated/shipping [[]v2[]].go`,
     };
     const after = readJson(tree, consumerFile);
     expect(after.targets.build).toEqual({
@@ -289,7 +302,7 @@ it('leaves a legacy connection intact and identifies obsolete entries that canno
   await withRenamedConnection(async ({ tree }) => {
     const changes = tree.listChanges();
     await expect(connectGenerator(tree, reconnectOptions)).rejects.toThrow(
-      /auth-service:build.*dependsOn.*"target":"codegen".*rerun connect/,
+      /shipping-service:build.*dependsOn.*"target":"codegen".*rerun connect/,
     );
     expect(tree.listChanges()).toEqual(changes);
   }, 'legacy');
@@ -299,7 +312,7 @@ it('keeps a manually authored prerequisite when it cannot prove the generator ow
   await withRenamedConnection(async ({ tree }) => {
     const changes = tree.listChanges();
     await expect(connectGenerator(tree, reconnectOptions)).rejects.toThrow(
-      /auth-service:build.*dependsOn.*"target":"codegen".*rerun connect/,
+      /shipping-service:build.*dependsOn.*"target":"codegen".*rerun connect/,
     );
     expect(tree.listChanges()).toEqual(changes);
   }, 'authored');
@@ -307,13 +320,13 @@ it('keeps a manually authored prerequisite when it cannot prove the generator ow
 
 it('checks the consumer configuration before writing any Go scaffold files', async () => {
   const { tree } = fixture();
-  tree.write('.nxignore', '/apps/auth/project.json\n');
+  tree.write('.nxignore', '/apps/shipping/project.json\n');
   const before = tree.listChanges();
   await expect(
     serverGenerator(tree, {
-      contract: 'auth-api',
-      consumer: 'auth-service',
+      contract: 'shipping-api',
+      consumer: 'shipping-service',
     }),
-  ).rejects.toThrow(/apps\/auth\/project.json.*ignored by Nx/);
+  ).rejects.toThrow(/apps\/shipping\/project.json.*ignored by Nx/);
   expect(tree.listChanges()).toEqual(before);
 });

@@ -13,11 +13,11 @@
   },
   "examples": [
     {
-      "command": "nx run auth-api:bundle",
+      "command": "nx run shipping-api:bundle",
       "description": "Bundle and retain internal schema references."
     },
     {
-      "command": "nx run auth-api:bundle --dereferenced",
+      "command": "nx run shipping-api:bundle --dereferenced",
       "description": "Bundle and inline schema references."
     }
   ]

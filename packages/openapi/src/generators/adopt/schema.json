@@ -30,7 +30,7 @@
   },
   "examples": [
     {
-      "command": "nx g @hao-nx-toolkit/openapi:adopt --name=auth-api --directory=services/auth/api --entry=swagger.yaml",
+      "command": "nx g @hao-nx-toolkit/openapi:adopt --name=shipping-api --directory=services/shipping/api --entry=swagger.yaml",
       "description": "Adopt an existing contract."
     }
   ]

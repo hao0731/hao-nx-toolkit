@@ -23,19 +23,19 @@ import type { BreakingExecutorSchema } from './schema';
 vi.mock('../../tools/oasdiff', () => ({ compareOpenApi: vi.fn() }));
 const compare = vi.mocked(compareOpenApi);
 
-const name = 'auth-api';
-const projectRoot = 'contracts/auth';
-const bundleOutput = 'out/auth-api/openapi.json';
+const name = 'shipping-api';
+const projectRoot = 'contracts/shipping';
+const bundleOutput = 'out/shipping-api/openapi.json';
 const before = 'archives/v1.json';
-const operationId = 'exchange';
-const path = '/tokens/exchange';
-const oldDocument = document(['token']);
-const newDocument = document(['token', 'serviceAccountName']);
+const operationId = 'quote';
+const path = '/shipping/quotes';
+const oldDocument = document(['postalCode']);
+const newDocument = document(['postalCode', 'deliveryMethod']);
 
 function document(required: string[]) {
   return JSON.stringify({
     openapi: '3.0.3',
-    info: { title: 'Auth', version: '1.0.0' },
+    info: { title: 'Shipping', version: '1.0.0' },
     paths: {
       [path]: {
         post: {
@@ -48,8 +48,8 @@ function document(required: string[]) {
                   type: 'object',
                   required,
                   properties: {
-                    token: { type: 'string' },
-                    serviceAccountName: { type: 'string' },
+                    postalCode: { type: 'string' },
+                    deliveryMethod: { type: 'string' },
                   },
                 },
               },
@@ -226,8 +226,8 @@ describe('breaking executor', () => {
     git('init', '-q');
     registerCore();
     installFixtureRedocly();
-    const entry = 'previous/auth/api.json';
-    declareContract('previous/auth', name, 'api.json');
+    const entry = 'previous/shipping/api.json';
+    declareContract('previous/shipping', name, 'api.json');
     write(entry, oldDocument);
     git('add', 'nx.json', 'previous');
     git('commit', '-qm', 'Register the contract at its original location');
@@ -256,9 +256,9 @@ describe('breaking executor', () => {
     git('init', '-q');
     registerCore();
     installFixtureRedocly();
-    const entry = 'previous/auth/api.json';
+    const entry = 'previous/shipping/api.json';
     write(
-      'previous/auth/project.json',
+      'previous/shipping/project.json',
       JSON.stringify({
         name,
         metadata: {
@@ -267,7 +267,7 @@ describe('breaking executor', () => {
       }),
     );
     write(
-      'previous/auth/rules/custom.yaml',
+      'previous/shipping/rules/custom.yaml',
       'decorators:\n  remove-x-internal: on\n',
     );
     write(entry, oldDocument);
@@ -337,7 +337,7 @@ describe('breaking executor', () => {
     registerCore();
     installFixtureRedocly();
     const entry = 'old-contract/spec.json';
-    declareContract('old-contract', 'auth-v1', 'spec.json');
+    declareContract('old-contract', 'shipping-v1', 'spec.json');
     write(entry, oldDocument);
     git('add', 'nx.json', 'old-contract');
     git('commit', '-qm', 'Record the pre-rename contract');
@@ -350,7 +350,7 @@ describe('breaking executor', () => {
           {
             id: 'new-required-request-property',
             level: 3,
-            text: 'serviceAccountName became required',
+            text: 'deliveryMethod became required',
           },
         ],
         stderr: '',
@@ -365,7 +365,7 @@ describe('breaking executor', () => {
           format: 'json',
           reportFile: 'report.json',
         },
-        context(undefined, { renames: { 'auth-v1': name } }),
+        context(undefined, { renames: { 'shipping-v1': name } }),
       ),
     ).toEqual({ success: false });
     expect(read('report.json')).toMatchObject({
@@ -399,7 +399,7 @@ describe('breaking executor', () => {
               {
                 id: 'request-property-became-required',
                 level: 3,
-                text: 'serviceAccountName became required',
+                text: 'deliveryMethod became required',
               },
             ],
             stderr: '',
@@ -463,7 +463,7 @@ describe('breaking executor', () => {
   it('keeps separate reports for two breaking tasks sharing one CLI report path', async () => {
     compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
     const first = context();
-    const secondName = '@team/auth';
+    const secondName = '@team/shipping';
     const second = { ...first, projectName: secondName };
     const firstNode = first.projectGraph.nodes[name];
     first.projectGraph.nodes[secondName] = { ...firstNode, name: secondName };
@@ -512,8 +512,8 @@ describe('breaking executor', () => {
     [
       JSON.stringify({
         openapi: '3.0.3',
-        info: { title: 'Auth', version: '1.0.0' },
-        paths: { '/tokens': { $ref: './missing.yaml' } },
+        info: { title: 'Shipping', version: '1.0.0' },
+        paths: { '/quotes': { $ref: './missing.yaml' } },
       }),
       /external reference|self-contained/i,
     ],
@@ -552,7 +552,7 @@ describe('breaking executor', () => {
         changes: [
           {
             id: 'request-property-became-required',
-            text: 'the request property `serviceAccountName` became required',
+            text: 'the request property `deliveryMethod` became required',
             level: 3,
             operation: 'POST',
             operationId,
@@ -587,7 +587,7 @@ describe('breaking executor', () => {
           operationId,
           path,
           rule: 'request-property-became-required',
-          summary: expect.stringContaining('serviceAccountName'),
+          summary: expect.stringContaining('deliveryMethod'),
         },
       ],
     });

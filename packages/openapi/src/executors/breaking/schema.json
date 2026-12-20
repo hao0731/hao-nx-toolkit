@@ -67,11 +67,11 @@
   "description": "Compare the current contract bundle against a Git commit or a local bundle.",
   "examples": [
     {
-      "command": "nx run auth-api:breaking --against=origin/main",
+      "command": "nx run shipping-api:breaking --against=origin/main",
       "description": "Compare against the contract in the baseline ref."
     },
     {
-      "command": "nx run auth-api:breaking --baselineFile=artifacts/auth-api-v1.yaml --format=json --reportFile=reports/{projectName}.json",
+      "command": "nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml --format=json --reportFile=reports/{projectName}.json",
       "description": "Compare with an archived bundle and save a project-specific report."
     }
   ]

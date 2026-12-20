@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import lint from './lint';
 
-const projectName = 'auth-api';
-const projectRoot = 'contracts/auth service';
+const projectName = 'shipping-api';
+const projectRoot = 'contracts/shipping service';
 const entry = 'versions/v1 spec.yaml';
 const redoclyConfig = 'rules/local rules.yaml';
 let context: ExecutorContext;

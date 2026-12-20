@@ -51,7 +51,7 @@ function context(
     ...(name
       ? {
           [name]: {
-            root: 'moved/auth',
+            root: 'moved/shipping',
             metadata: { openapi: { entry: 'v2.json' } },
             targets: managed
               ? { bundle: { executor: '@hao-nx-toolkit/openapi:bundle' } }
@@ -94,13 +94,13 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   git('init', '-q');
   write('nx.json', { plugins: ['@hao-nx-toolkit/openapi'] });
-  write('contracts/auth/package.json', {
-    name: '@team/auth',
+  write('contracts/shipping/package.json', {
+    name: '@team/shipping',
     nx: { metadata: { openapi: { entry: 'openapi.json' } } },
   });
-  write('contracts/auth/openapi.json', {
+  write('contracts/shipping/openapi.json', {
     openapi: '3.0.3',
-    info: { title: 'Auth', version: '1.0.0' },
+    info: { title: 'Shipping', version: '1.0.0' },
     paths: {},
   });
   git('add', '.');
@@ -114,18 +114,21 @@ afterEach(() => {
 });
 
 it('reports a removed contract even when only the unrelated new contract and governance remain', async () => {
-  rmSync(join(root, 'contracts/auth'), { recursive: true });
+  rmSync(join(root, 'contracts/shipping'), { recursive: true });
   expect(await checkDeletions({}, context('new-api'))).toEqual({
     success: false,
   });
   expect(error).toHaveBeenCalledWith(
-    expect.stringMatching(/removed.*"@team\/auth"/),
+    expect.stringMatching(/removed.*"@team\/shipping"/),
   );
 });
 
 it('accepts an explicit rename and rejects a mapping whose source never existed', async () => {
   expect(
-    await checkDeletions({}, context('new-api', { '@team/auth': 'new-api' })),
+    await checkDeletions(
+      {},
+      context('new-api', { '@team/shipping': 'new-api' }),
+    ),
   ).toEqual({ success: true });
   expect(
     await checkDeletions({}, context('new-api', { typo: 'new-api' })),
@@ -137,15 +140,15 @@ it('accepts an explicit rename and rejects a mapping whose source never existed'
 
 it('fails when metadata remains on a project excluded from OpenAPI management', async () => {
   expect(
-    await checkDeletions({}, context('@team/auth', undefined, false)),
+    await checkDeletions({}, context('@team/shipping', undefined, false)),
   ).toEqual({ success: false });
   expect(error).toHaveBeenCalledWith(
-    expect.stringMatching(/no longer managed.*"@team\/auth"/),
+    expect.stringMatching(/no longer managed.*"@team\/shipping"/),
   );
 });
 
 it('accepts a change of path under the same stable project name', async () => {
-  expect(await checkDeletions({}, context('@team/auth'))).toEqual({
+  expect(await checkDeletions({}, context('@team/shipping'))).toEqual({
     success: true,
   });
 });

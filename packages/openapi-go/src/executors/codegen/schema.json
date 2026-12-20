@@ -25,11 +25,11 @@
   },
   "examples": [
     {
-      "command": "nx run auth-server-go:codegen",
+      "command": "nx run shipping-server-go:codegen",
       "description": "Generate with oapi-codegen on PATH."
     },
     {
-      "command": "nx run auth-server-go:codegen --binary=./tools/oapi-codegen",
+      "command": "nx run shipping-server-go:codegen --binary=./tools/oapi-codegen",
       "description": "Generate with a fixed executable."
     }
   ]

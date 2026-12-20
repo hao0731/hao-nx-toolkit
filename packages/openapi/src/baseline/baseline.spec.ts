@@ -180,7 +180,7 @@ function writeHistoricalContract(
     join(root, 'contracts', 'openapi.json'),
     JSON.stringify({
       openapi: '3.0.3',
-      info: { title: 'Auth', version: '1.0.0' },
+      info: { title: 'Shipping', version: '1.0.0' },
       paths: {},
       components: { schemas: { Body: { $ref: reference } } },
     }),
@@ -195,14 +195,14 @@ it('bundles a historical entry with its shared schema from the same commit', asy
   const schema = join(root, 'shared', 'body.json');
   writeFileSync(
     schema,
-    JSON.stringify({ type: 'object', required: ['token'] }),
+    JSON.stringify({ type: 'object', required: ['postalCode'] }),
   );
   const old = commit(root);
   writeFileSync(
     schema,
     JSON.stringify({
       type: 'object',
-      required: ['token', 'serviceAccountName'],
+      required: ['postalCode', 'deliveryMethod'],
     }),
   );
   installFixtureBundler(root);
@@ -223,7 +223,7 @@ it('bundles a historical entry with its shared schema from the same commit', asy
       });
       expect(
         JSON.parse(readFileSync(path, 'utf8')).components.schemas.Body.required,
-      ).toEqual(['token']);
+      ).toEqual(['postalCode']);
     },
   );
   if (temporary === undefined) throw new Error('Baseline was never compared.');

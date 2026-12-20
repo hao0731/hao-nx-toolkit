@@ -7,15 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import contractGenerator from './contract';
 
-const root = 'contracts/openapi/auth-api';
+const root = 'contracts/openapi/shipping-api';
 
 describe('OpenAPI contract generator', () => {
   it('creates a single YAML contract project with the default title and versions', async () => {
     const tree = createTreeWithEmptyWorkspace();
 
-    await contractGenerator(tree, { name: 'auth-api', layout: 'single' });
+    await contractGenerator(tree, { name: 'shipping-api', layout: 'single' });
 
-    expect(readProjectConfiguration(tree, 'auth-api')).toMatchObject({
+    expect(readProjectConfiguration(tree, 'shipping-api')).toMatchObject({
       root,
       projectType: 'library',
       tags: ['type:contract', 'protocol:openapi'],
@@ -27,7 +27,7 @@ describe('OpenAPI contract generator', () => {
       parse(tree.read(`${root}/openapi.yaml`, 'utf-8') ?? ''),
     ).toMatchObject({
       openapi: '3.0.3',
-      info: { title: 'auth-api', version: '1.0.0' },
+      info: { title: 'shipping-api', version: '1.0.0' },
       paths: { '/status': { get: { operationId: 'getStatus' } } },
     });
     expect(parse(tree.read(`${root}/redocly.yaml`, 'utf-8') ?? '')).toEqual({
@@ -51,15 +51,17 @@ describe('OpenAPI contract generator', () => {
     });
     const before = tree.listChanges();
 
-    await expect(contractGenerator(tree, { name: 'auth-api' })).rejects.toThrow(
-      /auth-api:bundle.*contracts\/openapi\/auth-api\/openapi.yaml.*bundleDirectory/,
+    await expect(
+      contractGenerator(tree, { name: 'shipping-api' }),
+    ).rejects.toThrow(
+      /shipping-api:bundle.*contracts\/openapi\/shipping-api\/openapi.yaml.*bundleDirectory/,
     );
     expect(tree.listChanges()).toEqual(before);
   });
 
   it('defaults to a modular contract with local path, parameter, response, and schema documents', async () => {
     const tree = createTreeWithEmptyWorkspace();
-    await contractGenerator(tree, { name: 'auth-api' });
+    await contractGenerator(tree, { name: 'shipping-api' });
 
     function read(file: string) {
       return parse(tree.read(`${root}/${file}`, 'utf-8') ?? '');
@@ -90,11 +92,11 @@ describe('OpenAPI contract generator', () => {
   });
   it('uses JSON for the entry and every fragment when requested', async () => {
     const tree = createTreeWithEmptyWorkspace();
-    const options = { name: 'auth-api', format: 'json' as const };
+    const options = { name: 'shipping-api', format: 'json' as const };
     await contractGenerator(tree, options);
 
     expect(
-      readProjectConfiguration(tree, 'auth-api').metadata?.openapi,
+      readProjectConfiguration(tree, 'shipping-api').metadata?.openapi,
     ).toEqual({ entry: 'openapi.json', redoclyConfig: 'redocly.yaml' });
     const files = [
       'openapi.json',
@@ -114,34 +116,35 @@ describe('OpenAPI contract generator', () => {
   it('honors an explicit project directory, title, versions, and extra tags', async () => {
     const tree = createTreeWithEmptyWorkspace();
     const options = {
-      name: 'auth-api',
-      directory: 'contracts\\shared specs\\auth',
-      title: 'Auth: Public API',
+      name: 'shipping-api',
+      directory: 'contracts\\shared specs\\shipping',
+      title: 'Shipping: Public API',
       apiVersion: '4.2.0',
       specVersion: '3.0.2',
-      tags: 'scope:auth, protocol:openapi, scope:auth, ',
+      tags: 'scope:shipping, protocol:openapi, scope:shipping, ',
     };
     await contractGenerator(tree, options);
 
-    expect(readProjectConfiguration(tree, 'auth-api')).toMatchObject({
-      root: 'contracts/shared specs/auth',
-      tags: ['type:contract', 'protocol:openapi', 'scope:auth'],
+    expect(readProjectConfiguration(tree, 'shipping-api')).toMatchObject({
+      root: 'contracts/shared specs/shipping',
+      tags: ['type:contract', 'protocol:openapi', 'scope:shipping'],
     });
     expect(
       parse(
-        tree.read('contracts/shared specs/auth/openapi.yaml', 'utf-8') ?? '',
+        tree.read('contracts/shared specs/shipping/openapi.yaml', 'utf-8') ??
+          '',
       ),
     ).toMatchObject({
       openapi: '3.0.2',
-      info: { title: 'Auth: Public API', version: '4.2.0' },
+      info: { title: 'Shipping: Public API', version: '4.2.0' },
     });
     expect(tree.exists(`${root}/openapi.yaml`)).toBe(false);
   });
   it('leaves an identical scaffold and its unrelated files unchanged when rerun', async () => {
     const tree = createTreeWithEmptyWorkspace();
-    const options = { name: 'auth-api' };
+    const options = { name: 'shipping-api' };
     await contractGenerator(tree, options);
-    tree.write(`${root}/README.md`, '# Auth');
+    tree.write(`${root}/README.md`, '# Shipping');
     const changes = tree.listChanges();
 
     await contractGenerator(tree, options);
@@ -154,19 +157,22 @@ describe('OpenAPI contract generator', () => {
     tree.write(file, 'extends: [minimal]');
     const changes = tree.listChanges();
 
-    await expect(contractGenerator(tree, { name: 'auth-api' })).rejects.toThrow(
-      /redocly.yaml.*already exists/,
-    );
+    await expect(
+      contractGenerator(tree, { name: 'shipping-api' }),
+    ).rejects.toThrow(/redocly.yaml.*already exists/);
     expect(tree.listChanges()).toEqual(changes);
   });
   it('rejects a project name in use at a different root without writing files', async () => {
     const tree = createTreeWithEmptyWorkspace();
-    await contractGenerator(tree, { name: 'auth-api', directory: 'old/auth' });
+    await contractGenerator(tree, {
+      name: 'shipping-api',
+      directory: 'old/shipping',
+    });
     const changes = tree.listChanges();
 
-    await expect(contractGenerator(tree, { name: 'auth-api' })).rejects.toThrow(
-      /auth-api.*already exists.*old\/auth/,
-    );
+    await expect(
+      contractGenerator(tree, { name: 'shipping-api' }),
+    ).rejects.toThrow(/shipping-api.*already exists.*old\/shipping/);
     expect(tree.listChanges()).toEqual(changes);
   });
   it('rejects a directory that resolves outside the workspace through a symbolic link', async () => {
@@ -181,7 +187,10 @@ describe('OpenAPI contract generator', () => {
       const before = tree.listChanges();
 
       await expect(
-        contractGenerator(tree, { name: 'auth-api', directory: 'escape/api' }),
+        contractGenerator(tree, {
+          name: 'shipping-api',
+          directory: 'escape/api',
+        }),
       ).rejects.toThrow(/directory.*outside/);
       expect(tree.listChanges()).toEqual(before);
     } finally {
@@ -193,7 +202,7 @@ describe('OpenAPI contract generator', () => {
     const before = tree.listChanges();
 
     await expect(
-      contractGenerator(tree, { name: 'auth-api', specVersion: '3.1.0' }),
+      contractGenerator(tree, { name: 'shipping-api', specVersion: '3.1.0' }),
     ).rejects.toThrow(/specVersion.*3\.0/);
     expect(tree.listChanges()).toEqual(before);
   });

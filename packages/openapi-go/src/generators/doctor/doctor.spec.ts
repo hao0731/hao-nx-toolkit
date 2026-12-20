@@ -74,7 +74,7 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
   writeFileSync(
     join(root, 'generated', 'openapi-go.json'),
     JSON.stringify({
-      contract: 'auth',
+      contract: 'shipping',
       config: 'tool.yml',
       outputDirectory: 'out',
       generatedMode: 'committed',
@@ -86,16 +86,16 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
   );
   const graph: ProjectGraph = {
     nodes: {
-      auth: {
-        name: 'auth',
+      shipping: {
+        name: 'shipping',
         type: 'lib',
         data: {
-          root: 'auth',
+          root: 'shipping',
           metadata: { openapi: { entry: 'swagger.yaml' } },
           targets: {
             assemble: {
               executor: '@hao-nx-toolkit/openapi:bundle',
-              outputs: ['{workspaceRoot}/contracts/auth/openapi.yaml'],
+              outputs: ['{workspaceRoot}/contracts/shipping/openapi.yaml'],
             },
           },
         },
@@ -162,7 +162,7 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
   await doctor(tree);
   const lines = vi.mocked(logger.info).mock.calls.flat().join('\n');
   expect(lines).toContain('Go module: /consumer/go.mod');
-  expect(lines).toContain('Bundle: auth:assemble');
+  expect(lines).toContain('Bundle: shipping:assemble');
   expect(lines).toContain('pnpm nx run client:generate-go');
   expect(lines).toContain('pnpm nx run client:verify-go');
   expect(lines).toContain('oapi-codegen: 2.9.0 (binary, tools/oapi-codegen)');

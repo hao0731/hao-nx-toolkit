@@ -7,12 +7,12 @@ if [ "$#" -ne 1 ]; then
 fi
 demo=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$demo/../create-workspace.sh"
-pnpm nx g @hao-nx-toolkit/openapi:contract --name=auth-api --layout=modular --no-interactive
-pnpm nx run auth-api:bundle --output-style=static
+pnpm nx g @hao-nx-toolkit/openapi:contract --name=shipping-api --layout=modular --no-interactive
+pnpm nx run shipping-api:bundle --output-style=static
 
 # Treat this bundle as an immutable release artifact for the example.
 mkdir artifacts
-cp dist/contracts/auth-api/openapi.yaml artifacts/auth-api-v1.yaml
-pnpm nx run auth-api:breaking --baselineFile=artifacts/auth-api-v1.yaml \
-  --format=json --reportFile=dist/reports/auth-api.json --output-style=static
-node -e 'const report = require("./dist/reports/auth-api.json"); if (report.result !== "pass") process.exit(1)'
+cp dist/contracts/shipping-api/openapi.yaml artifacts/shipping-api-v1.yaml
+pnpm nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml \
+  --format=json --reportFile=dist/reports/shipping-api.json --output-style=static
+node -e 'const report = require("./dist/reports/shipping-api.json"); if (report.result !== "pass") process.exit(1)'

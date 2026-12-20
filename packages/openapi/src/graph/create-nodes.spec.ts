@@ -52,12 +52,12 @@ async function projects(
 
 describe('Core project inference', () => {
   it('adds lint and its dependent bundle to a contract registered in project metadata', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'spec.yaml' } },
     });
-    write('contracts/auth/spec.yaml', 'openapi: 3.0.3');
-    expect((await projects())['contracts/auth']?.targets).toMatchObject({
+    write('contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    expect((await projects())['contracts/shipping']?.targets).toMatchObject({
       lint: {
         executor: '@hao-nx-toolkit/openapi:lint',
         cache: true,
@@ -67,14 +67,14 @@ describe('Core project inference', () => {
         executor: '@hao-nx-toolkit/openapi:bundle',
         dependsOn: ['lint'],
         cache: true,
-        outputs: ['{workspaceRoot}/dist/contracts/auth-api/openapi.yaml'],
+        outputs: ['{workspaceRoot}/dist/contracts/shipping-api/openapi.yaml'],
       },
     });
   });
 
   it('hashes contract and dependency sources even when a workspace default input is narrow', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: {
         openapi: {
           entry: 'spec.yaml',
@@ -88,7 +88,7 @@ describe('Core project inference', () => {
     const result = await projects(undefined, {
       namedInputs: { default: ['{projectRoot}/project.json'] },
     });
-    const targets = result['contracts/auth']?.targets;
+    const targets = result['contracts/shipping']?.targets;
     for (const name of ['lint', 'bundle']) {
       expect(targets?.[name].inputs).toEqual(
         expect.arrayContaining([
@@ -107,26 +107,26 @@ describe('Core project inference', () => {
   });
 
   it('rejects turning on cache for the breaking executor with a moving ref', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'spec.yaml' } },
       targets: {
         breaking: { executor: '@hao-nx-toolkit/openapi:breaking', cache: true },
       },
     });
     await expect(projects()).rejects.toThrow(
-      /auth-api.*breaking.*must not be cached/,
+      /shipping-api.*breaking.*must not be cached/,
     );
   });
 
   it('reports collisions with explicitly authored targets and suggests renaming', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'spec.yaml' } },
       targets: { lint: { command: 'echo existing lint' } },
     });
     await expect(projects()).rejects.toThrow(
-      /contracts\/auth\/project\.json.*auth-api.*lint.*lintTargetName/,
+      /contracts\/shipping\/project\.json.*shipping-api.*lint.*lintTargetName/,
     );
   });
 
@@ -171,67 +171,67 @@ describe('Core project inference', () => {
   });
 
   it('uses the explicit package project metadata and its scoped name', async () => {
-    write('contracts/auth/package.json', {
-      name: '@demo/auth',
-      nx: { metadata: { openapi: { entry: 'auth.json' } } },
+    write('contracts/shipping/package.json', {
+      name: '@demo/shipping',
+      nx: { metadata: { openapi: { entry: 'shipping.json' } } },
     });
-    write('contracts/auth/openapi.yaml', 'openapi: 3.0.3');
+    write('contracts/shipping/openapi.yaml', 'openapi: 3.0.3');
     const inferred = await projects({ include: ['contracts/**'] });
-    expect(inferred['contracts/auth']?.targets?.bundle?.outputs).toEqual([
-      '{workspaceRoot}/dist/contracts/~4064656d6f2f61757468/openapi.yaml',
+    expect(inferred['contracts/shipping']?.targets?.bundle?.outputs).toEqual([
+      '{workspaceRoot}/dist/contracts/~4064656d6f2f7368697070696e67/openapi.yaml',
     ]);
-    expect(inferred['contracts/auth']).toMatchObject({
-      name: '@demo/auth',
-      metadata: { openapi: { entry: 'auth.json' } },
+    expect(inferred['contracts/shipping']).toMatchObject({
+      name: '@demo/shipping',
+      metadata: { openapi: { entry: 'shipping.json' } },
     });
   });
 
   it('detects package scripts which already own an inferred target name', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'spec.yaml' } },
     });
-    write('contracts/auth/package.json', {
-      name: 'auth-package',
+    write('contracts/shipping/package.json', {
+      name: 'shipping-package',
       scripts: { lint: 'echo existing lint' },
     });
     await expect(projects()).rejects.toThrow(
-      /contracts\/auth\/package\.json.*auth-api.*lint.*lintTargetName/,
+      /contracts\/shipping\/package\.json.*shipping-api.*lint.*lintTargetName/,
     );
   });
 
   it('rejects duplicate names before two discovered projects can claim the same bundle', async () => {
-    write('contracts/internal/auth/openapi.yaml', 'openapi: 3.0.3');
-    write('contracts/public/auth/openapi.yaml', 'openapi: 3.0.3');
+    write('contracts/internal/shipping/openapi.yaml', 'openapi: 3.0.3');
+    write('contracts/public/shipping/openapi.yaml', 'openapi: 3.0.3');
     await expect(projects({ include: ['contracts/**'] })).rejects.toThrow(
-      /contracts\/public\/auth\/openapi\.yaml.*"auth".*contracts\/internal\/auth\/openapi\.yaml.*project\.json/,
+      /contracts\/public\/shipping\/openapi\.yaml.*"shipping".*contracts\/internal\/shipping\/openapi\.yaml.*project\.json/,
     );
   });
 
   it('rejects metadata which points through a symlink outside the contract root', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'outside.yaml' } },
     });
     write('outside.yaml', 'openapi: 3.0.3');
     symlinkSync(
       join(workspaceRoot, 'outside.yaml'),
-      join(workspaceRoot, 'contracts/auth/outside.yaml'),
+      join(workspaceRoot, 'contracts/shipping/outside.yaml'),
       'file',
     );
     await expect(projects()).rejects.toThrow(
-      /contracts\/auth\/project\.json.*entry.*outside/,
+      /contracts\/shipping\/project\.json.*entry.*outside/,
     );
   });
 
   it('honors custom target names and an explicit entry even with competing conventional filenames', async () => {
-    write('contracts/auth/project.json', {
-      name: 'auth-api',
+    write('contracts/shipping/project.json', {
+      name: 'shipping-api',
       metadata: { openapi: { entry: 'spec.yaml' } },
       targets: { lint: { command: 'echo existing lint' } },
     });
-    write('contracts/auth/openapi.yaml', 'ignored');
-    write('contracts/auth/openapi.json', 'ignored');
+    write('contracts/shipping/openapi.yaml', 'ignored');
+    write('contracts/shipping/openapi.json', 'ignored');
     const result = await projects({
       include: ['contracts/**'],
       lintTargetName: 'verify-api',
@@ -239,8 +239,8 @@ describe('Core project inference', () => {
       breakingTargetName: 'check-api-compat',
       bundleDirectory: 'outputs with spaces',
     });
-    expect(Object.keys(result)).toEqual(['contracts/auth']);
-    expect(result['contracts/auth']?.targets).toMatchObject({
+    expect(Object.keys(result)).toEqual(['contracts/shipping']);
+    expect(result['contracts/shipping']?.targets).toMatchObject({
       'verify-api': {
         executor: '@hao-nx-toolkit/openapi:lint',
         cache: true,
@@ -255,7 +255,9 @@ describe('Core project inference', () => {
         executor: '@hao-nx-toolkit/openapi:bundle',
         dependsOn: ['verify-api'],
         cache: true,
-        outputs: ['{workspaceRoot}/outputs with spaces/auth-api/openapi.yaml'],
+        outputs: [
+          '{workspaceRoot}/outputs with spaces/shipping-api/openapi.yaml',
+        ],
       },
     });
   });

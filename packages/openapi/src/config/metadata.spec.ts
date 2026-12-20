@@ -9,7 +9,7 @@ describe('OpenAPI contract metadata', () => {
           entry: 'existing specs\\swagger.json',
           additionalInputs: ['{projectRoot}/rules/*.js'],
         },
-        'services/auth/project.json',
+        'services/shipping/project.json',
       ),
     ).toEqual({
       entry: 'existing specs/swagger.json',

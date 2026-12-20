@@ -38,7 +38,7 @@ function fixture(generatedMode = 'ephemeral') {
   writeFileSync(
     join(root, manifest),
     JSON.stringify({
-      contract: 'auth-api',
+      contract: 'shipping-api',
       config: 'oapi-codegen.yaml',
       outputDirectory: 'generated',
       generatedMode,
@@ -74,7 +74,7 @@ it('infers a Go generation target from the manifest and custom Core bundle setti
                   cache: true,
                   dependsOn: [
                     {
-                      projects: ['auth-api'],
+                      projects: ['shipping-api'],
                       target: 'assemble',
                       params: 'ignore',
                     },
@@ -103,7 +103,7 @@ it('treats bracketed generated directories as literal Nx cache outputs', async (
     writeFileSync(
       join(root, manifest),
       JSON.stringify({
-        contract: 'auth-api',
+        contract: 'shipping-api',
         config: 'oapi-codegen.yaml',
         outputDirectory: 'nested/generated [Go]',
         generatedMode: 'ephemeral',
@@ -143,7 +143,7 @@ it('infers an uncached drift check only for committed output and honors renamed 
       cache: false,
       outputs: [],
       dependsOn: [
-        { projects: ['auth-api'], target: 'assemble', params: 'ignore' },
+        { projects: ['shipping-api'], target: 'assemble', params: 'ignore' },
       ],
     });
   } finally {
@@ -155,7 +155,7 @@ async function dependencyContext(root: string) {
   const [[, { projects }]] = await infer(root);
   const fileMap = {
     projectFileMap: {
-      'auth-api': [],
+      'shipping-api': [],
       client: [
         { file: manifest, hash: 'fixture-manifest' },
         { file: 'libs/client/oapi-codegen.yaml', hash: 'fixture-config' },
@@ -168,13 +168,15 @@ async function dependencyContext(root: string) {
     nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi-go', core] },
     projects: {
       client: { ...projects?.[projectRoot], root: projectRoot },
-      'auth-api': {
-        root: 'contracts/auth',
+      'shipping-api': {
+        root: 'contracts/shipping',
         metadata: { openapi: { entry: 'openapi.yaml' } },
         targets: {
           assemble: {
             executor: '@hao-nx-toolkit/openapi:bundle',
-            outputs: ['{workspaceRoot}/out/contracts/auth-api/openapi.yaml'],
+            outputs: [
+              '{workspaceRoot}/out/contracts/shipping-api/openapi.yaml',
+            ],
           },
         },
       },
@@ -193,7 +195,7 @@ it('attaches the manifest dependency to the generated project for affected selec
       {
         source: 'client',
         sourceFile: manifest,
-        target: 'auth-api',
+        target: 'shipping-api',
         type: 'static',
       },
     ]);
@@ -312,13 +314,13 @@ it('validates a stale contract name even when Nx reuses the manifest file edge',
   try {
     const context = await dependencyContext(root);
     context.filesToProcess = {
-      projectFileMap: { 'auth-api': [], client: [] },
+      projectFileMap: { 'shipping-api': [], client: [] },
       nonProjectFiles: [],
     };
     expect(await createDependencies(undefined, context)).toEqual([]);
-    delete (context.projects as Record<string, unknown>)['auth-api'];
+    delete (context.projects as Record<string, unknown>)['shipping-api'];
     await expect(createDependencies(undefined, context)).rejects.toThrow(
-      /openapi-go\.json.*auth-api.*does not exist/,
+      /openapi-go\.json.*shipping-api.*does not exist/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -385,7 +387,7 @@ it('requires an explicit dependency on the Nx project that tracks the shared tem
       {
         source: 'client',
         sourceFile: manifest,
-        target: 'auth-api',
+        target: 'shipping-api',
         type: 'static',
       },
     ]);

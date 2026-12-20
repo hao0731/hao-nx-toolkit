@@ -13,12 +13,12 @@ vi.mock('@nx/devkit', async (load) => ({
   createProjectGraphAsync: vi.fn(),
 }));
 
-const directory = 'services/auth/api';
-const name = 'auth-api';
+const directory = 'services/shipping/api';
+const name = 'shipping-api';
 const entry = 'swagger.yml';
 const opts = { name, directory, entry };
 const specification =
-  'openapi: 3.0.3\ninfo: { title: Auth, version: 1.0.0 }\npaths: {}\n';
+  'openapi: 3.0.3\ninfo: { title: Shipping, version: 1.0.0 }\npaths: {}\n';
 
 function fixture() {
   const tree = createTreeWithEmptyWorkspace();
@@ -45,8 +45,8 @@ it('preserves existing project settings, the contract bytes and the rules on ado
   const project = {
     name,
     root: directory,
-    tags: ['team:auth'],
-    metadata: { owner: 'auth' },
+    tags: ['team:shipping'],
+    metadata: { owner: 'shipping' },
     targets: { test: { command: 'go test ./...' } },
   };
   const rules =
@@ -57,7 +57,7 @@ it('preserves existing project settings, the contract bytes and the rules on ado
   expect(readJson(tree, `${directory}/project.json`)).toEqual({
     ...project,
     metadata: {
-      owner: 'auth',
+      owner: 'shipping',
       openapi: { entry, redoclyConfig: 'redocly.yml' },
     },
   });
@@ -120,7 +120,7 @@ it('refuses to adopt outside the project or replace an already adopted entry', a
 
 it('preserves a referenced specification that would overlap the adopted bundle', async () => {
   const tree = fixture();
-  const directory = 'services/auth-api';
+  const directory = 'services/shipping-api';
   const fragment = `${directory}/openapi.yaml`;
   writeJson(tree, 'nx.json', {
     plugins: [
@@ -133,13 +133,13 @@ it('preserves a referenced specification that would overlap the adopted bundle',
   tree.write(
     `${directory}/${entry}`,
     specification +
-      'components: { schemas: { Token: { $ref: "./openapi.yaml" } } }\n',
+      'components: { schemas: { PostalCode: { $ref: "./openapi.yaml" } } }\n',
   );
   tree.write(fragment, 'type: string\n');
   const before = tree.listChanges();
 
   await expect(adopt(tree, { ...opts, directory })).rejects.toThrow(
-    /auth-api:assemble.*services\/auth-api\/openapi.yaml.*bundleDirectory/,
+    /shipping-api:assemble.*services\/shipping-api\/openapi.yaml.*bundleDirectory/,
   );
   expect(tree.listChanges()).toEqual(before);
 });
@@ -149,7 +149,7 @@ it('rejects a missing referenced source before writing adoption files', async ()
   tree.write(
     `${directory}/${entry}`,
     specification +
-      'components: { schemas: { Token: { $ref: "./missing.yaml" } } }\n',
+      'components: { schemas: { PostalCode: { $ref: "./missing.yaml" } } }\n',
   );
   const before = tree.listChanges();
 
@@ -164,16 +164,16 @@ it('requires a declared project dependency for a reachable shared source', async
   const project = `${directory}/project.json`;
   writeJson(tree, project, { name });
   writeJson(tree, 'services/shared/project.json', { name: 'shared' });
-  tree.write('services/shared/token.yaml', 'type: string\n');
+  tree.write('services/shared/postal-code.yaml', 'type: string\n');
   tree.write(
     `${directory}/${entry}`,
     specification +
-      'components: { schemas: { Token: { $ref: "../../shared/token.yaml" } } }\n',
+      'components: { schemas: { PostalCode: { $ref: "../../shared/postal-code.yaml" } } }\n',
   );
   const before = tree.listChanges();
 
   await expect(adopt(tree, opts)).rejects.toThrow(
-    /services\/shared\/token.yaml.*implicitDependencies.*shared/,
+    /services\/shared\/postal-code.yaml.*implicitDependencies.*shared/,
   );
   expect(tree.listChanges()).toEqual(before);
 
@@ -214,7 +214,7 @@ it('rejects a prospective bundle within an existing target output before adoptio
   const before = tree.listChanges();
 
   await expect(adopt(tree, opts)).rejects.toThrow(
-    /libs\/client\/auth-api\/openapi.yaml.*client:produce.*bundleDirectory/,
+    /libs\/client\/shipping-api\/openapi.yaml.*client:produce.*bundleDirectory/,
   );
   expect(tree.listChanges()).toEqual(before);
 });
@@ -228,7 +228,7 @@ it('rejects adoption when an authored bundle target removes its required lint de
   const before = tree.listChanges();
 
   await expect(adopt(tree, opts)).rejects.toThrow(
-    /auth-api:bundle must depend directly on auth-api:verify-api.*dependsOn/,
+    /shipping-api:bundle must depend directly on shipping-api:verify-api.*dependsOn/,
   );
   expect(tree.listChanges()).toEqual(before);
 });
@@ -239,24 +239,27 @@ it('rejects an ignored default configuration before writing any adoption files',
   const before = tree.listChanges();
 
   await expect(adopt(tree, opts)).rejects.toThrow(
-    /services\/auth\/api\/redocly.yaml.*ignore/,
+    /services\/shipping\/api\/redocly.yaml.*ignore/,
   );
   expect(tree.listChanges()).toEqual(before);
 });
 
 it('applies nested ignore rules with Nx-specific rules taking precedence over Git patterns', async () => {
   const tree = fixture();
-  tree.write('services/auth/.gitignore', '/api/redocly.yaml\n');
-  tree.write('services/auth/api/.nxignore', 'redocly.yaml\n');
-  tree.write('services/auth/api/.gitignore', '!redocly.yaml\n');
+  tree.write('services/shipping/.gitignore', '/api/redocly.yaml\n');
+  tree.write('services/shipping/api/.nxignore', 'redocly.yaml\n');
+  tree.write('services/shipping/api/.gitignore', '!redocly.yaml\n');
   const before = tree.listChanges();
 
   await expect(adopt(tree, opts)).rejects.toThrow(
-    /services\/auth\/api\/redocly.yaml.*ignore/,
+    /services\/shipping\/api\/redocly.yaml.*ignore/,
   );
   expect(tree.listChanges()).toEqual(before);
 
-  tree.write('services/auth/api/.nxignore', 'redocly.yaml\n!redocly.yaml\n');
+  tree.write(
+    'services/shipping/api/.nxignore',
+    'redocly.yaml\n!redocly.yaml\n',
+  );
   await adopt(tree, opts);
   expect(tree.read(`${directory}/redocly.yaml`, 'utf8')).toContain(
     'recommended',

@@ -9,19 +9,19 @@ import serverGenerator from './server';
 
 function workspace() {
   const tree = createTreeWithEmptyWorkspace();
-  addProjectConfiguration(tree, 'auth-api', {
-    root: 'contracts/auth',
+  addProjectConfiguration(tree, 'shipping-api', {
+    root: 'contracts/shipping',
     projectType: 'library',
     metadata: { openapi: { entry: 'openapi.yaml' } },
   });
   tree.write(
-    'contracts/auth/openapi.yaml',
+    'contracts/shipping/openapi.yaml',
     `openapi: 3.0.3
-info: { title: Auth API, version: 1.0.0 }
+info: { title: Shipping API, version: 1.0.0 }
 paths:
-  /tokens:
+  /quotes:
     get:
-      operationId: listTokens
+      operationId: listQuotes
       responses:
         '204': { description: OK }
 `,
@@ -29,7 +29,7 @@ paths:
   return tree;
 }
 
-const root = 'libs/generated/go/auth-api-server-go';
+const root = 'libs/generated/go/shipping-api-server-go';
 
 function config(tree: ReturnType<typeof workspace>, directory = root) {
   return parse(tree.read(`${directory}/oapi-codegen.yaml`, 'utf-8') ?? '');
@@ -38,20 +38,20 @@ function config(tree: ReturnType<typeof workspace>, directory = root) {
 describe('OpenAPI Go server generator', () => {
   it('scaffolds a committed strict chi library with a native Go configuration', async () => {
     const tree = workspace();
-    await serverGenerator(tree, { contract: 'auth-api' });
+    await serverGenerator(tree, { contract: 'shipping-api' });
 
-    expect(getProjects(tree).get('auth-api-server-go')).toMatchObject({
+    expect(getProjects(tree).get('shipping-api-server-go')).toMatchObject({
       root,
       projectType: 'library',
     });
     expect(readJson(tree, `${root}/openapi-go.json`)).toEqual({
-      contract: 'auth-api',
+      contract: 'shipping-api',
       config: 'oapi-codegen.yaml',
       outputDirectory: 'generated',
       generatedMode: 'committed',
     });
     expect(config(tree)).toEqual({
-      package: 'auth_api_server_go',
+      package: 'shipping_api_server_go',
       generate: {
         models: true,
         'chi-server': true,
@@ -64,11 +64,11 @@ describe('OpenAPI Go server generator', () => {
   it('scaffolds std-http without a strict wrapper and normalizes project options', async () => {
     const tree = workspace();
     await serverGenerator(tree, {
-      contract: 'auth-api',
+      contract: 'shipping-api',
       name: 'web-server',
       directory: 'libs\\http server',
       package: '99-Web-Server',
-      tags: 'domain:auth, protocol:openapi, domain:auth',
+      tags: 'domain:shipping, protocol:openapi, domain:shipping',
       framework: 'std-http',
       strict: false,
       outputDirectory: 'gen\\code',
@@ -77,7 +77,7 @@ describe('OpenAPI Go server generator', () => {
 
     expect(getProjects(tree).get('web-server')).toMatchObject({
       root: 'libs/http server',
-      tags: ['type:generated', 'protocol:openapi', 'domain:auth'],
+      tags: ['type:generated', 'protocol:openapi', 'domain:shipping'],
     });
     expect(readJson(tree, 'libs/http server/openapi-go.json')).toMatchObject({
       outputDirectory: 'gen/code',
@@ -99,7 +99,7 @@ describe('OpenAPI Go server generator', () => {
     const ignore = `${root}/.gitignore`;
     tree.write(ignore, '/local.env');
     const options = {
-      contract: 'auth-api',
+      contract: 'shipping-api',
       outputDirectory: 'nested/generated [Go]',
       generatedMode: 'ephemeral' as const,
     };
@@ -132,7 +132,7 @@ describe('OpenAPI Go server generator', () => {
   it('accepts models=false for an independent non-strict server and rejects unsafe combinations', async () => {
     const independent = workspace();
     await serverGenerator(independent, {
-      contract: 'auth-api',
+      contract: 'shipping-api',
       strict: false,
       models: false,
     });
@@ -145,12 +145,12 @@ describe('OpenAPI Go server generator', () => {
     const strict = workspace();
     const original = strict.listChanges();
     await expect(
-      serverGenerator(strict, { contract: 'auth-api', models: false }),
+      serverGenerator(strict, { contract: 'shipping-api', models: false }),
     ).rejects.toThrow(/Strict Server.*--models=true/);
     expect(strict.listChanges()).toEqual(original);
 
     const withParameters = workspace();
-    const entry = 'contracts/auth/openapi.yaml';
+    const entry = 'contracts/shipping/openapi.yaml';
     const spec = withParameters.read(entry, 'utf-8') ?? '';
     withParameters.write(
       entry,
@@ -162,7 +162,7 @@ describe('OpenAPI Go server generator', () => {
     const previous = withParameters.listChanges();
     await expect(
       serverGenerator(withParameters, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         strict: false,
         models: false,
       }),
@@ -172,11 +172,11 @@ describe('OpenAPI Go server generator', () => {
 
   it('preserves an identical scaffold and reports changes to its native configuration', async () => {
     const tree = workspace();
-    const options = { contract: 'auth-api' };
+    const options = { contract: 'shipping-api' };
     await serverGenerator(tree, options);
     tree.write(
       `${root}/generated/server.gen.go`,
-      'package auth_api_server_go\n',
+      'package shipping_api_server_go\n',
     );
     const expected = tree.listChanges();
 
@@ -200,7 +200,7 @@ describe('OpenAPI Go server generator', () => {
 
       await expect(
         serverGenerator(tree, {
-          contract: 'auth-api',
+          contract: 'shipping-api',
           directory: 'linked/server',
         }),
       ).rejects.toThrow(/directory.*outside/);
@@ -213,19 +213,19 @@ describe('OpenAPI Go server generator', () => {
 
   it('keeps generated output separate from other project roots and scaffold files', async () => {
     const tree = workspace();
-    await serverGenerator(tree, { contract: 'auth-api' });
+    await serverGenerator(tree, { contract: 'shipping-api' });
     const original = tree.listChanges();
 
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         name: 'another-server',
-        directory: 'libs/generated/go/auth-api-server-go/generated/nested',
+        directory: 'libs/generated/go/shipping-api-server-go/generated/nested',
       }),
     ).rejects.toThrow(/output .*overlaps/);
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         name: 'another-server',
         outputDirectory: 'oapi-codegen.yaml/subdir',
       }),
@@ -238,13 +238,13 @@ describe('OpenAPI Go server generator', () => {
     const original = tree.listChanges();
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         framework: 'gin' as 'chi',
       }),
     ).rejects.toThrow(/framework.*chi.*std-http/);
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         generatedMode: 'untracked' as 'ephemeral',
       }),
     ).rejects.toThrow(/generatedMode.*committed.*ephemeral/);
@@ -254,7 +254,7 @@ describe('OpenAPI Go server generator', () => {
   it('rejects overlapping outputs even when the new project root stays outside the existing output', async () => {
     const tree = workspace();
     await serverGenerator(tree, {
-      contract: 'auth-api',
+      contract: 'shipping-api',
       directory: 'libs/generated',
       outputDirectory: 'nested/generated',
     });
@@ -262,7 +262,7 @@ describe('OpenAPI Go server generator', () => {
 
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         name: 'another-server',
         directory: 'libs/generated/nested',
         outputDirectory: 'generated/child',
@@ -280,7 +280,7 @@ it.each(['project.json', 'openapi-go.json', 'oapi-codegen.yaml', '.gitignore'])(
     const before = tree.listChanges();
     await expect(
       serverGenerator(tree, {
-        contract: 'auth-api',
+        contract: 'shipping-api',
         generatedMode: 'ephemeral',
       }),
     ).rejects.toThrow(/ignored by Nx/);
@@ -294,7 +294,7 @@ it.each(['!libs/server', 'libs/out (Go)'])(
     const tree = workspace();
     const before = tree.listChanges();
     await expect(
-      serverGenerator(tree, { contract: 'auth-api', directory }),
+      serverGenerator(tree, { contract: 'shipping-api', directory }),
     ).rejects.toThrow(/cannot be safely cached on Nx 23.2/);
     expect(tree.listChanges()).toEqual(before);
   },

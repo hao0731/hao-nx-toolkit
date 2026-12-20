@@ -53,11 +53,11 @@
   },
   "examples": [
     {
-      "command": "nx g @hao-nx-toolkit/openapi:contract --name=auth-api",
+      "command": "nx g @hao-nx-toolkit/openapi:contract --name=shipping-api",
       "description": "Create a modular YAML contract."
     },
     {
-      "command": "nx g @hao-nx-toolkit/openapi:contract --name=auth-api --directory=contracts/auth --title=\"Auth API\" --layout=single --format=json --tags=scope:auth",
+      "command": "nx g @hao-nx-toolkit/openapi:contract --name=shipping-api --directory=contracts/shipping --title=\"Shipping API\" --layout=single --format=json --tags=scope:shipping",
       "description": "Create a single JSON contract with a custom title, directory, and tag."
     }
   ]

@@ -98,7 +98,7 @@ export async function scaffoldGeneratedProject(
     !/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
   ) {
     throw new Error(
-      'name must be an Nx project name such as "auth-server-go" or "@scope/auth-server-go".',
+      'name must be an Nx project name such as "shipping-server-go" or "@scope/shipping-server-go".',
     );
   }
   const generatedMode = options.generatedMode ?? 'committed';

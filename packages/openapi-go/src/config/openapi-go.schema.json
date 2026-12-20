@@ -46,7 +46,7 @@
   },
   "examples": [
     {
-      "contract": "auth-api",
+      "contract": "shipping-api",
       "config": "oapi-codegen.yaml",
       "outputDirectory": "generated",
       "generatedMode": "committed"

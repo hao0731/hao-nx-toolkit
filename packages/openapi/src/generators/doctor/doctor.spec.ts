@@ -70,16 +70,18 @@ it('reports custom target names, bundle destination, configured tool and unavail
   });
   const graph: ProjectGraph = {
     nodes: {
-      auth: {
-        name: 'auth',
+      shipping: {
+        name: 'shipping',
         type: 'lib',
         data: {
-          root: 'services/auth',
+          root: 'services/shipping',
           metadata: { openapi: { entry: 'swagger.yml' } },
           targets: {
             assemble: {
               executor: '@hao-nx-toolkit/openapi:bundle',
-              outputs: ['{workspaceRoot}/contract bundles/auth/openapi.yaml'],
+              outputs: [
+                '{workspaceRoot}/contract bundles/shipping/openapi.yaml',
+              ],
             },
             'compare-api': {
               executor: '@hao-nx-toolkit/openapi:breaking',
@@ -104,8 +106,8 @@ it('reports custom target names, bundle destination, configured tool and unavail
   await doctor(tree);
   const lines = vi.mocked(logger.info).mock.calls.flat().join('\n');
   expect(lines).toContain('verify-api, assemble, compare-api');
-  expect(lines).toContain('contract bundles/auth/openapi.yaml');
-  expect(lines).toContain('pnpm nx run auth:compare-api');
+  expect(lines).toContain('contract bundles/shipping/openapi.yaml');
+  expect(lines).toContain('pnpm nx run shipping:compare-api');
   expect(lines).toContain('oasdiff (/custom/oasdiff): 1.46.0');
   expect(vi.mocked(logger.warn).mock.calls.flat().join('\n')).toMatch(
     /baseline unavailable.*missing\.yaml/,

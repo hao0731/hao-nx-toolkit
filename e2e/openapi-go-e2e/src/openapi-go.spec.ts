@@ -23,7 +23,7 @@ const core = '@hao-nx-toolkit/openapi';
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const manager = process.env.TOOLKIT_E2E_NPM === 'true' ? 'npm' : 'pnpm';
 const timeout = 240_000;
-const project = 'auth-server';
+const project = 'shipping-server';
 const output = 'libs/server with spaces/nested/generated [Go]';
 const artifact = `${output}/server.gen.go`;
 let temp: string;
@@ -238,14 +238,14 @@ it(
     await runNx([
       'generate',
       `${core}:contract`,
-      '--name=auth-api',
+      '--name=shipping-api',
       '--layout=single',
       '--no-interactive',
     ]);
     const generator = [
       'generate',
       `${adapter}:server`,
-      '--contract=auth-api',
+      '--contract=shipping-api',
       `--name=${project}`,
       '--directory=libs/server with spaces',
       '--outputDirectory=nested\\generated [Go]',
@@ -262,7 +262,7 @@ it(
       `${project}:generate-go`,
       '--output-style=static',
     ]);
-    expect(result.all).toContain('auth-api:assemble');
+    expect(result.all).toContain('shipping-api:assemble');
     expect(readFileSync(join(workspace, artifact), 'utf8')).toContain(
       'type StrictServerInterface interface',
     );
@@ -282,7 +282,7 @@ it(
         ['run', `${project}:verify-go`, '--output-style=static'],
         diagnostic ? 1 : 0,
       );
-      expect(result.all).toContain('auth-api:assemble');
+      expect(result.all).toContain('shipping-api:assemble');
       expect(result.all).not.toContain(`> nx run ${project}:generate-go`);
       if (diagnostic) {
         expect(result.all).toContain(diagnostic);
@@ -301,7 +301,7 @@ it(
     );
     await verify('Modified: "server.gen.go"');
     write(artifact, generated);
-    write(`${output}/stale/old.go`, 'package authserver\n');
+    write(`${output}/stale/old.go`, 'package shippingserver\n');
     await verify('Unexpected: "stale/old.go"');
     rmSync(join(workspace, output, 'stale'), { recursive: true });
     rmSync(join(workspace, artifact));
@@ -345,7 +345,7 @@ it(
     await runNx([
       'generate',
       `${adapter}:server`,
-      '--contract=auth-api',
+      '--contract=shipping-api',
       '--name=cache-server',
       `--directory=${directory}`,
       '--no-interactive',
@@ -410,7 +410,7 @@ it(
     await runNx([
       'generate',
       `${adapter}:client`,
-      '--contract=auth-api',
+      '--contract=shipping-api',
       '--name=audit-ownership-client',
       `--directory=${directory}`,
       '--outputDirectory=audit',
@@ -478,7 +478,7 @@ it(
       const args = [
         'generate',
         `${adapter}:client`,
-        '--contract=auth-api',
+        '--contract=shipping-api',
         `--name=${name}`,
         `--directory=${directory}`,
         '--no-interactive',
@@ -562,7 +562,7 @@ it.each([
         await runNx([
           'generate',
           `${adapter}:client`,
-          '--contract=auth-api',
+          '--contract=shipping-api',
           `--name=${owns}`,
           `--directory=${directory}`,
           `--outputDirectory=${(nested ? nested.slice(1) + '/' : '') + name}`,
@@ -684,7 +684,7 @@ it.each([
     await runNx([
       'generate',
       `${adapter}:client`,
-      '--contract=auth-api',
+      '--contract=shipping-api',
       `--name=${name}`,
       `--directory=${directory}`,
       `--outputDirectory=${outputDirectory}`,
@@ -744,7 +744,7 @@ it.each([
     write(
       `${directory}/openapi-go.json`,
       JSON.stringify({
-        contract: 'auth-api',
+        contract: 'shipping-api',
         config: 'oapi-codegen.yaml',
         outputDirectory,
         generatedMode: 'committed',
@@ -794,7 +794,7 @@ it(
         [
           'generate',
           `${adapter}:models`,
-          '--contract=auth-api',
+          '--contract=shipping-api',
           `--directory=${directory}`,
           '--no-interactive',
         ],
@@ -826,7 +826,7 @@ it(
     const generate = [
       'generate',
       `${adapter}:client`,
-      '--contract=auth-api',
+      '--contract=shipping-api',
       '--name=ignore-preflight',
       `--directory=${directory}`,
       '--generatedMode=ephemeral',
@@ -885,7 +885,7 @@ it.each(['!go-preflight', 'libs/preflight (Go)'])(
       [
         'generate',
         `${adapter}:client`,
-        '--contract=auth-api',
+        '--contract=shipping-api',
         '--name=unsafe-go-preflight',
         `--directory=${directory}`,
         '--no-interactive',

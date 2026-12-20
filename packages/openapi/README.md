@@ -8,10 +8,10 @@ The Nx peer range is `^23.2.0 || ^24.0.0` for stable releases. The compatibility
 
 ```sh
 pnpm nx add @hao-nx-toolkit/openapi
-pnpm nx g @hao-nx-toolkit/openapi:contract --name=auth-api --title="Auth API"
+pnpm nx g @hao-nx-toolkit/openapi:contract --name=shipping-api --title="Shipping API"
 pnpm nx g @hao-nx-toolkit/openapi:doctor
-pnpm nx run auth-api:lint
-pnpm nx run auth-api:bundle
+pnpm nx run shipping-api:lint
+pnpm nx run shipping-api:bundle
 ```
 
 Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdiff`. Use the [Core-only example](../../examples/openapi-only/) to try a local tarball before publishing. After manual or tarball installation, run `pnpm nx g @hao-nx-toolkit/openapi:init`. That generator registers Core, installs Redocly CLI 2.97.0 by default, and retains an existing compatible stable Redocly 2.x declaration. It accepts `--skipInstall`, `--skipFormat`, and `--governance`, each false by default.
@@ -19,8 +19,8 @@ Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdi
 `contract` requires `name` and accepts `directory` (default `contracts/openapi/<name>`), `title` (project name), `apiVersion` (`1.0.0`), `specVersion` (`3.0.3`), `format` (`yaml` or `json`), `layout` (`modular` or `single`), and comma-separated `tags`. The first listed format and layout are the defaults. The modular layout illustrates local references alongside the entry document. Use `adopt` for an existing document and its local Redocly configuration. The generator accepts optional `redoclyConfig` and otherwise reuses `redocly.yaml` or `redocly.yml` when present.
 
 ```sh
-pnpm nx g @hao-nx-toolkit/openapi:adopt --name=auth-api \
-  --directory=services/auth/api --entry=swagger.yaml --redoclyConfig=redocly.yaml
+pnpm nx g @hao-nx-toolkit/openapi:adopt --name=shipping-api \
+  --directory=services/shipping/api --entry=swagger.yaml --redoclyConfig=redocly.yaml
 ```
 
 Core generators check that Nx can see the project configuration and inputs they plan to write. If Nx ignores a file, update the relevant `.nxignore` or `.gitignore` rule to include it, or generate into a different directory.
@@ -68,9 +68,9 @@ The workspace validates prerequisites after Nx merges target settings. Retain th
 ## Compare with a baseline
 
 ```sh
-pnpm nx run auth-api:breaking --against=origin/main
-pnpm nx run auth-api:breaking --baselineFile=artifacts/auth-api-v1.yaml \
-  --format=json --reportFile=dist/reports/auth-api.json
+pnpm nx run shipping-api:breaking --against=origin/main
+pnpm nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml \
+  --format=json --reportFile=dist/reports/shipping-api.json
 ```
 
 | Option              | Behavior                                                                                                                  |
@@ -87,7 +87,7 @@ pnpm nx run auth-api:breaking --baselineFile=artifacts/auth-api-v1.yaml \
 
 Breaking settings may come from `nx.json` plugin options, project `metadata.openapi.breaking`, or CLI options. CLI overrides project, project overrides workspace, and a source override replaces the previous source. `against` compares the old API to the current bundle. Nx's `--base` selects affected projects and does not configure that comparison.
 
-Git comparisons read a pinned commit and its reference tree. If Git history is shallow, fetch the comparison commit and history. When `baselineEntry` selects a registered historical contract, the comparison validates its historical Redocly configuration. Use a trusted `baselineFile` for historical Redocly configurations that require custom transformations. A `skip-new` result requires a valid historical inventory and no unexplained removals. Keep a contract project name stable across directory moves. For a deliberate rename, add a workspace mapping such as `"renames": { "auth-v1": "auth-api" }` under plugin `breaking` while the selected baseline still contains the old name. Breaking comparison still runs against the old contract. Remove mappings once the selected baseline contains the new name.
+Git comparisons read a pinned commit and its reference tree. If Git history is shallow, fetch the comparison commit and history. When `baselineEntry` selects a registered historical contract, the comparison validates its historical Redocly configuration. Use a trusted `baselineFile` for historical Redocly configurations that require custom transformations. A `skip-new` result requires a valid historical inventory and no unexplained removals. Keep a contract project name stable across directory moves. For a deliberate rename, add a workspace mapping such as `"renames": { "shipping-v1": "shipping-api" }` under plugin `breaking` while the selected baseline still contains the old name. Breaking comparison still runs against the old contract. Remove mappings once the selected baseline contains the new name.
 
 ## Governance and troubleshooting
 
@@ -98,4 +98,4 @@ pnpm nx run openapi-governance:check-deletions --against=origin/main
 
 Run the governance task independently of affected selection so it can detect projects absent from the current graph. It uses workspace `breaking.against` and `breaking.renames` by default and accepts overrides for both. See the [GitLab merge request example](../../examples/gitlab/).
 
-Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project auth-api --json` to inspect inferred targets and `pnpm nx run auth-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation. The public `@hao-nx-toolkit/openapi/devkit` entry exposes the typed contract descriptor and bundle task helpers for other Nx plugins.
+Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project shipping-api --json` to inspect inferred targets and `pnpm nx run shipping-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation. The public `@hao-nx-toolkit/openapi/devkit` entry exposes the typed contract descriptor and bundle task helpers for other Nx plugins.

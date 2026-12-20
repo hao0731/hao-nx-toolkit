@@ -30,7 +30,10 @@ it.each(['CLI', 'project', 'workspace'] as const)(
     );
   },
 );
-it.each([{ auth: 'current', 'older-auth': 'current' }, { auth: 'auth' }])(
+it.each([
+  { shipping: 'current', 'older-shipping': 'current' },
+  { shipping: 'shipping' },
+])(
   'rejects renames without distinct source and destination names: %j',
   (renames) => {
     expect(() =>

@@ -14,8 +14,8 @@ beforeEach(() => {
     nxJsonConfiguration: {},
     externalNodes: {},
     projects: {
-      auth: {
-        root: 'contracts/auth',
+      shipping: {
+        root: 'contracts/shipping',
         metadata: { openapi: { entry: 'spec.yaml' } },
         targets: { lint: { executor: '@hao-nx-toolkit/openapi:lint' } },
       },
@@ -24,7 +24,11 @@ beforeEach(() => {
     fileMap,
     filesToProcess: fileMap,
   };
-  write('auth', 'contracts/auth/redocly.yaml', 'extends: [recommended]');
+  write(
+    'shipping',
+    'contracts/shipping/redocly.yaml',
+    'extends: [recommended]',
+  );
 });
 afterEach(() =>
   rmSync(context.workspaceRoot, { recursive: true, force: true }),
@@ -41,28 +45,30 @@ function write(project: string | undefined, file: string, text: string): void {
 
 describe('Contract source ownership', () => {
   it('rejects a bundle output that would overwrite a referenced contract fragment', async () => {
-    write('auth', 'contracts/auth/spec.yaml', '$ref: "./openapi.yaml"');
-    write('auth', 'contracts/auth/openapi.yaml', 'type: string');
-    context.projects.auth.targets = {
-      ...context.projects.auth.targets,
+    write('shipping', 'contracts/shipping/spec.yaml', '$ref: "./openapi.yaml"');
+    write('shipping', 'contracts/shipping/openapi.yaml', 'type: string');
+    context.projects.shipping.targets = {
+      ...context.projects.shipping.targets,
       bundle: {
         executor: '@hao-nx-toolkit/openapi:bundle',
-        outputs: ['{workspaceRoot}/contracts/auth/openapi.yaml'],
+        outputs: ['{workspaceRoot}/contracts/shipping/openapi.yaml'],
       },
     };
 
     await expect(async () =>
       createDependencies(undefined, context),
-    ).rejects.toThrow(/auth:bundle.*overlaps.*contracts\/auth\/openapi.yaml/);
+    ).rejects.toThrow(
+      /shipping:bundle.*overlaps.*contracts\/shipping\/openapi.yaml/,
+    );
   });
 
   it('rejects a bundle output declared as additional Redocly rule data', async () => {
-    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
-    context.projects.auth.metadata = {
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    context.projects.shipping.metadata = {
       openapi: { entry: 'spec.yaml', additionalInputs: ['rules/**/*.yaml'] },
     };
-    context.projects.auth.targets = {
-      ...context.projects.auth.targets,
+    context.projects.shipping.targets = {
+      ...context.projects.shipping.targets,
       bundle: {
         executor: '@hao-nx-toolkit/openapi:bundle',
         outputs: ['{projectRoot}/rules/nested/data.yaml'],
@@ -71,58 +77,62 @@ describe('Contract source ownership', () => {
 
     await expect(async () =>
       createDependencies(undefined, context),
-    ).rejects.toThrow(/auth:bundle.*overlaps.*additionalInputs/);
+    ).rejects.toThrow(/shipping:bundle.*overlaps.*additionalInputs/);
   });
 
   it('requires an explicit Nx dependency for a local reference owned by another project', async () => {
     write(
-      'auth',
-      'contracts/auth/spec.yaml',
-      'openapi: 3.0.3\n$ref: ../../shared/token.yaml',
+      'shipping',
+      'contracts/shipping/spec.yaml',
+      'openapi: 3.0.3\n$ref: ../../shared/postal-code.yaml',
     );
-    write('shared', 'shared/token.yaml', 'type: string');
+    write('shared', 'shared/postal-code.yaml', 'type: string');
     await expect(async () =>
       createDependencies(undefined, context),
     ).rejects.toThrow(
-      /contracts\/auth\/spec.yaml.*shared\/token.yaml.*implicitDependencies.*shared/,
+      /contracts\/shipping\/spec.yaml.*shared\/postal-code.yaml.*implicitDependencies.*shared/,
     );
 
-    context.projects.auth.implicitDependencies = ['shared'];
+    context.projects.shipping.implicitDependencies = ['shared'];
     expect(await createDependencies(undefined, context)).toEqual([]);
   });
 
   it('rejects a rule file that Redocly can see but Nx excludes from hashing', async () => {
-    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
-    write('auth', 'contracts/auth/redocly.yaml', 'plugins: [./extensions.cjs]');
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    write(
+      'shipping',
+      'contracts/shipping/redocly.yaml',
+      'plugins: [./extensions.cjs]',
+    );
     write(
       undefined,
-      'contracts/auth/extensions.cjs',
+      'contracts/shipping/extensions.cjs',
       'module.exports = {id: "local"}',
     );
 
     await expect(async () =>
       createDependencies(undefined, context),
     ).rejects.toThrow(
-      /contracts\/auth\/redocly.yaml.*extensions.cjs.*cannot be tracked.*ignore/,
+      /contracts\/shipping\/redocly.yaml.*extensions.cjs.*cannot be tracked.*ignore/,
     );
 
     write(
-      'auth',
-      'contracts/auth/extensions.cjs',
+      'shipping',
+      'contracts/shipping/extensions.cjs',
       'module.exports = {id: "local"}',
     );
     expect(await createDependencies(undefined, context)).toEqual([]);
   });
 
   it('reports a collision if another Nx plugin replaces the configured breaking target', async () => {
-    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
     context.nxJsonConfiguration.plugins = [
       {
         plugin: '@hao-nx-toolkit/openapi',
         options: { breakingTargetName: 'compatibility' },
       },
     ];
-    context.projects.auth.targets = {
+    context.projects.shipping.targets = {
       lint: { executor: '@hao-nx-toolkit/openapi:lint' },
       bundle: { executor: '@hao-nx-toolkit/openapi:bundle' },
       compatibility: {
@@ -134,7 +144,7 @@ describe('Contract source ownership', () => {
     await expect(async () =>
       createDependencies(undefined, context),
     ).rejects.toThrow(
-      /contracts\/auth.*auth:compatibility.*breakingTargetName/,
+      /contracts\/shipping.*shipping:compatibility.*breakingTargetName/,
     );
   });
 
@@ -144,7 +154,7 @@ describe('Contract source ownership', () => {
   ])(
     'rejects an effective %s target that drops its %s prerequisite',
     async (target, prerequisite) => {
-      write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
+      write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
       context.nxJsonConfiguration.plugins = [
         {
           plugin: '@hao-nx-toolkit/openapi',
@@ -155,31 +165,36 @@ describe('Contract source ownership', () => {
           },
         },
       ];
-      context.projects.auth.targets = {
+      context.projects.shipping.targets = {
         'verify-spec': { executor: '@hao-nx-toolkit/openapi:lint' },
         assemble: {
           executor: '@hao-nx-toolkit/openapi:bundle',
           dependsOn: ['verify-spec'],
-          outputs: ['{workspaceRoot}/dist/auth.yaml'],
+          outputs: ['{workspaceRoot}/dist/shipping.yaml'],
         },
         'compare-spec': {
           executor: '@hao-nx-toolkit/openapi:breaking',
           dependsOn: ['assemble'],
         },
       };
-      context.projects.auth.targets[target].dependsOn = ['^' + prerequisite];
+      context.projects.shipping.targets[target].dependsOn = [
+        '^' + prerequisite,
+      ];
 
       await expect(async () =>
         createDependencies(undefined, context),
       ).rejects.toThrow(
-        'auth:' + target + ' must depend directly on auth:' + prerequisite,
+        'shipping:' +
+          target +
+          ' must depend directly on shipping:' +
+          prerequisite,
       );
     },
   );
 
   it('prevents a cached target from dropping the dependency fileset', async () => {
-    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
-    context.projects.auth.targets = {
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    context.projects.shipping.targets = {
       lint: {
         executor: '@hao-nx-toolkit/openapi:lint',
         cache: true,
@@ -188,39 +203,47 @@ describe('Contract source ownership', () => {
     };
     await expect(async () =>
       createDependencies(undefined, context),
-    ).rejects.toThrow(/auth:lint.*inputs.*inferred.*cache.*false/);
+    ).rejects.toThrow(/shipping:lint.*inputs.*inferred.*cache.*false/);
   });
 
   it('rejects a remote reference reached through a declared shared schema', async () => {
-    context.projects.auth.implicitDependencies = ['shared'];
+    context.projects.shipping.implicitDependencies = ['shared'];
     write(
-      'auth',
-      'contracts/auth/spec.yaml',
-      '$ref: "../../shared/token fields.yaml#/Token"',
+      'shipping',
+      'contracts/shipping/spec.yaml',
+      '$ref: "../../shared/postal code fields.yaml#/PostalCode"',
     );
     write(
       'shared',
-      'shared/token fields.yaml',
-      'Token: {$ref: "https://example.com/schema.yaml"}',
+      'shared/postal code fields.yaml',
+      'PostalCode: {$ref: "https://example.com/schema.yaml"}',
     );
     await expect(async () =>
       createDependencies(undefined, context),
     ).rejects.toThrow(
-      /shared\/token fields.yaml.*remote.*workspace-local file/,
+      /shared\/postal code fields.yaml.*remote.*workspace-local file/,
     );
   });
 
   it('accepts cycles between tracked files reached from the entry', async () => {
-    write('auth', 'contracts/auth/spec.yaml', '$ref: "./recursive.yaml"');
-    write('auth', 'contracts/auth/recursive.yaml', '$ref: "./spec.yaml"');
+    write(
+      'shipping',
+      'contracts/shipping/spec.yaml',
+      '$ref: "./recursive.yaml"',
+    );
+    write(
+      'shipping',
+      'contracts/shipping/recursive.yaml',
+      '$ref: "./spec.yaml"',
+    );
     expect(await createDependencies(undefined, context)).toEqual([]);
   });
 
   it('rejects an existing shared schema missing from the Nx file map', async () => {
-    context.projects.auth.implicitDependencies = ['shared'];
+    context.projects.shipping.implicitDependencies = ['shared'];
     write(
-      'auth',
-      'contracts/auth/spec.yaml',
+      'shipping',
+      'contracts/shipping/spec.yaml',
       '$ref: "../../shared/ignored.yaml"',
     );
     write(undefined, 'shared/ignored.yaml', 'type: string');
