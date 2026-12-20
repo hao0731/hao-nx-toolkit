@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiGoInit",
+  "title": "Initialize the OpenAPI Go adapter",
+  "type": "object",
+  "properties": {
+    "skipFormat": {
+      "type": "boolean",
+      "default": false,
+      "description": "Skip formatting files changed by the generator."
+    }
+  }
+}

@@ -8,14 +8,8 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
-          // Nx is the host peer. Core is a peer so the generator can diagnose a missing installation.
-          // Runtime tools are wired in by their feature implementations.
-          ignoredDependencies: [
-            'nx',
-            '@hao-nx-toolkit/openapi',
-            'yaml',
-            'semver',
-          ],
+          // Nx is the host peer. YAML is used by the code generation configuration.
+          ignoredDependencies: ['nx', 'yaml'],
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             '{projectRoot}/vitest.config.{js,ts,mjs,mts}',

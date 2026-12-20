@@ -1,3 +1,9 @@
 {
-  "generators": {}
+  "generators": {
+    "init": {
+      "factory": "./dist/generators/init/init",
+      "schema": "./dist/generators/init/schema.json",
+      "description": "Register the OpenAPI Go adapter in the Nx workspace."
+    }
+  }
 }
