@@ -4,6 +4,11 @@
       "implementation": "./dist/executors/lint/lint",
       "schema": "./dist/executors/lint/schema.json",
       "description": "Lint an OpenAPI contract with Redocly."
+    },
+    "bundle": {
+      "implementation": "./dist/executors/bundle/bundle",
+      "schema": "./dist/executors/bundle/schema.json",
+      "description": "Bundle an OpenAPI contract with Redocly."
     }
   }
 }
