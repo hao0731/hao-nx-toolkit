@@ -1,0 +1,303 @@
+import { existsSync, lstatSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  addProjectConfiguration,
+  createProjectGraphAsync,
+  getProjects,
+  readJson,
+  writeJson,
+  type ProjectConfiguration,
+  type Tree,
+} from '@nx/devkit';
+import {
+  normalizeRelativePath,
+  parseOpenApiContractMetadata,
+  resolveWorkspacePath,
+} from '@hao-nx-toolkit/openapi/devkit';
+import { parse, stringify } from 'yaml';
+
+const keywords = new Set(
+  'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(
+    ' ',
+  ),
+);
+
+export interface GeneratedProjectOptions {
+  contract: string;
+  name?: string;
+  directory?: string;
+  package?: string;
+  tags?: string;
+  outputDirectory?: string;
+  generatedMode?: 'committed' | 'ephemeral';
+}
+
+async function readContractEntry(tree: Tree, name: string): Promise<string> {
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new Error(
+      'contract is required. Specify the name of an OpenAPI project.',
+    );
+  }
+  let contract = getProjects(tree).get(name);
+  if (!contract && existsSync(join(tree.root, 'nx.json'))) {
+    const graph = await createProjectGraphAsync();
+    contract = Object.hasOwn(graph.nodes, name)
+      ? graph.nodes[name].data
+      : undefined;
+  }
+  if (!contract) {
+    throw new Error(
+      `Contract "${name}" does not exist. Check the name with nx show projects.`,
+    );
+  }
+  if (!contract.metadata?.openapi) {
+    throw new Error(
+      `Contract "${name}" is missing metadata.openapi. Register it with @hao-nx-toolkit/openapi:adopt.`,
+    );
+  }
+  const { entry } = parseOpenApiContractMetadata(
+    contract.metadata.openapi,
+    `Contract "${name}"`,
+  );
+  return posix.join(contract.root, entry);
+}
+
+export async function scaffoldGeneratedProject(
+  tree: Tree,
+  options: GeneratedProjectOptions,
+  role: 'server' | 'client' | 'models',
+  generate: Record<string, boolean>,
+  validateContract?: (entry: string) => void,
+): Promise<void> {
+  const entry = await readContractEntry(tree, options.contract);
+  validateContract?.(entry);
+  const name = options.name ?? `${options.contract}-${role}-go`;
+  if (
+    typeof name !== 'string' ||
+    !/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+  ) {
+    throw new Error(
+      'name must be an Nx project name such as "auth-server-go" or "@scope/auth-server-go".',
+    );
+  }
+  const generatedMode = options.generatedMode ?? 'committed';
+  if (generatedMode !== 'committed' && generatedMode !== 'ephemeral') {
+    throw new Error('generatedMode must be committed or ephemeral.');
+  }
+  if (
+    options.package !== undefined &&
+    (typeof options.package !== 'string' || !options.package.trim())
+  ) {
+    throw new Error('package must be a nonblank Go package name.');
+  }
+  if (options.tags !== undefined && typeof options.tags !== 'string') {
+    throw new Error('tags must be a comma-separated string.');
+  }
+  const root = normalizeRelativePath(
+    options.directory ?? `libs/generated/go/${name}`,
+    'directory',
+  );
+  const outputDirectory = normalizeRelativePath(
+    options.outputDirectory ?? 'generated',
+    'outputDirectory',
+  );
+  const normalizedPackage = (options.package ?? name.split('/').at(-1) ?? name)
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_');
+  const packageName =
+    keywords.has(normalizedPackage) ||
+    !/^[a-z_][a-z0-9_]*$/.test(normalizedPackage) ||
+    normalizedPackage === '_'
+      ? `pkg_${normalizedPackage}`
+      : normalizedPackage;
+  const config = 'oapi-codegen.yaml';
+  const scaffoldFiles = [
+    'project.json',
+    'openapi-go.json',
+    config,
+    '.gitignore',
+  ];
+  if (scaffoldFiles.includes(outputDirectory.split('/')[0].toLowerCase())) {
+    throw new Error(
+      `outputDirectory "${outputDirectory}" conflicts with a scaffold file. Choose a dedicated output directory.`,
+    );
+  }
+  const outputRoot = posix.join(root, outputDirectory);
+  const manifestPath = `${root}/openapi-go.json`;
+  const configPath = `${root}/${config}`;
+  const manifest = {
+    contract: options.contract,
+    config,
+    outputDirectory,
+    generatedMode,
+  };
+  const native = {
+    package: packageName,
+    generate,
+    output: `${outputDirectory}/${role}.gen.go`,
+  };
+  const tags = [
+    ...new Set([
+      'type:generated',
+      'protocol:openapi',
+      ...(options.tags ?? '')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ]),
+  ];
+
+  validateLocation(tree, root, 'directory');
+  validateLocation(tree, outputRoot, 'outputDirectory');
+  for (const file of [`${root}/project.json`, manifestPath, configPath]) {
+    validateLocation(tree, file, file);
+  }
+
+  const projects = getProjects(tree);
+  const existing = projects.get(name);
+  if (existing) {
+    if (existing.root !== root) {
+      throw new Error(
+        `Project "${name}" already exists at "${existing.root}". Choose another --name.`,
+      );
+    }
+    if (
+      existing.projectType !== 'library' ||
+      !tags.every((tag) => existing.tags?.includes(tag))
+    ) {
+      throw new Error(
+        `Project "${name}" has conflicting projectType or tags. Edit its project configuration or choose another --name and --directory.`,
+      );
+    }
+    assertMatchingFile(tree, manifestPath, manifest, readJson);
+    assertMatchingFile(tree, configPath, native, (tree, path) =>
+      parse(tree.read(path, 'utf-8') ?? ''),
+    );
+    return;
+  }
+
+  const occupant = [...projects].find(
+    ([, project]) => project.root.toLowerCase() === root.toLowerCase(),
+  );
+  if (occupant) {
+    throw new Error(
+      `Directory "${root}" already contains project "${occupant[0]}". Choose another --directory.`,
+    );
+  }
+  for (const file of [`${root}/project.json`, manifestPath, configPath]) {
+    if (tree.exists(file)) {
+      throw new Error(
+        `Cannot scaffold "${name}": "${file}" already exists. Choose another --directory.`,
+      );
+    }
+  }
+
+  validateOutputOwnership(tree, root, outputRoot, projects);
+  if (tree.isFile(outputRoot) || tree.children(outputRoot).length > 0) {
+    throw new Error(
+      `outputDirectory "${outputRoot}" already contains files. Choose an empty directory for generated output.`,
+    );
+  }
+
+  addProjectConfiguration(tree, name, { root, projectType: 'library', tags });
+  writeJson(tree, manifestPath, manifest);
+  tree.write(configPath, stringify(native));
+}
+
+function atOrBelow(path: string, directory: string): boolean {
+  const child = path.toLowerCase();
+  const ancestor = directory.toLowerCase();
+  return child === ancestor || child.startsWith(`${ancestor}/`);
+}
+
+function validateOutputOwnership(
+  tree: Tree,
+  root: string,
+  output: string,
+  projects: Map<string, ProjectConfiguration>,
+) {
+  for (const [name, project] of projects) {
+    if (atOrBelow(project.root, output)) {
+      throw new Error(
+        `Generated output "${output}" overlaps project "${name}" at "${project.root}". Choose another --outputDirectory.`,
+      );
+    }
+    const marker = posix.join(project.root, 'openapi-go.json');
+    if (atOrBelow(root, project.root) && tree.isFile(marker)) {
+      const existing = readJson(tree, marker);
+      const owned = posix.join(
+        project.root,
+        normalizeRelativePath(
+          existing.outputDirectory,
+          `${marker} outputDirectory`,
+        ),
+      );
+      if (atOrBelow(root, owned) || atOrBelow(output, owned)) {
+        throw new Error(
+          `Generated output "${owned}" for "${name}" overlaps the requested project directory or output at "${root}". Choose another --directory or --outputDirectory.`,
+        );
+      }
+    }
+  }
+}
+
+function validateLocation(tree: Tree, path: string, label: string) {
+  if (
+    path
+      .split('/')
+      .some((part) => ['.git', 'node_modules'].includes(part.toLowerCase()))
+  ) {
+    throw new Error(`${label} must be outside .git and node_modules.`);
+  }
+  if (existsSync(tree.root)) {
+    resolveWorkspacePath(tree.root, path, label);
+  }
+  for (let current = path; current !== '.'; current = posix.dirname(current)) {
+    if (
+      lstatSync(join(tree.root, current), {
+        throwIfNoEntry: false,
+      })?.isSymbolicLink()
+    ) {
+      throw new Error(
+        `${label} traverses symbolic link "${current}". Choose a path owned by the generated project.`,
+      );
+    }
+    if (current !== path && tree.isFile(current)) {
+      throw new Error(
+        `${label} is under existing file "${current}". Choose another directory.`,
+      );
+    }
+  }
+}
+
+function assertMatchingFile(
+  tree: Tree,
+  path: string,
+  expected: Record<string, unknown>,
+  read: (tree: Tree, path: string) => unknown,
+): void {
+  if (!tree.isFile(path)) {
+    throw new Error(
+      `Existing project is missing "${path}". Choose another --name and --directory.`,
+    );
+  }
+  const current = read(tree, path);
+  const differingFields =
+    typeof current === 'object' && current !== null
+      ? [
+          ...new Set([...Object.keys(expected), ...Object.keys(current)]),
+        ].filter(
+          (field) =>
+            !isDeepStrictEqual(
+              expected[field],
+              (current as Record<string, unknown>)[field],
+            ),
+        )
+      : Object.keys(expected);
+  if (differingFields.length) {
+    throw new Error(
+      `"${path}" has conflicting fields: ${differingFields.join(', ')}. Edit the existing configuration or choose another --name and --directory.`,
+    );
+  }
+}

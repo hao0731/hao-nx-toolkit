@@ -1,0 +1,252 @@
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { addProjectConfiguration, getProjects, readJson } from '@nx/devkit';
+import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import serverGenerator from './server';
+
+function workspace() {
+  const tree = createTreeWithEmptyWorkspace();
+  addProjectConfiguration(tree, 'auth-api', {
+    root: 'contracts/auth',
+    projectType: 'library',
+    metadata: { openapi: { entry: 'openapi.yaml' } },
+  });
+  tree.write(
+    'contracts/auth/openapi.yaml',
+    `openapi: 3.0.3
+info: { title: Auth API, version: 1.0.0 }
+paths:
+  /tokens:
+    get:
+      operationId: listTokens
+      responses:
+        '204': { description: OK }
+`,
+  );
+  return tree;
+}
+
+const root = 'libs/generated/go/auth-api-server-go';
+
+function config(tree: ReturnType<typeof workspace>, directory = root) {
+  return parse(tree.read(`${directory}/oapi-codegen.yaml`, 'utf-8') ?? '');
+}
+
+describe('OpenAPI Go server generator', () => {
+  it('scaffolds a committed strict chi library with a native Go configuration', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, { contract: 'auth-api' });
+
+    expect(getProjects(tree).get('auth-api-server-go')).toMatchObject({
+      root,
+      projectType: 'library',
+    });
+    expect(readJson(tree, `${root}/openapi-go.json`)).toEqual({
+      contract: 'auth-api',
+      config: 'oapi-codegen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'committed',
+    });
+    expect(config(tree)).toEqual({
+      package: 'auth_api_server_go',
+      generate: {
+        models: true,
+        'chi-server': true,
+        'strict-server': true,
+      },
+      output: 'generated/server.gen.go',
+    });
+  });
+
+  it('scaffolds std-http without a strict wrapper and normalizes project options', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, {
+      contract: 'auth-api',
+      name: 'web-server',
+      directory: 'libs\\http server',
+      package: '99-Web-Server',
+      tags: 'domain:auth, protocol:openapi, domain:auth',
+      framework: 'std-http',
+      strict: false,
+      outputDirectory: 'gen\\code',
+      generatedMode: 'ephemeral',
+    });
+
+    expect(getProjects(tree).get('web-server')).toMatchObject({
+      root: 'libs/http server',
+      tags: ['type:generated', 'protocol:openapi', 'domain:auth'],
+    });
+    expect(readJson(tree, 'libs/http server/openapi-go.json')).toMatchObject({
+      outputDirectory: 'gen/code',
+      generatedMode: 'ephemeral',
+    });
+    expect(config(tree, 'libs/http server')).toEqual({
+      package: 'pkg_99_web_server',
+      generate: {
+        models: true,
+        'std-http-server': true,
+        'strict-server': false,
+      },
+      output: 'gen/code/server.gen.go',
+    });
+  });
+
+  it('rejects a missing or unregistered contract without changing the workspace', async () => {
+    const tree = workspace();
+    addProjectConfiguration(tree, 'app', { root: 'apps/app' });
+    const original = tree.listChanges();
+
+    await expect(
+      serverGenerator(tree, { contract: 'missing' }),
+    ).rejects.toThrow(/Contract "missing".*does not exist/);
+    await expect(serverGenerator(tree, { contract: 'app' })).rejects.toThrow(
+      /Contract "app".*metadata\.openapi/,
+    );
+    expect(tree.listChanges()).toEqual(original);
+  });
+
+  it('accepts models=false for an independent non-strict server and rejects unsafe combinations', async () => {
+    const independent = workspace();
+    await serverGenerator(independent, {
+      contract: 'auth-api',
+      strict: false,
+      models: false,
+    });
+    expect(config(independent).generate).toEqual({
+      'chi-server': true,
+      'strict-server': false,
+      models: false,
+    });
+
+    const strict = workspace();
+    const original = strict.listChanges();
+    await expect(
+      serverGenerator(strict, { contract: 'auth-api', models: false }),
+    ).rejects.toThrow(/Strict Server.*--models=true/);
+    expect(strict.listChanges()).toEqual(original);
+
+    const withParameters = workspace();
+    const entry = 'contracts/auth/openapi.yaml';
+    const spec = withParameters.read(entry, 'utf-8') ?? '';
+    withParameters.write(
+      entry,
+      spec.replace(
+        '      responses:',
+        '      parameters: [{ in: query, name: page, schema: { type: integer } }]\n      responses:',
+      ),
+    );
+    const previous = withParameters.listChanges();
+    await expect(
+      serverGenerator(withParameters, {
+        contract: 'auth-api',
+        strict: false,
+        models: false,
+      }),
+    ).rejects.toThrow(/--models=false.*--models=true/);
+    expect(withParameters.listChanges()).toEqual(previous);
+  });
+
+  it('preserves an identical scaffold and reports changes to its native configuration', async () => {
+    const tree = workspace();
+    const options = { contract: 'auth-api' };
+    await serverGenerator(tree, options);
+    tree.write(
+      `${root}/generated/server.gen.go`,
+      'package auth_api_server_go\n',
+    );
+    const expected = tree.listChanges();
+
+    await serverGenerator(tree, options);
+    expect(tree.listChanges()).toEqual(expected);
+
+    await expect(
+      serverGenerator(tree, { ...options, strict: false }),
+    ).rejects.toThrow(/oapi-codegen.yaml.*generate/);
+    expect(tree.listChanges()).toEqual(expected);
+  });
+
+  it('rejects an output that escapes through a symbolic link before writing any files', async () => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'openapi-go-server-'));
+    const outside = mkdtempSync(join(tmpdir(), 'openapi-go-outside-'));
+    try {
+      symlinkSync(outside, join(workspaceRoot, 'linked'), 'junction');
+      const tree = workspace();
+      Object.defineProperty(tree, 'root', { value: workspaceRoot });
+      const original = tree.listChanges();
+
+      await expect(
+        serverGenerator(tree, {
+          contract: 'auth-api',
+          directory: 'linked/server',
+        }),
+      ).rejects.toThrow(/directory.*outside/);
+      expect(tree.listChanges()).toEqual(original);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps generated output separate from other project roots and scaffold files', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, { contract: 'auth-api' });
+    const original = tree.listChanges();
+
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        name: 'another-server',
+        directory: 'libs/generated/go/auth-api-server-go/generated/nested',
+      }),
+    ).rejects.toThrow(/output .*overlaps/);
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        name: 'another-server',
+        outputDirectory: 'oapi-codegen.yaml/subdir',
+      }),
+    ).rejects.toThrow(/outputDirectory.*oapi-codegen\.yaml/);
+    expect(tree.listChanges()).toEqual(original);
+  });
+
+  it('rejects unknown server frameworks and generated modes before changing files', async () => {
+    const tree = workspace();
+    const original = tree.listChanges();
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        framework: 'gin' as 'chi',
+      }),
+    ).rejects.toThrow(/framework.*chi.*std-http/);
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        generatedMode: 'untracked' as 'ephemeral',
+      }),
+    ).rejects.toThrow(/generatedMode.*committed.*ephemeral/);
+    expect(tree.listChanges()).toEqual(original);
+  });
+
+  it('rejects overlapping outputs even when the new project root stays outside the existing output', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, {
+      contract: 'auth-api',
+      directory: 'libs/generated',
+      outputDirectory: 'nested/generated',
+    });
+    const original = tree.listChanges();
+
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        name: 'another-server',
+        directory: 'libs/generated/nested',
+        outputDirectory: 'generated/child',
+      }),
+    ).rejects.toThrow(/output .*overlaps/);
+    expect(tree.listChanges()).toEqual(original);
+  });
+});

@@ -4,6 +4,11 @@
       "factory": "./dist/generators/init/init",
       "schema": "./dist/generators/init/schema.json",
       "description": "Register the OpenAPI Go adapter in the Nx workspace."
+    },
+    "server": {
+      "factory": "./dist/generators/server/server",
+      "schema": "./dist/generators/server/schema.json",
+      "description": "Scaffold an HTTP server project from an OpenAPI contract."
     }
   }
 }

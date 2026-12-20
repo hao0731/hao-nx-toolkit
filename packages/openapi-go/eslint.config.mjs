@@ -8,8 +8,8 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
-          // Nx is the host peer. YAML is used by the code generation configuration.
-          ignoredDependencies: ['nx', 'yaml'],
+          // Nx is the host peer.
+          ignoredDependencies: ['nx'],
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             '{projectRoot}/vitest.config.{js,ts,mjs,mts}',
