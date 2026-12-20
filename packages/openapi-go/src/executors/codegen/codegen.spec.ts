@@ -164,6 +164,22 @@ describe('Go codegen executor', () => {
     expect(readFileSync(published, 'utf8')).toBe(previous);
   });
 
+  it('preserves previous output and clears staging when the tool produces malformed Go with the expected package', async () => {
+    const published = join(output, 'server.gen.go');
+    const record = join(project, 'last-run.txt');
+    write(published, previous);
+    tool(`
+      fs.writeFileSync(destination, ${JSON.stringify(generated + 'func broken( {\n')});
+      fs.writeFileSync(${JSON.stringify(record)}, destination);
+    `);
+
+    await expect(codegen({ binary }, context)).rejects.toThrow(
+      /invalid Go syntax.*auth-server/i,
+    );
+    expect(readFileSync(published, 'utf8')).toBe(previous);
+    expect(existsSync(dirname(readFileSync(record, 'utf8')))).toBe(false);
+  });
+
   it('replaces the generated file and removes stale managed files while preserving unrelated files', async () => {
     write(join(output, 'server.gen.go'), previous);
     write(join(output, 'subdirectory', 'legacy.go'), previous);
@@ -186,6 +202,19 @@ describe('Go codegen executor', () => {
       'openapi-go.json',
       'output files',
     ]);
+  });
+
+  it('preserves handwritten Go source that quotes a generated-file marker', async () => {
+    const manual = join(output, 'manual.go');
+    const source = 'package authserver\nconst example = `\n' + previous + '`\n';
+    write(manual, source);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(codegen({ binary }, context)).resolves.toEqual({
+      success: true,
+    });
+    expect(readFileSync(manual, 'utf8')).toBe(source);
+    expect(readFileSync(join(output, 'server.gen.go'), 'utf8')).toBe(generated);
   });
 
   it('rejects an output directory containing another project before invoking the tool', async () => {

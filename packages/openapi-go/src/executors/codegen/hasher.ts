@@ -1,6 +1,11 @@
 import { logger, workspaceRoot, type CustomHasher } from '@nx/devkit';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import {
+  assertNoOutputSymlinks,
+  readGeneratedProject,
+} from '../../config/project';
+import { assertCacheableOutput } from './publish';
 import { resolveOapiCodegen } from '../../tools/oapi-codegen';
 import type { CodegenExecutorSchema } from './schema';
 
@@ -18,6 +23,18 @@ const hashCodegen: CustomHasher = async (task, context) => {
   const env =
     (context as typeof context & { env?: NodeJS.ProcessEnv }).env ??
     process.env;
+  // This guard runs before Nx can restore the whole directory from cache.
+  if (
+    (task.cache ?? definition?.cache) &&
+    process.env.NX_SKIP_NX_CACHE !== 'true'
+  ) {
+    const { outputDirectory } = readGeneratedProject(
+      workspaceRoot,
+      node.data.root,
+    );
+    assertNoOutputSymlinks(workspaceRoot, outputDirectory);
+    await assertCacheableOutput(join(workspaceRoot, outputDirectory), task.id);
+  }
   const hash = await context.hasher.hashTask(task, context.taskGraph, env);
   let identity: string;
   try {
@@ -36,7 +53,9 @@ const hashCodegen: CustomHasher = async (task, context) => {
   return {
     ...hash,
     value: createHash('sha256')
-      .update(JSON.stringify([hash.value, identity]))
+      .update(
+        JSON.stringify(['validated-generated-output', hash.value, identity]),
+      )
       .digest('hex'),
   };
 };

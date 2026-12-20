@@ -3,9 +3,10 @@ import {
   resolveOpenApiContract,
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
   assertNoOutputSymlinks,
@@ -14,7 +15,10 @@ import {
 } from '../../config/project';
 import { resolveOapiCodegen } from '../../tools/oapi-codegen';
 import { parse } from 'yaml';
+import { goPackageName } from './go-source';
 import type { CodegenExecutorSchema } from './schema';
+
+const runGofmt = promisify(execFile);
 
 async function validateBundle(
   file: string,
@@ -162,12 +166,29 @@ export async function withStagedGeneration<T>(
     });
     const produced = await lstat(stagedFile).catch(() => undefined);
     const source = produced?.isFile() ? await readFile(stagedFile, 'utf8') : '';
-    const declaration = /^package\s+([\p{L}_][\p{L}\p{N}_]*)\s*$/mu.exec(
-      source,
-    );
-    if (!declaration || declaration[1] !== settings.nativeConfig.package) {
+    const packageName = goPackageName(source);
+    if (!packageName || packageName !== settings.nativeConfig.package) {
       throw new Error(
         `oapi-codegen did not produce a Go file for package "${settings.nativeConfig.package}" in project "${name}".`,
+      );
+    }
+    try {
+      await runGofmt('gofmt', ['-l', stagedFile], {
+        cwd: tool.cwd,
+        env: tool.env,
+        windowsHide: true,
+      });
+    } catch (cause) {
+      const error = cause as NodeJS.ErrnoException & { stderr?: string };
+      if (error.code === 'ENOENT') {
+        throw new Error(
+          'Install Go and add gofmt to PATH to validate generated Go output.',
+          { cause },
+        );
+      }
+      throw new Error(
+        `gofmt reported invalid Go syntax for project "${name}". ${error.stderr?.trim() ?? error.message}`,
+        { cause },
       );
     }
     return await consume({

@@ -8,7 +8,14 @@ const codegen: PromiseExecutor<CodegenExecutorSchema> = async (
   context,
 ) =>
   withStagedGeneration(options, context, async (generation) => {
-    await publishGeneration(generation);
+    const { projectName = '', targetName = '' } = context;
+    const target =
+      context.projectGraph.nodes[projectName]?.data.targets?.[targetName];
+    const cacheTask =
+      target?.cache && process.env.NX_SKIP_NX_CACHE !== 'true'
+        ? `${projectName}:${targetName}`
+        : undefined;
+    await publishGeneration(generation, cacheTask);
     return { success: true };
   });
 

@@ -326,3 +326,66 @@ it(
   },
   timeout,
 );
+
+it(
+  'protects handwritten files when a warm codegen cache could restore the directory',
+  async () => {
+    const directory = 'libs/cache-server';
+    const generatedDirectory = `${directory}/generated`;
+    const generatedFile = `${generatedDirectory}/server.gen.go`;
+    const configurationPath = `${directory}/project.json`;
+    const command = [
+      'run',
+      'cache-server:generate-go',
+      '--output-style=static',
+    ];
+    await runNx([
+      'generate',
+      `${adapter}:server`,
+      '--contract=auth-api',
+      '--name=cache-server',
+      `--directory=${directory}`,
+      '--no-interactive',
+    ]);
+    await runNx(command);
+    const generated = readFileSync(join(workspace, generatedFile));
+    rmSync(join(workspace, generatedFile));
+    const replay = await runNx(command);
+    expect(replay.all).toMatch(/generate-go.*\[local cache\]/);
+    expect(readFileSync(join(workspace, generatedFile))).toEqual(generated);
+
+    const file = `${generatedDirectory}/manual.go`;
+    const original = readFileSync(join(workspace, configurationPath));
+    const configuration = JSON.parse(original.toString());
+    const uncachedConfiguration = JSON.stringify({
+      ...configuration,
+      targets: {
+        ...configuration.targets,
+        'generate-go': {
+          ...configuration.targets?.['generate-go'],
+          cache: false,
+        },
+      },
+    });
+    write(configurationPath, uncachedConfiguration);
+    write(file, 'package cache_server\nconst Owner = "initial"\n');
+    await runNx(command);
+
+    write(configurationPath, original);
+    write(file, 'package cache_server\nconst Owner = "edited"\n');
+    rmSync(join(workspace, generatedFile));
+    const previous = snapshot(generatedDirectory);
+
+    const blocked = await runNx(command, 1);
+    expect(blocked.all).toMatch(/cache.*unmanaged.*manual\.go/i);
+    expect(snapshot(generatedDirectory)).toEqual(previous);
+
+    write(configurationPath, uncachedConfiguration);
+    await runNx(command);
+    expect(snapshot(generatedDirectory)).toEqual({
+      ...previous,
+      [join(workspace, generatedFile)]: generated,
+    });
+  },
+  timeout,
+);
