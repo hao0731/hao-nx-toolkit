@@ -1,11 +1,7 @@
 {
   "type": "object",
   "title": "OrderCreated",
-  "required": [
-    "orderId",
-    "quantity",
-    "items"
-  ],
+  "required": ["orderId", "quantity", "items"],
   "properties": {
     "orderId": {
       "type": "string"
@@ -23,9 +19,7 @@
       "items": {
         "type": "object",
         "title": "Item",
-        "required": [
-          "sku"
-        ],
+        "required": ["sku"],
         "properties": {
           "sku": {
             "type": "string"

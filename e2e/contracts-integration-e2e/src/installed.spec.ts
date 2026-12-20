@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rename,
   symlink,
@@ -169,6 +170,11 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
       }
     }
 
+    if (process.env.TOOLKIT_E2E_CONTRACTS_SMOKE === '1') {
+      await verifyInstalledGeneration(workspace, nx);
+      return;
+    }
+
     await verifyAffected(workspace, nx, run, env);
 
     const legacySpec = join(
@@ -322,6 +328,62 @@ type Run = (
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
 type Nx = (args: string[]) => PromiseLike<{ stdout: string }>;
+
+async function verifyInstalledGeneration(workspace: string, nx: Nx) {
+  for (const args of [
+    ['@hao-nx-toolkit/asyncapi:init', '--models'],
+    [
+      '@hao-nx-toolkit/asyncapi:models',
+      '--contract=events',
+      '--name=events-go',
+      '--language=go',
+      '--package=events',
+      '--outputDirectory=generated models',
+    ],
+    [
+      '@hao-nx-toolkit/protobuf:codegen',
+      '--contract=inventory',
+      '--name=inventory-go',
+      '--preset=go-grpc',
+      '--outputDirectory=generated stubs',
+    ],
+  ]) {
+    await nx(['generate', ...args, '--no-interactive']);
+  }
+  const generate = () =>
+    nx([
+      'run-many',
+      '-t',
+      'codegen',
+      '-p',
+      'events-go,inventory-go',
+      '--output-style=static',
+    ]);
+  await generate();
+  const model = join(
+    workspace,
+    'libs/generated/asyncapi/events-go/generated models/StatusChanged.go',
+  );
+  const stubs = join(
+    workspace,
+    'libs/generated/protobuf/inventory-go/generated stubs',
+  );
+  expect(await readFile(model, 'utf8')).toContain('type StatusChanged struct');
+  const paths = await readdir(stubs, { recursive: true });
+  const client = paths.find((path) => path.endsWith('api_grpc.pb.go'));
+  if (!client) throw new Error('Missing generated gRPC client');
+  expect(await readFile(join(stubs, client), 'utf8')).toContain(
+    'type StatusServiceClient interface',
+  );
+  const { stdout } = await nx(['show', 'projects', '--json']);
+  expect(JSON.parse(stdout)).toEqual(
+    expect.arrayContaining(['events-go', 'inventory-go']),
+  );
+  await generate();
+  console.info(
+    'Installed contract generation verified with npm and Nx ' + nxVersion,
+  );
+}
 
 async function verifyAffected(
   workspace: string,

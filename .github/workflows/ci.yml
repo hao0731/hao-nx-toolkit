@@ -78,6 +78,8 @@ jobs:
         nx-version: ['23.2.0', '23.2.1', '23.3.0', '24.0.0']
     env:
       TOOLKIT_E2E_NX_VERSION: ${{ matrix.nx-version }}
+      TOOLKIT_E2E_MODEL_INTEROP: '1'
+      TOOLKIT_E2E_JAVA_GRPC: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -92,6 +94,12 @@ jobs:
         with:
           go-version: '1.26.2'
           cache: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9'
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -109,14 +117,28 @@ jobs:
           go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
           echo "$GOBIN" >> "$GITHUB_PATH"
 
+      - name: Install pinned Java generation tools
+        run: bash tools/contracts-smoke/install-linux-tools.sh "$RUNNER_TEMP/contracts-tools" >> "$GITHUB_PATH"
+
+      - name: Verify fixed release configuration
+        run: pnpm nx release version --printConfig=all
+
       - name: Verify installed plugins against selected Nx version
-        run: >-
-          pnpm nx run-many -t e2e
-          -p golang-e2e,project-boundary-e2e,openapi-e2e,openapi-go-e2e,openapi-integration-e2e
-          --parallel=1 --output-style=static
+        shell: bash
+        run: |
+          pnpm nx run-many -t e2e \
+            -p golang-e2e,project-boundary-e2e,openapi-e2e,openapi-go-e2e,openapi-integration-e2e,asyncapi-e2e,protobuf-e2e,contracts-integration-e2e \
+            --parallel=1 --output-style=static 2>&1 | tee compatibility.log
+
+      - name: Retain compatibility log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-nx-${{ matrix.nx-version }}
+          path: compatibility.log
 
   windows-npm:
-    name: Installed OpenAPI packages with npm on Windows
+    name: Installed packages with npm on Windows
     runs-on: windows-latest
     env:
       TOOLKIT_E2E_NX_VERSION: '24.0.0'
@@ -155,3 +177,24 @@ jobs:
 
       - name: Verify npm installation, generation and path handling
         run: pnpm nx run-many -t e2e -p openapi-e2e,openapi-go-e2e --parallel=1 --output-style=static
+
+      - name: Install pinned Go gRPC generators
+        shell: bash
+        run: |
+          export GOBIN="$(cygpath -w "$RUNNER_TEMP/contracts-bin")"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1
+          echo "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: Verify installed contract plugins with npm
+        shell: bash
+        env:
+          TOOLKIT_E2E_CONTRACTS_SMOKE: '1'
+        run: pnpm nx run contracts-integration-e2e:e2e --output-style=static 2>&1 | tee windows-contracts.log
+
+      - name: Retain Windows contract log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-contracts-nx-24.0.0
+          path: windows-contracts.log

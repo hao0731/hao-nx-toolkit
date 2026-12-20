@@ -9,3 +9,22 @@ Copy [.gitlab-ci.yml](./.gitlab-ci.yml) into the consumer workspace or include i
 - The example uses `skip-new` to allow a verified new contract. Remove the override to require a baseline for each contract. Store production compatibility baselines separately when they differ from the merge request base.
 
 The job always collects any JSON breaking reports under `dist/openapi-reports/`, including reports from failing comparisons. GitLab retains task diagnostics in the job log.
+
+## AsyncAPI and Protobuf
+
+Use [contracts.gitlab-ci.yml](./contracts.gitlab-ci.yml) for a consumer with both plugins. Set
+`CONTRACTS_CI_IMAGE` to a pinned image with Git, Node.js 24 and pnpm 11.20.0.
+Include the pinned Go or Java generators required by your contracts. The locked
+workspace dependencies provide the AsyncAPI tooling and Buf.
+
+Enable both governance projects with each plugin's `:init --governance=true`
+before using the job. The merge request base must contain a trusted inventory.
+Require a baseline by default. Use `--onMissingBaseline=skip-new` only after
+establishing a complete inventory. For first adoption, compare to a trusted
+local artifact when a usable Git baseline is unavailable.
+
+The example uses the default target names. Adapt the targets and restrict the
+project selection if other tools use the same names. Run governance and drift
+checks before build or test can regenerate committed outputs. Installation
+hooks must leave generated files intact. The job retains JSON reports under
+`dist/contract-reports/`.
