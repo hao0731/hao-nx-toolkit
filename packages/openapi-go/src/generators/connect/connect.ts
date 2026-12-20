@@ -8,7 +8,10 @@ import {
   type TargetConfiguration,
   type Tree,
 } from '@nx/devkit';
-import { normalizeRelativePath } from '@hao-nx-toolkit/openapi/devkit';
+import {
+  assertGeneratorFilesVisible,
+  normalizeRelativePath,
+} from '@hao-nx-toolkit/openapi/devkit';
 import { join, posix } from 'node:path';
 import { lstatSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -90,6 +93,7 @@ function editConfiguration(
     ? (document.nx ?? {})
     : document;
   return {
+    path: file,
     config,
     write(next: ProjectConfiguration) {
       writeJson(tree, file, packageConfig ? { ...document, nx: next } : next);
@@ -355,7 +359,7 @@ export function planConnection(
     if (!existing.includes(generated.name))
       next.implicitDependencies = [...existing, generated.name];
   }
-  return () => {
-    if (!isDeepStrictEqual(file.config, next)) file.write(next);
-  };
+  if (isDeepStrictEqual(file.config, next)) return () => undefined;
+  assertGeneratorFilesVisible(tree, [file.path]);
+  return () => file.write(next);
 }

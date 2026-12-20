@@ -13,9 +13,10 @@ export default async function initGenerator(
   resolveCorePeer(tree.root);
   const nx = readNxJson(tree) ?? {};
   const requireFromWorkspace = createRequire(join(tree.root, 'package.json'));
-  const { readOpenApiPluginOptions } = requireFromWorkspace(
-    '@hao-nx-toolkit/openapi/devkit',
-  ) as typeof import('@hao-nx-toolkit/openapi/devkit');
+  const { assertGeneratorFilesVisible, readOpenApiPluginOptions } =
+    requireFromWorkspace(
+      '@hao-nx-toolkit/openapi/devkit',
+    ) as typeof import('@hao-nx-toolkit/openapi/devkit');
   readOpenApiPluginOptions(nx);
   const plugins = nx.plugins ?? [];
   const registrations = plugins.filter(
@@ -27,6 +28,7 @@ export default async function initGenerator(
     );
   }
   if (registrations.length === 0) {
+    assertGeneratorFilesVisible(tree, ['nx.json']);
     updateNxJson(tree, { ...nx, plugins: [...plugins, { plugin }] });
     if (!options.skipFormat) await formatFiles(tree);
   }

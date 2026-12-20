@@ -42,7 +42,7 @@ Core infers targets for projects with `metadata.openapi` in Nx project configura
 }
 ```
 
-Register the plugin as an object in `nx.json` to customize target names, output location, breaking defaults, or discovery. The default names are `lint`, `bundle`, and `breaking`, with output under `dist/contracts/<name>/openapi.yaml`. Scoped and other nonportable names receive a unique filesystem-safe directory. Set `include` to workspace-relative globs to opt in to conventional `openapi.yaml`, `openapi.yml`, and `openapi.json` discovery. Omit `include` or use an empty array to discover only explicitly registered contracts.
+Register the plugin as an object in `nx.json` to customize target names, output location, breaking defaults, or discovery. The default names are `lint`, `bundle`, and `breaking`, with output under `dist/contracts/<name>/openapi.yaml`. Scoped and other nonportable names receive a unique filesystem-safe directory. Choose a workspace-relative bundle path that does not start with `!` or contain parentheses. Nx 23.2 cannot safely cache those paths. Set `include` to workspace-relative globs to opt in to conventional `openapi.yaml`, `openapi.yml`, and `openapi.json` discovery. Omit `include` or use an empty array to discover only explicitly registered contracts.
 
 ```json
 {

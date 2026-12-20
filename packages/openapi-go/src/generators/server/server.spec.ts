@@ -271,3 +271,31 @@ describe('OpenAPI Go server generator', () => {
     expect(tree.listChanges()).toEqual(original);
   });
 });
+
+it.each(['project.json', 'openapi-go.json', 'oapi-codegen.yaml', '.gitignore'])(
+  'rejects an ignored planned Go scaffold file %s before writing',
+  async (file) => {
+    const tree = workspace();
+    tree.write('.nxignore', `/${root}/${file}\n`);
+    const before = tree.listChanges();
+    await expect(
+      serverGenerator(tree, {
+        contract: 'auth-api',
+        generatedMode: 'ephemeral',
+      }),
+    ).rejects.toThrow(/ignored by Nx/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it.each(['!libs/server', 'libs/out (Go)'])(
+  'rejects an unsafe Go output under %s before writing',
+  async (directory) => {
+    const tree = workspace();
+    const before = tree.listChanges();
+    await expect(
+      serverGenerator(tree, { contract: 'auth-api', directory }),
+    ).rejects.toThrow(/cannot be safely cached on Nx 23.2/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

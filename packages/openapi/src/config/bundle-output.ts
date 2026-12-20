@@ -5,7 +5,7 @@ import { minimatch } from 'minimatch';
 import { resolveOpenApiContract } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import { additionalInputFilesets } from './contract-sources';
-import { resolveWorkspacePath } from './paths';
+import { assertBundleOutputPath, resolveWorkspacePath } from './paths';
 import { declaredOutputLocation } from './nx-output';
 
 function canonicalLocation(path: string): string {
@@ -56,6 +56,7 @@ export function bundleLocations(
       bundle: { target, output },
     } = resolveOpenApiContract(graph, name);
     const task = `${name}:${target}`;
+    assertBundleOutputPath(output, `${task} bundle output`);
     // An Nx generator can receive a workspace tree with a virtual root.
     const path = canonicalLocation(
       workspaceExists

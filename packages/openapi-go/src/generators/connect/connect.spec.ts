@@ -304,3 +304,16 @@ it('keeps a manually authored prerequisite when it cannot prove the generator ow
     expect(tree.listChanges()).toEqual(changes);
   }, 'authored');
 });
+
+it('checks the consumer configuration before writing any Go scaffold files', async () => {
+  const { tree } = fixture();
+  tree.write('.nxignore', '/apps/auth/project.json\n');
+  const before = tree.listChanges();
+  await expect(
+    serverGenerator(tree, {
+      contract: 'auth-api',
+      consumer: 'auth-service',
+    }),
+  ).rejects.toThrow(/apps\/auth\/project.json.*ignored by Nx/);
+  expect(tree.listChanges()).toEqual(before);
+});

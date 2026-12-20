@@ -12,6 +12,8 @@ pnpm nx g @hao-nx-toolkit/openapi-go:doctor
 
 For manual or tarball installation, run the two `init` generators in that order. Go `init` accepts `--skipFormat` (false by default). Use oapi-codegen 2.9.0 on PATH or pin its path or Go module as shown below. The tested fixture uses Go 1.26.2, oapi-codegen runtime 1.10.0, and chi 5.2.5. Put `gofmt` from your Go installation on PATH so the adapter can check generated Go syntax. Generated code belongs in a Go module. The adapter consumes OpenAPI 3.0.x bundles.
 
+Go generators check that Nx can see every configuration file they plan to write. If Nx ignores a file, update the relevant ignore rule or choose another project directory. Ephemeral output can still be ignored.
+
 With an existing Core contract named `auth-api` and Nx projects `auth-service` and `sidecar`, run the generators and then invoke the services' targets.
 
 ```sh
@@ -50,7 +52,7 @@ After changing `codegenTargetName` or the native output filename, rerun `connect
 
 ## Configure generation
 
-The generated `openapi-go.json` contains the `contract` project name, project-relative `config` path (`oapi-codegen.yaml`), project-relative `outputDirectory`, and `generatedMode`. Edit generator settings in the native YAML. Its `output` must name a Go file in the dedicated output directory. Keep the output outside nested projects and other generated directories. The package ships the manifest schema at `dist/config/openapi-go.schema.json`.
+The generated `openapi-go.json` contains the `contract` project name, project-relative `config` path (`oapi-codegen.yaml`), project-relative `outputDirectory`, and `generatedMode`. Edit generator settings in the native YAML. Its `output` must name a Go file in the dedicated output directory. Keep the output outside nested projects and other generated directories. Choose a workspace-relative output path that does not start with `!` or contain parentheses, since Nx 23.2 cannot safely cache those paths. The package ships the manifest schema at `dist/config/openapi-go.schema.json`.
 
 ```json
 {

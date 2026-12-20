@@ -520,8 +520,13 @@ it.each([
     const bundleDirectory = directory + nested;
     const owns = 'claimed-client';
     const name = 'generated';
-    const generatorRoot = 'contracts/reverse-preflight';
-    const adoptedRoot = 'contracts/legacy-reverse';
+    const reservedOutput = `${bundleDirectory}/${name}`;
+    const generatorRoot = legacyOutput
+      ? `${reservedOutput}/proposed`
+      : 'contracts/reverse-preflight';
+    const adoptedRoot = legacyOutput
+      ? `${reservedOutput}/legacy`
+      : 'contracts/legacy-reverse';
     const spec = `${adoptedRoot}/legacy.yaml`;
     const document =
       'openapi: 3.0.3\ninfo: { title: Legacy, version: 1.0.0 }\npaths: {}\n';
@@ -531,7 +536,9 @@ it.each([
       ({ plugin }: { plugin: string }) => plugin === core,
     );
     expect(coreRegistration).toBeDefined();
-    coreRegistration.options.bundleDirectory = bundleDirectory;
+    coreRegistration.options.bundleDirectory = legacyOutput
+      ? 'dist/contracts'
+      : bundleDirectory;
     write('nx.json', JSON.stringify(configuration));
     write(spec, document);
     try {
@@ -565,7 +572,7 @@ it.each([
       expect(before).toContain(owns);
       const generated = snapshot(directory);
       const legacy = snapshot(adoptedRoot);
-      expect(existsSync(join(workspace, bundleDirectory, name))).toBe(false);
+      expect(existsSync(join(workspace, generatorRoot))).toBe(false);
       for (const [generator, root, flags] of [
         ['contract', generatorRoot, []],
         ['adopt', adoptedRoot, ['--entry=legacy.yaml']],
@@ -582,7 +589,7 @@ it.each([
           1,
         );
         expect(rejected.all).toContain(
-          `${bundleDirectory}/${name}/openapi.yaml`,
+          legacyOutput ? root : `${reservedOutput}/openapi.yaml`,
         );
         expect(rejected.all).toContain(`${owns}:generate-go`);
         expect(rejected.all).toContain('Choose a separate bundleDirectory');
@@ -600,7 +607,7 @@ it.each([
       );
       expect(reserved.all).toContain(reservedRoot);
       expect(reserved.all).toContain(`${owns}:generate-go`);
-      expect(existsSync(join(workspace, bundleDirectory, name))).toBe(false);
+      expect(existsSync(join(workspace, reservedRoot))).toBe(false);
       expect(existsSync(join(workspace, generatorRoot))).toBe(false);
       expect(snapshot(adoptedRoot)).toEqual(legacy);
       expect(snapshot(directory)).toEqual(generated);
@@ -798,6 +805,128 @@ it(
       const graph = await runNx(['show', 'projects', '--json']);
       expect(JSON.parse(graph.stdout)).toContain('project.json');
     } finally {
+      write('nx.json', original);
+    }
+  },
+  timeout,
+);
+
+it(
+  'rejects ignored Go scaffold files before writing while allowing ephemeral output',
+  async () => {
+    const directory = 'libs/ignore-preflight';
+    const ignore = join(workspace, '.nxignore');
+    const original = existsSync(ignore) ? readFileSync(ignore) : undefined;
+    const graph = JSON.parse(
+      (await runNx(['show', 'projects', '--json'])).stdout,
+    ).sort();
+    const generate = [
+      'generate',
+      `${adapter}:client`,
+      '--contract=auth-api',
+      '--name=ignore-preflight',
+      `--directory=${directory}`,
+      '--generatedMode=ephemeral',
+      '--no-interactive',
+    ];
+    try {
+      for (const file of [
+        'project.json',
+        'openapi-go.json',
+        'oapi-codegen.yaml',
+        '.gitignore',
+      ]) {
+        const path = `${directory}/${file}`;
+        write('.nxignore', `${original?.toString() ?? ''}\n/${path}\n`);
+        const rejected = await runNx(generate, 1);
+        expect(rejected.all).toContain(
+          `Cannot write "${path}" because it is ignored by Nx`,
+        );
+        expect(existsSync(join(workspace, directory))).toBe(false);
+        expect(
+          JSON.parse(
+            (await runNx(['show', 'projects', '--json'])).stdout,
+          ).sort(),
+        ).toEqual(graph);
+      }
+      write(
+        '.nxignore',
+        `${original?.toString() ?? ''}\n/${directory}/generated/\n`,
+      );
+      await runNx(generate);
+      expect(
+        JSON.parse((await runNx(['show', 'projects', '--json'])).stdout),
+      ).toContain('ignore-preflight');
+      expect(
+        readFileSync(join(workspace, directory, '.gitignore'), 'utf8'),
+      ).toContain('/generated/');
+      expect(existsSync(join(workspace, directory, 'oapi-codegen.yaml'))).toBe(
+        true,
+      );
+    } finally {
+      if (original) write('.nxignore', original);
+      else rmSync(ignore, { force: true });
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it.each(['!go-preflight', 'libs/preflight (Go)'])(
+  'refuses to scaffold an unsafe Go cache path under %s',
+  async (directory) => {
+    const graph = JSON.parse(
+      (await runNx(['show', 'projects', '--json'])).stdout,
+    ).sort();
+    const rejected = await runNx(
+      [
+        'generate',
+        `${adapter}:client`,
+        '--contract=auth-api',
+        '--name=unsafe-go-preflight',
+        `--directory=${directory}`,
+        '--no-interactive',
+      ],
+      1,
+    );
+    expect(rejected.all).toContain(
+      `"${directory}/generated" cannot be safely cached on Nx 23.2`,
+    );
+    expect(existsSync(join(workspace, directory))).toBe(false);
+    expect(
+      JSON.parse((await runNx(['show', 'projects', '--json'])).stdout).sort(),
+    ).toEqual(graph);
+  },
+  timeout,
+);
+
+it(
+  'leaves workspace configuration unchanged when Go init would write an ignored file',
+  async () => {
+    const ignore = join(workspace, '.nxignore');
+    const originalIgnore = existsSync(ignore)
+      ? readFileSync(ignore)
+      : undefined;
+    const original = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(original.toString());
+    configuration.plugins = configuration.plugins.filter(
+      ({ plugin }: { plugin: string }) => plugin !== adapter,
+    );
+    const withoutGo = JSON.stringify(configuration);
+    write('nx.json', withoutGo);
+    write('.nxignore', `${originalIgnore?.toString() ?? ''}\n/nx.json\n`);
+    try {
+      const rejected = await runNx(
+        ['generate', `${adapter}:init`, '--no-interactive'],
+        1,
+      );
+      expect(rejected.all).toContain(
+        'Cannot write "nx.json" because it is ignored by Nx',
+      );
+      expect(readFileSync(join(workspace, 'nx.json'), 'utf8')).toBe(withoutGo);
+    } finally {
+      if (originalIgnore) write('.nxignore', originalIgnore);
+      else rmSync(ignore, { force: true });
       write('nx.json', original);
     }
   },

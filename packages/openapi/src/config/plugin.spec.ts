@@ -26,3 +26,12 @@ it('reports the conflicting target fields and the source file', () => {
     ),
   ).toThrow(/nx\.json.*lintTargetName.*bundleTargetName.*publish/);
 });
+
+it.each(['./!dist/specs', 'dist/out (API)'])(
+  'rejects unsafe Nx bundleDirectory %j',
+  (bundleDirectory) => {
+    expect(() => parseOpenApiPluginOptions({ bundleDirectory })).toThrow(
+      /bundleDirectory.*cannot be safely cached on Nx 23.2/,
+    );
+  },
+);

@@ -12,12 +12,14 @@ import {
   type Tree,
 } from '@nx/devkit';
 import {
+  assertGeneratorFilesVisible,
   normalizeRelativePath,
   parseOpenApiContractMetadata,
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
 import { parse, stringify } from 'yaml';
 import { assertNoBundleOutputOverlap } from '../config/project';
+import { assertSupportedOutputPath } from '../graph/paths';
 import { planConnection } from './connect/connect';
 
 const keywords = new Set(
@@ -142,6 +144,7 @@ export async function scaffoldGeneratedProject(
     );
   }
   const outputRoot = posix.join(root, outputDirectory);
+  assertSupportedOutputPath(outputRoot);
   const manifestPath = `${root}/openapi-go.json`;
   const configPath = `${root}/${config}`;
   const manifest = {
@@ -182,14 +185,14 @@ export async function scaffoldGeneratedProject(
   }
 
   const ignorePath = `${root}/.gitignore`;
-  const applyIgnore = () => {
-    if (generatedMode !== 'ephemeral') return;
+  const nextIgnore = () => {
+    if (generatedMode !== 'ephemeral') return undefined;
     const current = tree.read(ignorePath, 'utf8') ?? '';
     const rule = `/${outputDirectory.replace(/[[\]]/g, '\\$&')}/`;
-    if (current.split(/\r?\n/).includes(rule)) return;
+    if (current.split(/\r?\n/).includes(rule)) return undefined;
     const newline = current.includes('\r\n') ? '\r\n' : '\n';
     const separator = current && !current.endsWith('\n') ? newline : '';
-    tree.write(ignorePath, current + separator + rule + newline);
+    return current + separator + rule + newline;
   };
   if (generatedMode === 'ephemeral') {
     validateLocation(tree, ignorePath, ignorePath);
@@ -208,6 +211,12 @@ export async function scaffoldGeneratedProject(
       ...(generatedMode === 'ephemeral' ? [ignorePath] : []),
     ]);
   }
+
+  const ignoreContents = nextIgnore();
+  const plannedIgnore = ignoreContents === undefined ? [] : [ignorePath];
+  const applyIgnore = () => {
+    if (ignoreContents !== undefined) tree.write(ignorePath, ignoreContents);
+  };
 
   const projects = getProjects(tree);
   const existing = projects.get(name);
@@ -229,6 +238,7 @@ export async function scaffoldGeneratedProject(
     assertMatchingFile(tree, configPath, native, (tree, path) =>
       parse(tree.read(path, 'utf-8') ?? ''),
     );
+    assertGeneratorFilesVisible(tree, plannedIgnore);
     const applyConnection = await connect();
     applyIgnore();
     applyConnection?.();
@@ -258,6 +268,12 @@ export async function scaffoldGeneratedProject(
     );
   }
 
+  assertGeneratorFilesVisible(tree, [
+    `${root}/project.json`,
+    manifestPath,
+    configPath,
+    ...plannedIgnore,
+  ]);
   const applyConnection = await connect();
   addProjectConfiguration(tree, name, { root, projectType: 'library', tags });
   writeJson(tree, manifestPath, manifest);

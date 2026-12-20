@@ -72,6 +72,25 @@ export function resolveWorkspacePath(
   return join(root, path);
 }
 
+export function assertBundleOutputPath(path: string, label: string): void {
+  // Nx 23.2 can match unrelated files for a leading bang and skip files
+  // whose paths contain literal parentheses.
+  if (path.startsWith('!') || /[()]/.test(path)) {
+    throw new Error(
+      `${label} "${path}" cannot be safely cached on Nx 23.2. Choose a workspace-relative bundleDirectory that does not start with "!" or contain parentheses.`,
+    );
+  }
+}
+
+export function normalizeBundleDirectory(
+  value: unknown,
+  label: string,
+): string {
+  const path = normalizeRelativePath(value, label);
+  assertBundleOutputPath(path, label);
+  return path;
+}
+
 export const defaultBundleDirectory = 'dist/contracts';
 
 export function resolveBundleOutput(
@@ -94,7 +113,7 @@ export function resolveBundleOutput(
   const directory = portable ? projectName : `~${nameBytes.toString('hex')}`;
 
   return posix.join(
-    normalizeRelativePath(bundleDirectory, 'bundleDirectory'),
+    normalizeBundleDirectory(bundleDirectory, 'bundleDirectory'),
     directory,
     'openapi.yaml',
   );

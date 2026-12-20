@@ -490,18 +490,14 @@ it(
 );
 
 it(
-  'restores the bundle to a literal output directory containing glob characters',
+  'restores a literal bracketed bundle without restoring unrelated files',
   async () => {
     const configuration = readFileSync(join(workspace, 'nx.json'));
-    const ignore = readFileSync(join(workspace, '.gitignore'));
-    const bundleDirectory = '!dist/[ab] {spec,test} (api)';
+    const bundleDirectory = 'dist/[ab] {spec,test}';
     const output = join(workspace, bundleDirectory, 'auth-api/openapi.yaml');
+    const sentinel = 'dist/unrelated-cache-sentinel.txt';
     try {
-      write(
-        workspace,
-        '.gitignore',
-        Buffer.concat([ignore, Buffer.from('/!dist/\n')]),
-      );
+      write(workspace, sentinel, 'before bundling');
       json(workspace, 'nx.json', {
         ...JSON.parse(configuration.toString()),
         plugins: [{ plugin: core, options: { bundleDirectory } }],
@@ -509,6 +505,7 @@ it(
       await nxSuccess('run', 'auth-api:bundle', '--output-style=static');
       const contents = readFileSync(output);
       rmSync(output);
+      write(workspace, sentinel, 'after bundling');
       const replay = await nxSuccess(
         'run',
         'auth-api:bundle',
@@ -517,11 +514,51 @@ it(
       expect(replay).toMatch(/> nx run auth-api:bundle[^\n]*\[local cache\]/);
       expect(existsSync(output), replay).toBe(true);
       expect(readFileSync(output)).toEqual(contents);
+      expect(readFileSync(join(workspace, sentinel), 'utf8')).toBe(
+        'after bundling',
+      );
     } finally {
       write(workspace, 'nx.json', configuration);
-      write(workspace, '.gitignore', ignore);
-      rmSync(join(workspace, '!dist'), { recursive: true, force: true });
+      rmSync(join(workspace, bundleDirectory), {
+        recursive: true,
+        force: true,
+      });
+      rmSync(join(workspace, sentinel), { force: true });
     }
+  },
+  timeout,
+);
+
+it.each(['!unbounded/specs', 'dist/bundles (API)'])(
+  'rejects a bundle directory that Nx cannot cache safely at %s',
+  async (bundleDirectory) => {
+    const configuration = readFileSync(join(workspace, 'nx.json'));
+    const graph = await nxSuccess('show', 'projects', '--json');
+    try {
+      json(workspace, 'nx.json', {
+        ...JSON.parse(configuration.toString()),
+        plugins: [{ plugin: core, options: { bundleDirectory } }],
+      });
+      const rejected = await run(workspace, runtime, process.execPath, [
+        nx,
+        'generate',
+        `${core}:contract`,
+        '--name=unsafe-output',
+      ]);
+      expect(rejected.code).toBe(1);
+      expect(rejected.message).toMatch(
+        /bundleDirectory.*cannot be safely cached on Nx 23.2/,
+      );
+      expect(existsSync(join(workspace, bundleDirectory))).toBe(false);
+      expect(
+        existsSync(join(workspace, 'contracts/openapi/unsafe-output')),
+      ).toBe(false);
+    } finally {
+      write(workspace, 'nx.json', configuration);
+    }
+    expect(
+      JSON.parse(await nxSuccess('show', 'projects', '--json')).sort(),
+    ).toEqual(JSON.parse(graph).sort());
   },
   timeout,
 );

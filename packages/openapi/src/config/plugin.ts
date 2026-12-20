@@ -1,5 +1,5 @@
 import { parseBreakingOptions, type BreakingOptions } from './breaking';
-import { defaultBundleDirectory, normalizeRelativePath } from './paths';
+import { defaultBundleDirectory, normalizeBundleDirectory } from './paths';
 import { readObject, readString, readStringList, validateKeys } from './values';
 
 export interface OpenApiPluginOptions {
@@ -54,7 +54,7 @@ export function parseOpenApiPluginOptions(
     bundleDirectory:
       options.bundleDirectory === undefined
         ? defaultBundleDirectory
-        : normalizeRelativePath(
+        : normalizeBundleDirectory(
             options.bundleDirectory,
             `${label}.bundleDirectory`,
           ),

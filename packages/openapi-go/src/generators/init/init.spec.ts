@@ -82,3 +82,21 @@ describe('OpenAPI Go init', () => {
     expect(tree.listChanges()).toEqual(original);
   });
 });
+
+it('rejects registration when nx.json is ignored', async () => {
+  const tree = workspace();
+  const localCore = createRequire(__filename).resolve(
+    '@hao-nx-toolkit/openapi/package.json',
+  );
+  const scope = join(tree.root, 'node_modules', '@hao-nx-toolkit');
+  mkdirSync(scope, { recursive: true });
+  symlinkSync(dirname(localCore), join(scope, 'openapi'), 'junction');
+  writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/openapi'] });
+  tree.write('.nxignore', '/nx.json\n');
+  const before = tree.listChanges();
+
+  await expect(initGenerator(tree, { skipFormat: true })).rejects.toThrow(
+    /nx.json.*ignored by Nx/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

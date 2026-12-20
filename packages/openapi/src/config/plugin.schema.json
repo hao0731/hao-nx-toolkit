@@ -27,7 +27,7 @@
       "minLength": 1,
       "pattern": "\\S",
       "default": "dist/contracts",
-      "description": "Workspace-relative directory containing one bundle per contract."
+      "description": "Workspace-relative directory containing one bundle per contract. The normalized path cannot start with ! or contain parentheses."
     },
     "breaking": {
       "$ref": "./breaking.schema.json"
