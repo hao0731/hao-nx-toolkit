@@ -424,6 +424,142 @@ it(
   timeout,
 );
 
+it(
+  'rechecks a changed Redocly rule and keeps the identical Go generation cached',
+  async () => {
+    const config = `${auth}/redocly.yaml`;
+    const rule = `${auth}/cache-test-rule.mjs`;
+    const original = readFileSync(join(workspace, config), 'utf8');
+    function writeRule(message: string) {
+      write(
+        rule,
+        `export default () => ({
+  id: 'fixture',
+  rules: {
+    oas3: {
+      'exchange-warning': () => ({
+        Operation(operation, { report, location }) {
+          if (operation.operationId === 'exchange') {
+            report({ message: ${JSON.stringify(message)}, location });
+          }
+        },
+      }),
+    },
+  },
+});\n`,
+      );
+    }
+    try {
+      write(
+        config,
+        'extends: [recommended]\nplugins: [./cache-test-rule.mjs]\nrules:\n  fixture/exchange-warning: warn\n',
+      );
+      writeRule('Original exchange warning');
+      expect(await generateBoth()).toContain('Original exchange warning');
+      const repeat = await generateBoth();
+      for (const task of [
+        'auth-api:verify-api',
+        'auth-api:assemble',
+        `${server}:generate-go`,
+        `${client}:generate-go`,
+      ]) {
+        expect(taskLine(repeat, task)).toContain('cache');
+      }
+      const bundlePath = join(
+        workspace,
+        'compiled specs/auth-api/openapi.yaml',
+      );
+      const bundle = readFileSync(bundlePath);
+      writeRule('Updated exchange warning');
+      const changed = await generateBoth();
+      expect(changed).toContain('Updated exchange warning');
+      expect(changed).not.toContain('Original exchange warning');
+      for (const task of ['auth-api:verify-api', 'auth-api:assemble']) {
+        expect(taskLine(changed, task)).toBe(`> nx run ${task}`);
+      }
+      expect(readFileSync(bundlePath)).toEqual(bundle);
+      for (const project of [server, client]) {
+        expect(taskLine(changed, `${project}:generate-go`)).toContain('cache');
+      }
+    } finally {
+      write(config, original);
+      rmSync(join(workspace, rule), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'regenerates both Go packages after installing a new adapter version',
+  async () => {
+    const manifestPath = join(workspace, 'package.json');
+    const lockfilePath = join(workspace, 'pnpm-lock.yaml');
+    const manifest = readFileSync(manifestPath, 'utf8');
+    const lockfile = readFileSync(lockfilePath, 'utf8');
+    const adapterManifest = join(
+      workspace,
+      'node_modules',
+      adapter,
+      'package.json',
+    );
+    const installedVersion = () =>
+      JSON.parse(readFileSync(adapterManifest, 'utf8')).version;
+    const originalVersion = installedVersion();
+    const nextVersion = '0.0.0-cache-fixture';
+    expect(originalVersion).not.toBe(nextVersion);
+    const unpacked = join(temporary, 'adapter-repack');
+    mkdirSync(unpacked);
+    await command('tar', ['-xzf', join(temporary, 'openapi-go.tgz')], unpacked);
+    const packageManifest = join(unpacked, 'package/package.json');
+    const packageContents = JSON.parse(readFileSync(packageManifest, 'utf8'));
+    expect(packageContents.version).toBe(originalVersion);
+    writeFileSync(
+      packageManifest,
+      JSON.stringify({ ...packageContents, version: nextVersion }, null, 2) +
+        '\n',
+    );
+    const replacement = 'openapi-go-version-change.tgz';
+    await command(
+      'tar',
+      ['-czf', join(temporary, replacement), 'package'],
+      unpacked,
+    );
+
+    await generateBoth();
+    const repeat = await generateBoth();
+    for (const project of [server, client]) {
+      expect(taskLine(repeat, `${project}:generate-go`)).toContain('cache');
+    }
+    const bundlePath = join(workspace, 'compiled specs/auth-api/openapi.yaml');
+    const bundle = readFileSync(bundlePath);
+    const output = [server, client].map(outputHashes);
+    const root = JSON.parse(manifest);
+    try {
+      json('package.json', {
+        ...root,
+        devDependencies: {
+          ...root.devDependencies,
+          [adapter]: `file:../${replacement}`,
+        },
+      });
+      await install(false);
+      expect(installedVersion()).toBe(nextVersion);
+      const changed = await generateBoth();
+      for (const project of [server, client]) {
+        const task = `${project}:generate-go`;
+        expect(taskLine(changed, task)).toBe(`> nx run ${task}`);
+      }
+      expect(readFileSync(bundlePath)).toEqual(bundle);
+      expect([server, client].map(outputHashes)).toEqual(output);
+    } finally {
+      write('package.json', manifest);
+      write('pnpm-lock.yaml', lockfile);
+      await install(true);
+    }
+  },
+  timeout,
+);
+
 async function affectedProjects(path: string) {
   const projects: string[] = JSON.parse(
     await nx('show', 'projects', '--affected', '--json', `--files=${path}`),
@@ -515,6 +651,87 @@ it(
 );
 
 it(
+  'selects both generated projects and their consumers when a shared template changes',
+  async () => {
+    const owner = 'go-templates';
+    const ownerRoot = `${generated}/${owner}`;
+    const filename = 'types [shared].tmpl';
+    const path = `${ownerRoot}/${filename}`;
+    const roles = [
+      [server, 'server.gen.go'],
+      [client, 'client.gen.go'],
+    ] as const;
+    const configurations = new Map<string, string>();
+    const template = (comment: string) =>
+      `{{range .Types}}
+// ${comment}
+{{.DocComment}}
+type {{.TypeName}} {{if .IsAlias}}={{end}} {{.Schema.TypeDecl}}
+{{end}}\n`;
+    try {
+      json(`${ownerRoot}/project.json`, {
+        name: owner,
+        projectType: 'library',
+      });
+      write(path, template('Original shared template'));
+      for (const [project] of roles) {
+        const root = `${generated}/${project}`;
+        for (const name of ['project.json', 'oapi-codegen.yaml']) {
+          const file = `${root}/${name}`;
+          const original = readFileSync(join(workspace, file), 'utf8');
+          configurations.set(file, original);
+          if (name === 'project.json') {
+            json(file, {
+              ...JSON.parse(original),
+              implicitDependencies: [owner],
+            });
+          } else {
+            write(
+              file,
+              original +
+                `\noutput-options:\n  user-templates:\n    typedef.tmpl: '../${owner}/${filename}'\n`,
+            );
+          }
+        }
+      }
+
+      await generateBoth();
+      const repeat = await generateBoth();
+      for (const [project, file] of roles) {
+        expect(taskLine(repeat, `${project}:generate-go`)).toContain('cache');
+        expect(
+          readFileSync(
+            join(workspace, generated, project, 'generated', file),
+            'utf8',
+          ),
+        ).toContain('// Original shared template');
+      }
+
+      write(path, template('Updated shared template'));
+      expect(await affectedProjects(path)).toEqual(
+        [owner, server, client, 'auth-service', 'sidecar'].sort(),
+      );
+      const changed = await generateBoth();
+      expect(taskLine(changed, 'auth-api:assemble')).toContain('cache');
+      for (const [project, file] of roles) {
+        const task = `${project}:generate-go`;
+        expect(taskLine(changed, task)).toBe(`> nx run ${task}`);
+        const content = readFileSync(
+          join(workspace, generated, project, 'generated', file),
+          'utf8',
+        );
+        expect(content).toContain('// Updated shared template');
+        expect(content).not.toContain('// Original shared template');
+      }
+    } finally {
+      for (const [file, contents] of configurations) write(file, contents);
+      rmSync(join(workspace, ownerRoot), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'selects the Client and Sidecar when the Client config alone is edited',
   async () => {
     const path = `${generated}/${client}/oapi-codegen.yaml`;
@@ -583,6 +800,121 @@ it(
     expect(stdout).toMatch(
       /^\s*--- PASS: TestGeneratedHTTPRoundTrip\/returns_handler_error /m,
     );
+  },
+  timeout,
+);
+
+it(
+  'reconnects an existing build when the codegen target and ignored output are renamed',
+  async () => {
+    const consumerName = 'auth-service';
+    const projectPath = `apps/${consumerName}/project.json`;
+    const serverRoot = `${generated}/${server}`;
+    const toolConfig = `${serverRoot}/oapi-codegen.yaml`;
+    const schemaPath = 'shared/token-request.yaml';
+    const files = ['nx.json', projectPath, toolConfig, schemaPath];
+    const originals = Object.fromEntries(
+      files.map((path) => [path, readFileSync(join(workspace, path), 'utf8')]),
+    );
+    const directory = `${serverRoot}/generated`;
+    const output = `${directory}/auth [v2].go`;
+    const outputGlob = `${directory}/auth [[]v2[]].go`;
+    const buildTask = `${consumerName}:build`;
+    const newTarget = 'generate-renamed';
+    const build = () => nx('build', consumerName, '--output-style=static');
+    const connect = () =>
+      nx(
+        'generate',
+        `${adapter}:connect`,
+        `--consumer=${consumerName}`,
+        `--generated=${server}`,
+        '--no-interactive',
+      );
+    function setCodegenTarget(target: string) {
+      const config = JSON.parse(originals['nx.json']);
+      config.plugins.find(
+        ({ plugin }: { plugin: string }) => plugin === adapter,
+      ).options.codegenTargetName = target;
+      json('nx.json', config);
+    }
+
+    try {
+      const project = JSON.parse(originals[projectPath]);
+      project.targets.prepare = { command: 'go version' };
+      project.targets.build.dependsOn.unshift('prepare');
+      project.targets.build.inputs.unshift('{projectRoot}/main.go');
+      json(projectPath, project);
+
+      setCodegenTarget('codegen');
+      await connect();
+      expect(taskLine(await build(), `${server}:codegen`)).toBeTruthy();
+      setCodegenTarget(newTarget);
+      write(
+        toolConfig,
+        originals[toolConfig].replace(
+          'output: generated/server.gen.go',
+          'output: generated/auth [v2].go',
+        ),
+      );
+      await connect();
+      const { targets } = JSON.parse(
+        await nx('show', 'project', consumerName, '--json'),
+      );
+      for (const name of ['build', 'test']) {
+        const target = targets[name];
+        expect(target.dependsOn).toContainEqual({
+          projects: [server],
+          target: newTarget,
+          params: 'ignore',
+        });
+        expect(target.inputs).toContainEqual({
+          dependentTasksOutputFiles: outputGlob,
+        });
+        expect(JSON.stringify(target)).not.toMatch(/"codegen"|server\.gen\.go/);
+      }
+      expect(targets.build.dependsOn).toContain('prepare');
+      expect(targets.build.inputs).toContain('{projectRoot}/main.go');
+
+      const first = await build();
+      expect(taskLine(first, `${server}:${newTarget}`)).toBe(
+        `> nx run ${server}:${newTarget}`,
+      );
+      expect(taskLine(first, buildTask)).toBe(`> nx run ${buildTask}`);
+      expect(await git('check-ignore', '--', output)).toBe(output);
+      const generatedSource = readFileSync(join(workspace, output), 'utf8');
+      expect(generatedSource).toContain('type StrictServerInterface interface');
+      expect(existsSync(join(workspace, directory, 'server.gen.go'))).toBe(
+        false,
+      );
+
+      rmSync(join(workspace, directory), { recursive: true });
+      const restored = await build();
+      expect(taskLine(restored, `${server}:${newTarget}`)).toContain(
+        '[local cache]',
+      );
+      expect(taskLine(restored, buildTask)).toContain('cache');
+      expect(readFileSync(join(workspace, output), 'utf8')).toBe(
+        generatedSource,
+      );
+
+      write(
+        schemaPath,
+        originals[schemaPath] + '  tenant:\n    type: string\n',
+      );
+      const changed = await build();
+      expect(taskLine(changed, `${server}:${newTarget}`)).toBe(
+        `> nx run ${server}:${newTarget}`,
+      );
+      expect(taskLine(changed, buildTask)).toBe(`> nx run ${buildTask}`);
+      expect(readFileSync(join(workspace, output), 'utf8')).toMatch(
+        /Tenant\s+\*string/,
+      );
+    } finally {
+      for (const [file, contents] of Object.entries(originals)) {
+        write(file, contents);
+      }
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+    }
   },
   timeout,
 );
