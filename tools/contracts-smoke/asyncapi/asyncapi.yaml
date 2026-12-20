@@ -1,0 +1,21 @@
+asyncapi: '3.0.0'
+info:
+  title: Orders
+  version: '1.0.0'
+channels:
+  orders:
+    address: orders
+    messages:
+      OrderCreated:
+        $ref: '#/components/messages/OrderCreated'
+operations:
+  publishOrder:
+    action: send
+    channel:
+      $ref: '#/channels/orders'
+components:
+  messages:
+    OrderCreated:
+      name: OrderCreated
+      payload:
+        $ref: './order.json'

@@ -1,0 +1,12 @@
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: generated
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: generated
+    opt: paths=source_relative
+  - protoc_builtin: java
+    out: java/messages
+  - local: protoc-gen-grpc-java
+    out: java/grpc

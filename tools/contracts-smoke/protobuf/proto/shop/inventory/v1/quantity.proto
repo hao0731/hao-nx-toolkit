@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package shop.inventory.v1;
+
+option go_package = "example.com/contracts-smoke/generated/shop/inventory/v1;inventoryv1";
+option java_multiple_files = true;
+option java_package = "shop.inventory.v1";
+
+message Quantity {
+  int32 units = 1;
+}
