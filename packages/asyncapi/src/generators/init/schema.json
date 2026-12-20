@@ -8,6 +8,21 @@
       "type": "boolean",
       "description": "Skip formatting changed files.",
       "default": false
+    },
+    "skipInstall": {
+      "type": "boolean",
+      "description": "Update package.json without installing dependencies.",
+      "default": false
+    },
+    "models": {
+      "type": "boolean",
+      "description": "Install Modelina for generating models.",
+      "default": false
+    },
+    "governance": {
+      "type": "boolean",
+      "description": "Enable AsyncAPI contract deletion governance.",
+      "default": false
     }
   },
   "examples": [

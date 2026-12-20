@@ -1,35 +1,85 @@
 import {
+  addDependenciesToPackageJson,
+  addProjectConfiguration,
+  getProjects,
   formatFiles,
+  readJson,
+  type GeneratorCallback,
   readNxJson,
   updateNxJson,
   writeJson,
   type Tree,
 } from '@nx/devkit';
 import { asyncapiPlugin } from '../../devkit';
+import { toolVersions } from '../../tools/versions';
 import type { InitGeneratorSchema } from './schema';
 
 export default async function initGenerator(
   tree: Tree,
   options: InitGeneratorSchema = {},
-): Promise<void> {
+): Promise<GeneratorCallback | void> {
   const nx = readNxJson(tree) ?? {};
   const plugins = nx.plugins ?? [];
-  if (
-    plugins.some(
-      (entry) =>
-        (typeof entry === 'string' ? entry : entry.plugin) === asyncapiPlugin,
-    )
-  ) {
-    return;
+  const registered = plugins.some(
+    (entry) =>
+      (typeof entry === 'string' ? entry : entry.plugin) === asyncapiPlugin,
+  );
+
+  const manifest = readJson(tree, 'package.json');
+  const pending: Record<string, string> = {};
+  for (const [name, version] of Object.entries(toolVersions)) {
+    if (name === '@asyncapi/modelina' && !options.models) continue;
+    const declared = [
+      manifest.dependencies?.[name],
+      manifest.devDependencies?.[name],
+    ].filter((value) => value !== undefined);
+    if (declared.some((value) => value !== version)) {
+      throw new Error(
+        `${name} requires the pinned version ${version}. Resolve the conflicting version in package.json and rerun AsyncAPI init.`,
+      );
+    }
+    if (!declared.length) pending[name] = version;
   }
 
-  const updated = { ...nx, plugins: [...plugins, { plugin: asyncapiPlugin }] };
-  if (tree.exists('nx.json')) {
-    updateNxJson(tree, updated);
-  } else {
-    writeJson(tree, 'nx.json', updated);
+  const createGovernance = options.governance && needsGovernanceProject(tree);
+  if (createGovernance) {
+    addProjectConfiguration(tree, governance, {
+      root: governance,
+      tags: ['scope:shared', 'role:production'],
+      metadata: { asyncapiGovernance: true },
+    });
   }
-  if (!options.skipFormat) {
+  if (!registered) {
+    const updated = {
+      ...nx,
+      plugins: [...plugins, { plugin: asyncapiPlugin }],
+    };
+    if (tree.exists('nx.json')) updateNxJson(tree, updated);
+    else writeJson(tree, 'nx.json', updated);
+  }
+  const install = Object.keys(pending).length
+    ? addDependenciesToPackageJson(tree, {}, pending)
+    : undefined;
+  if (!options.skipFormat && (!registered || createGovernance || install)) {
     await formatFiles(tree, { sortRootTsconfigPaths: false });
   }
+  return options.skipInstall ? undefined : install;
+}
+
+const governance = 'asyncapi-governance';
+
+function needsGovernanceProject(tree: Tree): boolean {
+  const existing = getProjects(tree).get(governance);
+  if (
+    existing?.root === governance &&
+    existing.metadata?.asyncapiGovernance === true
+  ) {
+    return false;
+  }
+  if (existing || tree.exists(governance) || tree.children(governance).length) {
+    throw new Error(
+      `Cannot create ${governance} because its name or directory is already in use. Rename the conflicting project or omit --governance.`,
+    );
+  }
+  return true;
 }
