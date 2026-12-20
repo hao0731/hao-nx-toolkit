@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Diagnose Protobuf tools",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

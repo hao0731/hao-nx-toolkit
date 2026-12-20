@@ -8,6 +8,16 @@
       "type": "boolean",
       "description": "Skip formatting changed files.",
       "default": false
+    },
+    "skipInstall": {
+      "type": "boolean",
+      "description": "Update configuration without running the package manager.",
+      "default": false
+    },
+    "governance": {
+      "type": "boolean",
+      "description": "Create the Protobuf contract deletion governance project.",
+      "default": false
     }
   },
   "examples": [

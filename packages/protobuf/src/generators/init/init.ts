@@ -1,35 +1,101 @@
 import {
+  addDependenciesToPackageJson,
+  addProjectConfiguration,
+  getProjects,
   formatFiles,
+  readJson,
+  type GeneratorCallback,
   readNxJson,
   updateNxJson,
   writeJson,
   type Tree,
 } from '@nx/devkit';
 import { protobufPlugin } from '../../devkit';
+import { toolVersions } from '../../tools/versions';
 import type { InitGeneratorSchema } from './schema';
+
+const governanceProject = 'protobuf-governance';
+const deletionExecutor = `${protobufPlugin}:check-deletions`;
+
+function governanceNeeded(tree: Tree, target: string): boolean {
+  const existing = getProjects(tree).get(governanceProject);
+  if (
+    existing?.root === governanceProject &&
+    existing.targets?.[target]?.executor === deletionExecutor &&
+    existing.targets[target].cache === false
+  )
+    return false;
+  if (
+    existing ||
+    tree.exists(governanceProject) ||
+    tree.children(governanceProject).length > 0
+  ) {
+    throw new Error(
+      `Cannot create ${governanceProject} because its name or directory is already in use.`,
+    );
+  }
+  return true;
+}
 
 export default async function initGenerator(
   tree: Tree,
   options: InitGeneratorSchema = {},
-): Promise<void> {
+): Promise<GeneratorCallback | void> {
   const nx = readNxJson(tree) ?? {};
   const plugins = nx.plugins ?? [];
+  const registered = plugins.some(
+    (entry) =>
+      (typeof entry === 'string' ? entry : entry.plugin) === protobufPlugin,
+  );
+  const entry = plugins.find(
+    (value) => typeof value !== 'string' && value.plugin === protobufPlugin,
+  );
+  const pluginOptions = typeof entry === 'object' ? entry.options : undefined;
+  const target =
+    (pluginOptions &&
+    typeof pluginOptions === 'object' &&
+    'checkDeletionsTargetName' in pluginOptions
+      ? pluginOptions.checkDeletionsTargetName
+      : undefined) ?? 'check-deletions';
   if (
-    plugins.some(
-      (entry) =>
-        (typeof entry === 'string' ? entry : entry.plugin) === protobufPlugin,
-    )
+    typeof target !== 'string' ||
+    !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(target)
   ) {
-    return;
+    throw new Error('Invalid Protobuf checkDeletionsTargetName.');
   }
-
-  const updated = { ...nx, plugins: [...plugins, { plugin: protobufPlugin }] };
-  if (tree.exists('nx.json')) {
-    updateNxJson(tree, updated);
-  } else {
-    writeJson(tree, 'nx.json', updated);
+  const createGovernance = options.governance && governanceNeeded(tree, target);
+  const pkg = readJson(tree, 'package.json');
+  const buf = '@bufbuild/buf';
+  const version = toolVersions[buf];
+  const declared = [pkg.dependencies?.[buf], pkg.devDependencies?.[buf]].filter(
+    (value) => value !== undefined,
+  );
+  if (declared.some((value) => value !== version)) {
+    throw new Error(
+      `Set ${buf} to ${version} in package.json before initializing Protobuf.`,
+    );
   }
-  if (!options.skipFormat) {
+  if (!registered) {
+    const updated = {
+      ...nx,
+      plugins: [...plugins, { plugin: protobufPlugin }],
+    };
+    if (tree.exists('nx.json')) updateNxJson(tree, updated);
+    else writeJson(tree, 'nx.json', updated);
+  }
+  if (createGovernance) {
+    addProjectConfiguration(tree, governanceProject, {
+      root: governanceProject,
+      tags: ['scope:shared', 'role:production'],
+      targets: { [target]: { executor: deletionExecutor, cache: false } },
+    });
+  }
+  const install =
+    declared.length === 0
+      ? addDependenciesToPackageJson(tree, {}, { [buf]: version })
+      : undefined;
+  if (!options.skipFormat && (!registered || createGovernance || install)) {
     await formatFiles(tree, { sortRootTsconfigPaths: false });
   }
+  return options.skipInstall ? undefined : install;
 }
