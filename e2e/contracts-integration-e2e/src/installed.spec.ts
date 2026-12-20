@@ -260,6 +260,62 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
   }
 }, 240_000);
 
+it.runIf(
+  process.env.TOOLKIT_E2E_JAVA_GRPC === '1' &&
+    process.env.TOOLKIT_E2E_MODEL_INTEROP === '1',
+)(
+  'runs generated inventory, checkout and fulfillment in an installed workspace',
+  async () => {
+    const artifacts = await realpath(
+      await mkdtemp(join(tmpdir(), 'toolkit-checkout-artifacts-')),
+    );
+    try {
+      const archives = [];
+      for (const plugin of ['asyncapi', 'protobuf']) {
+        const archive = join(artifacts, plugin + '.tgz');
+        await execa('pnpm', ['pack', '--out', archive], {
+          cwd: join(repository, 'packages', plugin),
+        });
+        archives.push(archive);
+      }
+
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !name.startsWith('NX_') && name !== 'NODE_PATH',
+        ),
+      );
+      const { stdout } = await execa(
+        'bash',
+        [join(repository, 'examples/ecommerce-checkout/run.sh'), ...archives],
+        {
+          env: { ...env, TOOLKIT_E2E_NX_VERSION: nxVersion },
+          extendEnv: false,
+          timeout: 300_000,
+        },
+      );
+      const checkout = stdout.split('\n').flatMap((line) => {
+        const result = line.split('checkout evidence ')[1];
+        return result ? [result.trim()] : [];
+      });
+      expect(checkout).toEqual([
+        'EC01 OK stock=5→3 reservations=1 orders=1 events=1 shipments=1',
+        'EC01-other-id OK stock=5→3 reservations=1 orders=1 events=1 shipments=1',
+        'EC02 FAILED_PRECONDITION stock=5→5 reservations=0 orders=0 events=0 shipments=0',
+        'EC03 INVALID_ARGUMENT stock=5→5 reservations=0 orders=0 events=0 shipments=0',
+        'EC03-negative INVALID_ARGUMENT stock=5→5 reservations=0 orders=0 events=0 shipments=0',
+      ]);
+      const evidence = stdout
+        .split('\n')
+        .filter((line) => /(?:checkout|inventory) evidence /.test(line));
+      expect(evidence).toHaveLength(15);
+      console.info(evidence.join('\n'));
+    } finally {
+      await rm(artifacts, { recursive: true, force: true });
+    }
+  },
+  360_000,
+);
+
 type Run = (
   program: string,
   args: string[],
