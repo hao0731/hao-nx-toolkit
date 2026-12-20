@@ -476,7 +476,13 @@ export function compareBundles(before: string, after: string): Finding[] {
   for (const [name, operation] of Object.entries(newOperations)) {
     if (Object.hasOwn(oldOperations, name)) continue;
     const address = mapping(mapping(operation).channel).address;
-    if (typeof address === 'string' && oldChannels.has(address)) {
+    if (typeof address !== 'string') {
+      diff.review(
+        'operation-channel-address-unknown',
+        pointer('/operations', name),
+        'A new operation has no channel address. Review whether it uses an independent channel.',
+      );
+    } else if (oldChannels.has(address)) {
       diff.review(
         'operation-added-to-existing-channel',
         pointer('/operations', name),

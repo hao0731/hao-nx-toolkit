@@ -196,6 +196,32 @@ it.each(['orders', 'alias'])(
   },
 );
 
+it.each([undefined, null])(
+  'requires review of a new operation on an existing channel with address %s',
+  (address) => {
+    const baseline = source('send');
+    const canceled = { name: 'OrderCanceled', payload: { type: 'string' } };
+    Object.assign(baseline.channels.orders, { address });
+    Object.assign(baseline.channels.orders.messages, { canceled });
+    expect(compare(baseline, structuredClone(baseline))).toEqual([]);
+
+    const current = structuredClone(baseline);
+    Object.assign(current.operations, {
+      publishCancellation: {
+        action: 'send',
+        channel: { $ref: '#/channels/orders' },
+        messages: [{ $ref: '#/channels/orders/messages/canceled' }],
+      },
+    });
+    expect(compare(baseline, current)).toContainEqual(
+      expect.objectContaining({
+        severity: 'review-required',
+        location: '/operations/publishCancellation',
+      }),
+    );
+  },
+);
+
 it('accepts aliases reorganized into local references', () => {
   const before = source('send');
   const after = structuredClone(before);
