@@ -4,6 +4,7 @@ import { normalizeRelativePath } from '../config';
 export interface GitBaseline {
   sha: string;
   files: readonly string[];
+  paths: readonly string[];
   read(path: string): Buffer | undefined;
 }
 
@@ -68,6 +69,7 @@ export function resolveGitBaseline(root: string, against: string): GitBaseline {
 
   return {
     sha,
+    paths: [...blobs.keys()],
     files: [...blobs]
       .filter(([, { mode }]) => isRegularBlob(mode))
       .map(([path]) => path),

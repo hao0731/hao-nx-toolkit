@@ -6,6 +6,7 @@ import {
   readJson,
   readNxJson,
   updateNxJson,
+  writeJson,
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
@@ -64,7 +65,9 @@ export default async function initGenerator(
     (entry) => (typeof entry === 'string' ? entry : entry.plugin) === plugin,
   );
   if (!registered) {
-    updateNxJson(tree, { ...nx, plugins: [...plugins, { plugin }] });
+    const updated = { ...nx, plugins: [...plugins, { plugin }] };
+    if (tree.exists('nx.json')) updateNxJson(tree, updated);
+    else writeJson(tree, 'nx.json', updated);
   }
 
   if (createGovernance) {

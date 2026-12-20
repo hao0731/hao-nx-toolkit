@@ -21,6 +21,17 @@ describe('OpenAPI init generator', () => {
     ).toBeUndefined();
     expect(tree.exists('openapi-governance/project.json')).toBe(false);
   });
+  it('writes the Core registration when it scaffolds governance in a workspace without nx.json', async () => {
+    const tree = createTreeWithEmptyWorkspace({ formatter: 'prettier' });
+    tree.delete('nx.json');
+    await initGenerator(tree, { governance: true, skipInstall: true });
+
+    expect(tree.exists('openapi-governance/project.json')).toBe(true);
+    expect(tree.read('nx.json', 'utf8')).toBeTruthy();
+    expect(readJson(tree, 'nx.json').plugins).toEqual([
+      { plugin: '@hao-nx-toolkit/openapi' },
+    ]);
+  });
   it('pins Redocly in the workspace and skips package installation when requested', async () => {
     const tree = createTreeWithEmptyWorkspace({ formatter: 'prettier' });
 

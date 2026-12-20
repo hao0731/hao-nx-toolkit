@@ -8,10 +8,17 @@ import {
   parseOpenApiContractMetadata,
   resolveWorkspacePath,
 } from '../config';
+import { readOpenApiPluginOptions } from '../devkit';
 import { sourceInputs } from './create-nodes';
 
 const lintExecutor = '@hao-nx-toolkit/openapi:lint';
 const bundleExecutor = '@hao-nx-toolkit/openapi:bundle';
+const breakingExecutor = '@hao-nx-toolkit/openapi:breaking';
+const managedExecutors = new Set([
+  lintExecutor,
+  bundleExecutor,
+  breakingExecutor,
+]);
 const builtInPresets = new Set([
   'recommended',
   'recommended-strict',
@@ -69,7 +76,16 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 export const createDependencies: CreateDependencies = (_, context) => {
-  const { fileMap, projects, workspaceRoot } = context;
+  const { fileMap, projects, workspaceRoot, nxJsonConfiguration } = context;
+  const coreConfigured = nxJsonConfiguration.plugins?.some(
+    (registration) =>
+      (typeof registration === 'string'
+        ? registration
+        : registration.plugin) === '@hao-nx-toolkit/openapi',
+  );
+  const options = coreConfigured
+    ? readOpenApiPluginOptions(nxJsonConfiguration)
+    : undefined;
   const owners = new Map<string, string>();
   for (const [name, files] of Object.entries(fileMap.projectFileMap)) {
     for (const { file } of files) owners.set(file, name);
@@ -81,10 +97,30 @@ export const createDependencies: CreateDependencies = (_, context) => {
       !project.metadata?.openapi ||
       !Object.values(project.targets ?? {}).some(
         ({ executor }) =>
-          executor === lintExecutor || executor === bundleExecutor,
+          executor !== undefined && managedExecutors.has(executor),
       )
     )
       continue;
+    if (options) {
+      for (const [setting, executor] of [
+        ['lintTargetName', lintExecutor],
+        ['bundleTargetName', bundleExecutor],
+        ['breakingTargetName', breakingExecutor],
+      ] as const) {
+        const targetName = options[setting];
+        const target = project.targets?.[targetName];
+        if (target?.executor !== executor) {
+          throw new Error(
+            `${project.root}: OpenAPI project "${name}:${targetName}" must use ${executor}. Remove the conflicting target or choose a different ${setting} in nx.json.`,
+          );
+        }
+        if (executor === breakingExecutor && target.cache === true) {
+          throw new Error(
+            `${project.root}: OpenAPI project "${name}:${targetName}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
+          );
+        }
+      }
+    }
     const openapi = parseOpenApiContractMetadata(
       project.metadata.openapi,
       `Project "${name}"`,

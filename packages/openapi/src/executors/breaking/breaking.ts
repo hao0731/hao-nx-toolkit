@@ -1,7 +1,11 @@
 import type { PromiseExecutor } from '@nx/devkit';
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
-import { posix } from 'node:path';
+import {
+  historicalInventory,
+  currentInventory,
+  compareInventories,
+} from '../../baseline/inventory';
 import {
   resolveGitBaseline,
   withFileBaseline,
@@ -104,24 +108,63 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
       await withFileBaseline(root, options.baselineFile, compareBaseline);
     } else {
       const snapshot = resolveGitBaseline(root, options.against);
-      const entry = options.baselineEntry ?? descriptor.entry;
       report.baseline = {
         kind: 'git',
         ref: options.against,
         sha: snapshot.sha,
-        entry,
       };
-      const redoclyConfig =
-        options.baselineEntry === undefined &&
-        metadata.redoclyConfig !== 'redocly.yaml'
-          ? posix.join(descriptor.root, metadata.redoclyConfig)
-          : undefined;
-      await withGitBaselineBundle(
-        root,
-        snapshot,
-        { entry, redoclyConfig },
-        compareBaseline,
-      );
+      if (options.baselineEntry && Object.keys(options.renames).length === 0) {
+        report.baseline.entry = options.baselineEntry;
+        await withGitBaselineBundle(
+          root,
+          snapshot,
+          { entry: options.baselineEntry },
+          compareBaseline,
+        );
+      } else {
+        const historical = historicalInventory(snapshot);
+        const current = currentInventory(projectGraph);
+        const { renamedFrom, missing } = compareInventories(
+          historical,
+          current,
+          options.renames,
+        );
+        const predecessor = renamedFrom.get(projectName);
+        const previous = historical.get(predecessor ?? projectName);
+        if (previous) {
+          if (
+            options.baselineEntry &&
+            options.baselineEntry !== previous.entry
+          ) {
+            throw new Error(
+              `baselineEntry "${options.baselineEntry}" does not match the registered historical entry "${previous.entry}" for "${predecessor ?? projectName}". Use the mapped entry or remove baselineEntry.`,
+            );
+          }
+          report.baseline.entry = previous.entry;
+          await withGitBaselineBundle(
+            root,
+            snapshot,
+            previous,
+            compareBaseline,
+          );
+        } else if (
+          options.onMissingBaseline === 'skip-new' &&
+          !options.baselineEntry
+        ) {
+          if (missing.length) {
+            throw new Error(
+              `Cannot skip "${projectName}" while historical OpenAPI contracts disappeared: ${missing.join(', ')}. Restore them or declare breaking.renames.`,
+            );
+          }
+          report.result = 'skipped-new';
+          report.summary =
+            'The baseline inventory confirms this is a new OpenAPI contract.';
+        } else {
+          throw new Error(
+            `No historical OpenAPI contract named "${projectName}" exists at "${snapshot.sha}". Supply baselineEntry or baselineFile, or request skip-new for a verified new contract.`,
+          );
+        }
+      }
     }
   } catch (error) {
     report.result = 'error';
@@ -142,7 +185,9 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
     );
     return { success: false };
   }
-  return { success: report.result === 'pass' };
+  return {
+    success: report.result === 'pass' || report.result === 'skipped-new',
+  };
 };
 
 export default breaking;

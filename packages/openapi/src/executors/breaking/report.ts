@@ -23,7 +23,7 @@ export interface BreakingReport {
     | { kind: 'git'; ref: string; sha?: string; entry?: string };
   revision: { file: string; sha256?: string };
   failOn: 'error' | 'warning';
-  result: 'pass' | 'breaking' | 'error';
+  result: 'pass' | 'breaking' | 'skipped-new' | 'error';
   summary: string;
   error?: { phase: 'revision' | 'baseline' | 'comparison' };
   changes: {

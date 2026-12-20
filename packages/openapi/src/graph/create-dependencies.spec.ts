@@ -80,6 +80,30 @@ describe('Contract source ownership', () => {
     expect(await createDependencies(undefined, context)).toEqual([]);
   });
 
+  it('reports a collision if another Nx plugin replaces the configured breaking target', async () => {
+    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
+    context.nxJsonConfiguration.plugins = [
+      {
+        plugin: '@hao-nx-toolkit/openapi',
+        options: { breakingTargetName: 'compatibility' },
+      },
+    ];
+    context.projects.auth.targets = {
+      lint: { executor: '@hao-nx-toolkit/openapi:lint' },
+      bundle: { executor: '@hao-nx-toolkit/openapi:bundle' },
+      compatibility: {
+        executor: 'nx:run-commands',
+        options: { command: 'echo alternate' },
+      },
+    };
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow(
+      /contracts\/auth.*auth:compatibility.*breakingTargetName/,
+    );
+  });
+
   it('prevents a cached target from dropping the dependency fileset', async () => {
     write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
     context.projects.auth.targets = {

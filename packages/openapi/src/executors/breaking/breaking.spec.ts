@@ -88,8 +88,28 @@ function git(...args: string[]) {
   ).trim();
 }
 
+function registerCore(options = {}) {
+  write(
+    'nx.json',
+    JSON.stringify({
+      plugins: [{ plugin: '@hao-nx-toolkit/openapi', options }],
+    }),
+  );
+}
+
+function declareContract(root: string, name: string, entry = 'openapi.json') {
+  write(root + '/redocly.yaml', '{}');
+  write(
+    root + '/project.json',
+    JSON.stringify({
+      name,
+      metadata: { openapi: { entry } },
+    }),
+  );
+}
+
 function commit() {
-  git('add', projectRoot);
+  git('add', 'nx.json', projectRoot);
   git('commit', '-qm', 'Save fixture');
   return git('rev-parse', 'HEAD');
 }
@@ -176,9 +196,110 @@ afterEach(() => {
 });
 
 describe('breaking executor', () => {
+  it('reports a verified new contract as skipped-new when the registered baseline inventory is empty', async () => {
+    git('init', '-q');
+    registerCore();
+    git('add', 'nx.json');
+    git('commit', '-qm', 'Register Core before adopting the first contract');
+    const sha = git('rev-parse', 'HEAD');
+
+    expect(
+      await breaking(
+        {
+          against: sha,
+          onMissingBaseline: 'skip-new',
+          format: 'json',
+          reportFile: 'report.json',
+        },
+        context(),
+      ),
+    ).toEqual({ success: true });
+    expect(read('report.json')).toMatchObject({
+      baseline: { kind: 'git', sha },
+      result: 'skipped-new',
+      changes: [],
+    });
+    expect(compare).not.toHaveBeenCalled();
+  });
+
+  it('compares a moved contract with the historical entry of the same project name', async () => {
+    git('init', '-q');
+    registerCore();
+    installFixtureRedocly();
+    const entry = 'previous/auth/api.json';
+    declareContract('previous/auth', name, 'api.json');
+    write(entry, oldDocument);
+    git('add', 'nx.json', 'previous');
+    git('commit', '-qm', 'Register the contract at its original location');
+    compare.mockImplementation(({ baseline }) => {
+      expect(readFileSync(baseline, 'utf8')).toBe(oldDocument);
+      return { status: 'pass', changes: [], stderr: '' };
+    });
+
+    expect(
+      await breaking(
+        {
+          against: 'HEAD',
+          format: 'json',
+          reportFile: 'report.json',
+        },
+        context(),
+      ),
+    ).toEqual({ success: true });
+    expect(read('report.json')).toMatchObject({
+      baseline: { kind: 'git', entry },
+      result: 'pass',
+    });
+  });
+
+  it('compares a renamed contract against its predecessor even with skip-new enabled', async () => {
+    git('init', '-q');
+    registerCore();
+    installFixtureRedocly();
+    const entry = 'old-contract/spec.json';
+    declareContract('old-contract', 'auth-v1', 'spec.json');
+    write(entry, oldDocument);
+    git('add', 'nx.json', 'old-contract');
+    git('commit', '-qm', 'Record the pre-rename contract');
+    compare.mockImplementation(({ baseline, revision }) => {
+      expect(readFileSync(baseline, 'utf8')).toBe(oldDocument);
+      expect(readFileSync(revision, 'utf8')).toBe(newDocument);
+      return {
+        status: 'breaking',
+        changes: [
+          {
+            id: 'new-required-request-property',
+            level: 3,
+            text: 'serviceAccountName became required',
+          },
+        ],
+        stderr: '',
+      };
+    });
+
+    expect(
+      await breaking(
+        {
+          against: 'HEAD',
+          onMissingBaseline: 'skip-new',
+          format: 'json',
+          reportFile: 'report.json',
+        },
+        context(undefined, { renames: { 'auth-v1': name } }),
+      ),
+    ).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      baseline: { kind: 'git', entry },
+      result: 'breaking',
+      changes: [{ rule: 'new-required-request-property' }],
+    });
+  });
+
   it('resolves each invocation against the current Git ref and honors CLI source precedence', async () => {
     git('init', '-q');
     installFixtureRedocly();
+    registerCore();
+    declareContract(projectRoot, name);
     const entry = projectRoot + '/openapi.json';
     write(entry, oldDocument);
     const old = commit();
