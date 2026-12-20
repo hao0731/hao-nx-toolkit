@@ -13,11 +13,13 @@ export function codegenInputs(
   settings: { config: string; templateFiles: string[] },
   bundleInput: { dependentTasksOutputFiles: string },
 ): NonNullable<TargetConfiguration['inputs']> {
+  const escape = (path: string) => path.replace(/[[\]{}]/g, '[$&]');
   return [
     '{projectRoot}/openapi-go.json',
-    ...[settings.config, ...new Set(settings.templateFiles)].map(
-      (path) =>
-        `{projectRoot}/${posix.relative(root, path).replace(/[[\]{}]/g, '[$&]')}`,
+    `{projectRoot}/${escape(posix.relative(root, settings.config))}`,
+    ...Array.from(
+      new Set(settings.templateFiles),
+      (path) => `{workspaceRoot}/${escape(path)}`,
     ),
     bundleInput,
     {

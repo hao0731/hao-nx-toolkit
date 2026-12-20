@@ -48,7 +48,26 @@ pnpm nx g @hao-nx-toolkit/openapi-go:connect --consumer=sidecar \
 
 ## Configure generation
 
-The generated `openapi-go.json` contains the `contract` project name, project-relative `config` path (`oapi-codegen.yaml`), project-relative `outputDirectory`, and `generatedMode`. Edit generator settings in the native YAML. Its `output` must name a Go file in the dedicated output directory. Local user templates are tracked as inputs. Keep the output outside nested projects and other generated directories.
+The generated `openapi-go.json` contains the `contract` project name, project-relative `config` path (`oapi-codegen.yaml`), project-relative `outputDirectory`, and `generatedMode`. Edit generator settings in the native YAML. Its `output` must name a Go file in the dedicated output directory. Keep the output outside nested projects and other generated directories. The package ships the manifest schema at `dist/config/openapi-go.schema.json`.
+
+```json
+{
+  "contract": "auth-api",
+  "config": "oapi-codegen.yaml",
+  "outputDirectory": "generated",
+  "generatedMode": "committed"
+}
+```
+
+Paths in `output-options.user-templates` are relative to the generated project. For shared templates, add the owning project to the generated project's `implicitDependencies` and use the relative file path. For example, a project at `libs/auth-server` can declare `"implicitDependencies": ["go-templates"]` in its Nx project configuration and use this native setting.
+
+```yaml
+output-options:
+  user-templates:
+    imports.tmpl: ../go-templates/imports.tmpl
+```
+
+Keep template files visible to Nx. A change selects the generators that declare the shared project as a dependency and invalidates their codegen cache entries.
 
 Set `codegenTargetName` and `checkGeneratedTargetName` in the adapter's `nx.json` plugin options to customize the target names. They default to `codegen` and `check-generated`. The adapter follows Core's configured bundle target and bundle directory.
 

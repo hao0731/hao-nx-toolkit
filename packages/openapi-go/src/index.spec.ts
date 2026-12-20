@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -200,7 +206,9 @@ it('hashes an explicitly configured template outside the conventional templates 
     );
     const [[, { projects }]] = await infer(root);
     const target = projects?.[projectRoot].targets?.codegen;
-    expect(target?.inputs).toContain('{projectRoot}/custom template.tmpl');
+    expect(target?.inputs).toContain(
+      '{workspaceRoot}/libs/client/custom template.tmpl',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -254,6 +262,110 @@ it('validates a stale contract name even when Nx reuses the manifest file edge',
     await expect(createDependencies(undefined, context)).rejects.toThrow(
       /openapi-go\.json.*auth-api.*does not exist/,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const sharedTemplate = 'libs/go-templates/imports [shared].tmpl';
+
+function useSharedTemplate(
+  root: string,
+  path = '../go-templates/imports [shared].tmpl',
+) {
+  mkdirSync(join(root, 'libs/go-templates'));
+  writeFileSync(join(root, sharedTemplate), '// Shared imports');
+  writeFileSync(
+    join(root, projectRoot, 'oapi-codegen.yaml'),
+    [
+      'package: client',
+      'output: generated/client.gen.go',
+      'output-options:',
+      '  user-templates:',
+      `    imports.tmpl: '${path}'`,
+    ].join('\n'),
+  );
+}
+
+it('hashes a sibling project template with a workspace-relative fileset', async () => {
+  const root = fixture();
+  try {
+    useSharedTemplate(root);
+    const [[, { projects }]] = await infer(root);
+    const target = projects?.[projectRoot].targets?.codegen;
+    expect(target?.inputs).toContain(
+      '{workspaceRoot}/libs/go-templates/imports [[]shared[]].tmpl',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('requires an explicit dependency on the Nx project that tracks the shared template', async () => {
+  const root = fixture();
+  try {
+    useSharedTemplate(root);
+    const context = await dependencyContext(root);
+    const projects = {
+      ...context.projects,
+      client: {
+        ...context.projects.client,
+        implicitDependencies: ['go-templates'],
+      },
+      'go-templates': { root: 'libs/go-templates' },
+    };
+    const fileMap = {
+      ...context.fileMap,
+      projectFileMap: {
+        ...context.fileMap.projectFileMap,
+        'go-templates': [{ file: sharedTemplate, hash: 'fixture-template' }],
+      },
+    };
+    await expect(
+      createDependencies(undefined, { ...context, projects, fileMap }),
+    ).resolves.toEqual([
+      {
+        source: 'client',
+        sourceFile: manifest,
+        target: 'auth-api',
+        type: 'static',
+      },
+    ]);
+    projects.client.implicitDependencies = [];
+    await expect(
+      createDependencies(undefined, { ...context, projects, fileMap }),
+    ).rejects.toThrow(/go-templates.*implicitDependencies.*client/);
+
+    projects.client.implicitDependencies = ['go-templates'];
+    fileMap.projectFileMap['go-templates'] = [];
+    await expect(
+      createDependencies(undefined, { ...context, projects, fileMap }),
+    ).rejects.toThrow(/template.*Nx file map.*ignore/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects a template path that leaves the workspace', async () => {
+  const root = fixture();
+  try {
+    useSharedTemplate(root, '../../../outside.tmpl');
+    await expect(infer(root)).rejects.toThrow(/inside the workspace/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects shared templates reached via a symbolic link', async () => {
+  const root = fixture();
+  try {
+    useSharedTemplate(root, '../linked-templates/imports [shared].tmpl');
+    symlinkSync(
+      join(root, 'libs/go-templates'),
+      join(root, 'libs/linked-templates'),
+      'junction',
+    );
+    await expect(infer(root)).rejects.toThrow(/symbolic link/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

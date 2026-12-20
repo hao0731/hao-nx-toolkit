@@ -43,7 +43,7 @@ function assertNoSymlinks(
     current = join(current, folder);
     if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
       throw new Error(
-        `${label} "${path}" traverses symbolic link "${current}". Choose a dedicated output path.`,
+        `${label} "${path}" traverses symbolic link "${current}". Choose a path without symbolic links.`,
       );
     }
   }
@@ -84,6 +84,27 @@ export function assertOutputOwnership(
     );
     if (isWithin(outputDirectory, owned)) throw overlaps();
   }
+}
+
+function resolveTemplatePath(
+  value: unknown,
+  projectRoot: string,
+  label: string,
+) {
+  const pathLabel = `${label} local path`;
+  if (typeof value !== 'string') {
+    return normalizeRelativePath(value, pathLabel);
+  }
+  let directory = projectRoot;
+  let file = value.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+  while (file.startsWith('../')) {
+    if (directory === '.') {
+      throw new Error(`${label} must reference a file inside the workspace.`);
+    }
+    directory = posix.dirname(directory);
+    file = file.slice(3).replace(/^(?:\.\/)+/, '');
+  }
+  return posix.join(directory, normalizeRelativePath(file, pathLabel));
 }
 
 export function readGeneratedProject(
@@ -200,20 +221,20 @@ export function readGeneratedProject(
       const label = `"${config}" template "${name}"`;
       if (typeof value === 'string' && value.includes('\n'))
         return [name, value];
-      const local = normalizeRelativePath(value, `${label} local path`);
-      if (isWithin(local, manifest.outputDirectory)) {
+      const path = resolveTemplatePath(value, projectRoot, label);
+      if (isWithin(path, outputDirectory)) {
         throw new Error(
           `${label} must be a local file outside the Go output directory.`,
         );
       }
-      const absolute = resolveWorkspacePath(projectDirectory, local, label);
-      assertNoSymlinks(projectDirectory, local, label);
+      assertNoSymlinks(workspaceRoot, path, label);
+      const absolute = resolveWorkspacePath(workspaceRoot, path, label);
       if (!lstatSync(absolute, { throwIfNoEntry: false })?.isFile()) {
         throw new Error(
-          `${label} does not exist as a local file at "${local}".`,
+          `${label} does not exist as a local file at "${path}".`,
         );
       }
-      templateFiles.push(posix.join(projectRoot, local));
+      templateFiles.push(path);
       return [name, absolute];
     });
     nativeConfig['output-options'] = {

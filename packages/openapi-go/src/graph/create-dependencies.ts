@@ -43,6 +43,11 @@ export const createDependencies: CreateDependencies = async (
     root,
   }));
 
+  const fileOwners = new Map<string, string>();
+  for (const [owner, files] of Object.entries(fileMap.projectFileMap)) {
+    for (const { file } of files) fileOwners.set(file, owner);
+  }
+
   const graph: ProjectGraph = {
     nodes: Object.fromEntries(
       Object.entries(projects).map(([name, data]) => [
@@ -54,14 +59,27 @@ export const createDependencies: CreateDependencies = async (
   };
   for (const { source, project, marker } of generated) {
     const settings = readGeneratedProject(workspaceRoot, project.root);
-    const tracked = new Set(
-      (fileMap.projectFileMap[source] ?? []).map(({ file }) => file),
-    );
-    for (const file of [marker, settings.config, ...settings.templateFiles]) {
-      if (!tracked.has(file)) {
+    for (const file of [marker, settings.config]) {
+      if (fileOwners.get(file) !== source) {
         throw new Error(
           `"${file}" is missing from the Nx file map for "${source}". Track it in the generated project and remove rules that ignore it.`,
         );
+      }
+    }
+    for (const file of settings.templateFiles) {
+      const owner = fileOwners.get(file);
+      if (!owner) {
+        throw new Error(
+          `"${settings.config}" template "${file}" must belong to a project in the Nx file map. Track it in a project and remove rules that ignore it.`,
+        );
+      }
+      if (owner !== source) {
+        const declared = project.implicitDependencies ?? [];
+        if (!declared.includes(owner) || declared.includes(`!${owner}`)) {
+          throw new Error(
+            `"${settings.config}" template "${file}" belongs to project "${owner}". Add "${owner}" to the implicitDependencies of "${source}".`,
+          );
+        }
       }
     }
     const target = settings.manifest.contract;

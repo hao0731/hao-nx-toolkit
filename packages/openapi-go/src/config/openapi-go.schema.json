@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OpenAPI Go project manifest",
+  "description": "Settings in openapi-go.json beside the generated project's Nx configuration.",
+  "type": "object",
+  "required": ["contract", "config", "outputDirectory", "generatedMode"],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Name of the Nx project bundling the OpenAPI contract."
+    },
+    "config": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/projectPath"
+        }
+      ],
+      "description": "Path to the native oapi-codegen configuration, relative to the generated project."
+    },
+    "outputDirectory": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/projectPath"
+        }
+      ],
+      "description": "Exclusive directory for generated Go files, relative to the generated project."
+    },
+    "generatedMode": {
+      "enum": ["committed", "ephemeral"],
+      "description": "Whether to commit and check generated output or regenerate it at build time."
+    }
+  },
+  "definitions": {
+    "projectPath": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "\\S"
+        },
+        {
+          "pattern": "^(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[^<>:\"|?*\\u0000-\\u001f]+$"
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "contract": "auth-api",
+      "config": "oapi-codegen.yaml",
+      "outputDirectory": "generated",
+      "generatedMode": "committed"
+    }
+  ]
+}
