@@ -52,6 +52,49 @@ function includesConvention(
   );
 }
 
+export function sourceInputs(additional: string[], source: string) {
+  return [
+    '{projectRoot}/**/*',
+    '^{projectRoot}/**/*',
+    '{workspaceRoot}/package.json',
+    '{workspaceRoot}/pnpm-lock.yaml',
+    '{workspaceRoot}/package-lock.json',
+    '{workspaceRoot}/npm-shrinkwrap.json',
+    '{workspaceRoot}/yarn.lock',
+    '{workspaceRoot}/bun.lock',
+    '{workspaceRoot}/bun.lockb',
+    ...new Set(
+      additional.map((input) => {
+        const path = input.replaceAll('\\', '/');
+        const relative = path.replace(
+          /^\{(?:workspaceRoot|projectRoot)\}\//,
+          '',
+        );
+        if (
+          !relative ||
+          /^[!^/]/.test(relative) ||
+          relative.includes(':') ||
+          relative.split('/').includes('..')
+        ) {
+          throw new Error(
+            `${source} metadata.openapi.additionalInputs must contain positive filesets inside the workspace: "${input}".`,
+          );
+        }
+        return path === relative ? `{projectRoot}/${path}` : path;
+      }),
+    ),
+    { externalDependencies: ['@redocly/cli', corePlugin] },
+    { runtime: 'node -p "process.version + process.platform + process.arch"' },
+    { env: 'NODE_OPTIONS' },
+    { env: 'NODE_PATH' },
+    { env: 'FORCE_COLOR' },
+    { env: 'NO_COLOR' },
+    { env: 'LANG' },
+    { env: 'LC_ALL' },
+    { env: 'TZ' },
+  ];
+}
+
 function assertTargetCompatible(
   project: Partial<ProjectConfiguration>,
   name: string,
@@ -156,6 +199,7 @@ export const createNodesV2: CreateNodesV2 = [
           bundle.output,
           `${source} bundle output`,
         );
+        const inputs = sourceInputs(openapi.additionalInputs, source);
         const scriptNames =
           manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
         const packageTargets = {
@@ -214,11 +258,13 @@ export const createNodesV2: CreateNodesV2 = [
                     [options.lintTargetName]: {
                       executor: lintExecutor,
                       cache: true,
+                      inputs,
                       outputs: [],
                     },
                     [bundle.target]: {
                       executor: openApiBundleExecutor,
                       cache: true,
+                      inputs,
                       dependsOn: [options.lintTargetName],
                       outputs: [`{workspaceRoot}/${bundle.output}`],
                     },

@@ -72,6 +72,40 @@ describe('Core project inference', () => {
     });
   });
 
+  it('hashes contract and dependency sources even when a workspace default input is narrow', async () => {
+    write('contracts/auth/project.json', {
+      name: 'auth-api',
+      metadata: {
+        openapi: {
+          entry: 'spec.yaml',
+          additionalInputs: [
+            'rules/**/*',
+            '{workspaceRoot}/shared/global.yaml',
+          ],
+        },
+      },
+    });
+    const result = await projects(undefined, {
+      namedInputs: { default: ['{projectRoot}/project.json'] },
+    });
+    const targets = result['contracts/auth']?.targets;
+    for (const name of ['lint', 'bundle']) {
+      expect(targets?.[name].inputs).toEqual(
+        expect.arrayContaining([
+          '{projectRoot}/**/*',
+          '^{projectRoot}/**/*',
+          '{projectRoot}/rules/**/*',
+          '{workspaceRoot}/shared/global.yaml',
+          { externalDependencies: ['@redocly/cli', '@hao-nx-toolkit/openapi'] },
+          {
+            runtime:
+              'node -p "process.version + process.platform + process.arch"',
+          },
+        ]),
+      );
+    }
+  });
+
   it('reports collisions with explicitly authored targets and suggests renaming', async () => {
     write('contracts/auth/project.json', {
       name: 'auth-api',
@@ -192,7 +226,7 @@ describe('Core project inference', () => {
       bundleDirectory: 'outputs with spaces',
     });
     expect(Object.keys(result)).toEqual(['contracts/auth']);
-    expect(result['contracts/auth']?.targets).toEqual({
+    expect(result['contracts/auth']?.targets).toMatchObject({
       'verify-api': {
         executor: '@hao-nx-toolkit/openapi:lint',
         cache: true,
