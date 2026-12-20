@@ -1,7 +1,9 @@
-import { lstatSync, readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import type { ProjectGraph } from '@nx/devkit';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, posix, sep } from 'node:path';
 import {
   normalizeRelativePath,
+  resolveOpenApiContract,
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
 import { parse } from 'yaml';
@@ -83,6 +85,53 @@ export function assertOutputOwnership(
       ),
     );
     if (isWithin(outputDirectory, owned)) throw overlaps();
+  }
+}
+
+// Resolve aliases in existing ancestors even when the bundle is not built yet.
+function canonicalLocation(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path)
+      throw error;
+    return join(canonicalLocation(parent), basename(path));
+  }
+}
+
+export function assertNoBundleOutputOverlap(
+  workspaceRoot: string,
+  outputDirectory: string,
+  graph: ProjectGraph,
+): void {
+  const generated = canonicalLocation(
+    join(workspaceRoot, outputDirectory),
+  ).toLowerCase();
+  for (const [name, { data }] of Object.entries(graph.nodes)) {
+    if (
+      !Object.values(data.targets ?? {}).some(
+        ({ executor }) => executor === '@hao-nx-toolkit/openapi:bundle',
+      )
+    )
+      continue;
+
+    const {
+      bundle: { target, output },
+    } = resolveOpenApiContract(graph, name);
+    const task = `${name}:${target}`;
+    const bundle = canonicalLocation(
+      resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`),
+    ).toLowerCase();
+    if (
+      bundle === generated ||
+      bundle.startsWith(generated + sep) ||
+      generated.startsWith(bundle + sep)
+    ) {
+      throw new Error(
+        `Go output directory "${outputDirectory}" overlaps the contract bundle "${output}" for "${task}". Choose a separate Go output directory or bundle output path.`,
+      );
+    }
   }
 }
 

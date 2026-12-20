@@ -35,6 +35,7 @@ export const createDependencies: CreateDependencies = async (
   const { resolveOpenApiContract, createBundleDependency, createBundleInput } =
     getCoreDevkit();
   const {
+    assertNoBundleOutputOverlap,
     assertOutputOwnership,
     assertNoOutputSymlinks,
     readGeneratedProject,
@@ -103,16 +104,7 @@ export const createDependencies: CreateDependencies = async (
       projectRoots,
     );
     assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
-    const bundleOutput = contract.bundle.output.toLowerCase();
-    const outputDirectory = settings.outputDirectory.toLowerCase();
-    if (
-      bundleOutput === outputDirectory ||
-      bundleOutput.startsWith(outputDirectory + '/')
-    ) {
-      throw new Error(
-        `"${marker}" outputDirectory overlaps the contract bundle "${contract.bundle.output}". Choose a separate directory.`,
-      );
-    }
+    assertNoBundleOutputOverlap(workspaceRoot, settings.outputDirectory, graph);
 
     const bundleDependency = createBundleDependency(contract);
     const codegen = requireBundleTarget(

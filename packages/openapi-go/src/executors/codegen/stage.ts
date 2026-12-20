@@ -7,8 +7,9 @@ import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { join, relative } from 'node:path';
 import {
+  assertNoBundleOutputOverlap,
   assertNoOutputSymlinks,
   assertOutputOwnership,
   readGeneratedProject,
@@ -113,20 +114,11 @@ export async function withStagedGeneration<T>(
     settings.outputFile,
     'Go output file',
   );
-  const bundleRelativeToOutput = relative(
-    outputDirectory.toLowerCase(),
-    bundle.toLowerCase(),
+  assertNoBundleOutputOverlap(
+    context.root,
+    settings.outputDirectory,
+    context.projectGraph,
   );
-  if (
-    !bundleRelativeToOutput ||
-    (!isAbsolute(bundleRelativeToOutput) &&
-      bundleRelativeToOutput !== '..' &&
-      !bundleRelativeToOutput.startsWith('..' + sep))
-  ) {
-    throw new Error(
-      `Go output directory "${settings.outputDirectory}" overlaps the contract bundle "${contract.bundle.output}".`,
-    );
-  }
   await validateBundle(bundle, contract.name, contract.bundle.target);
   const relativeFile = relative(outputDirectory, outputFile);
   const tool = resolveOapiCodegen({

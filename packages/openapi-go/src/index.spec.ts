@@ -202,6 +202,36 @@ it('attaches the manifest dependency to the generated project for affected selec
   }
 });
 
+it.each(['libs/client/generated/openapi.yaml', 'libs/client'])(
+  'rejects another contract bundle overlapping Go output at %s',
+  async (bundle) => {
+    const root = fixture();
+    try {
+      const context = await dependencyContext(root);
+      await expect(
+        createDependencies(undefined, {
+          ...context,
+          projects: {
+            ...context.projects,
+            audit: {
+              root: 'contracts/audit',
+              metadata: { openapi: { entry: 'openapi.yaml' } },
+              targets: {
+                assemble: {
+                  executor: '@hao-nx-toolkit/openapi:bundle',
+                  outputs: ['{workspaceRoot}/' + bundle],
+                },
+              },
+            },
+          },
+        }),
+      ).rejects.toThrow(/libs\/client\/generated.*overlaps.*audit:assemble/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it('rejects native configuration that exists but is ignored by Nx', async () => {
   const root = fixture();
   try {
