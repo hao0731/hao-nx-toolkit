@@ -168,6 +168,25 @@ export async function scaffoldGeneratedProject(
     validateLocation(tree, file, file);
   }
 
+  const ignorePath = `${root}/.gitignore`;
+  const applyIgnore = () => {
+    if (generatedMode !== 'ephemeral') return;
+    const current = tree.read(ignorePath, 'utf8') ?? '';
+    const rule = `/${outputDirectory.replace(/[[\]]/g, '\\$&')}/`;
+    if (current.split(/\r?\n/).includes(rule)) return;
+    const newline = current.includes('\r\n') ? '\r\n' : '\n';
+    const separator = current && !current.endsWith('\n') ? newline : '';
+    tree.write(ignorePath, current + separator + rule + newline);
+  };
+  if (generatedMode === 'ephemeral') {
+    validateLocation(tree, ignorePath, ignorePath);
+    if (tree.children(ignorePath).length > 0) {
+      throw new Error(
+        `"${ignorePath}" must be a file to ignore ephemeral output.`,
+      );
+    }
+  }
+
   const projects = getProjects(tree);
   const existing = projects.get(name);
   if (existing) {
@@ -189,6 +208,7 @@ export async function scaffoldGeneratedProject(
       parse(tree.read(path, 'utf-8') ?? ''),
     );
     const applyConnection = await connect();
+    applyIgnore();
     applyConnection?.();
     return;
   }
@@ -220,6 +240,7 @@ export async function scaffoldGeneratedProject(
   addProjectConfiguration(tree, name, { root, projectType: 'library', tags });
   writeJson(tree, manifestPath, manifest);
   tree.write(configPath, stringify(native));
+  applyIgnore();
   applyConnection?.();
 }
 

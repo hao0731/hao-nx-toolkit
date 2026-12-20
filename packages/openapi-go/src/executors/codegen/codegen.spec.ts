@@ -1,4 +1,5 @@
 import type { ExecutorContext, ProjectConfiguration } from '@nx/devkit';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import codegen from './codegen';
+import checkGenerated from '../check-generated/check-generated';
 
 // Windows cannot execute the fake CLI with its Unix shebang. Use the same
 // Node fixture via an explicit interpreter there.
@@ -107,7 +109,7 @@ describe('Go codegen executor', () => {
       projectName: 'auth-server',
       targetName: 'generate-go',
       isVerbose: false,
-      nxJsonConfiguration: {},
+      nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi-go'] },
       projectsConfigurations: { version: 2, projects },
       projectGraph: {
         dependencies: {},
@@ -280,5 +282,131 @@ describe('Go codegen executor', () => {
       'package manual\n',
     );
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('accepts byte-identical committed generated output without writing it', async () => {
+    const file = join(output, 'server.gen.go');
+    write(file, generated);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: true,
+    });
+    expect(readFileSync(file, 'utf8')).toBe(generated);
+    expect(readdirSync(output)).toEqual(['server.gen.go']);
+  });
+
+  it('reports a missing expected file with the configured repair target without creating the output directory', async () => {
+    context.nxJsonConfiguration.plugins = [
+      {
+        plugin: '@hao-nx-toolkit/openapi-go',
+        options: { codegenTargetName: 'generate-go' },
+      },
+    ];
+    const errors = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: false,
+    });
+    expect(errors.mock.calls.flat().join('\n')).toMatch(
+      /Missing: "server.gen.go"[\s\S]*nx run auth-server:generate-go/,
+    );
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it('reports an extra nested file without rewriting either generated file', async () => {
+    context.nxJsonConfiguration.plugins = ['@hao-nx-toolkit/openapi-go'];
+    const errors = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const current = join(output, 'server.gen.go');
+    const extra = join(output, 'old/nested.go');
+    write(current, generated);
+    write(extra, previous);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: false,
+    });
+    expect(errors.mock.calls.flat().join('\n')).toContain(
+      'Unexpected: "old/nested.go"',
+    );
+    expect(readFileSync(current, 'utf8')).toBe(generated);
+    expect(readFileSync(extra, 'utf8')).toBe(previous);
+    expect(readdirSync(output).sort()).toEqual(['old', 'server.gen.go']);
+  });
+
+  it('reports a matching file omitted from the Git index and accepts it once tracked', async () => {
+    context.nxJsonConfiguration.plugins = ['@hao-nx-toolkit/openapi-go'];
+    const errors = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    const file = join(output, 'server.gen.go');
+    write(file, generated);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: false,
+    });
+    expect(errors.mock.calls.flat().join('\n')).toContain(
+      'Untracked: "server.gen.go"',
+    );
+    expect(readFileSync(file, 'utf8')).toBe(generated);
+    expect(
+      execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }),
+    ).toBe('');
+    execFileSync('git', ['add', '--', file], { cwd: root });
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: true,
+    });
+    expect(readFileSync(file, 'utf8')).toBe(generated);
+  });
+
+  it('uses the binary configured for the matching custom codegen configuration', async () => {
+    context.nxJsonConfiguration.plugins = [
+      {
+        plugin: '@hao-nx-toolkit/openapi-go',
+        options: {
+          codegenTargetName: 'generate-go',
+          checkGeneratedTargetName: 'verify-go',
+        },
+      },
+    ];
+    context.targetName = 'verify-go';
+    context.configurationName = 'ci';
+    context.projectGraph.nodes['auth-server'].data.targets = {
+      'generate-go': {
+        executor: '@hao-nx-toolkit/openapi-go:codegen',
+        options: { binary: join(root, 'nonexistent default binary') },
+        configurations: { ci: { binary } },
+      },
+    };
+    write(join(output, 'server.gen.go'), generated);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(checkGenerated({}, context)).resolves.toEqual({
+      success: true,
+    });
+  });
+
+  it('reports a handwritten change without changing the output bytes', async () => {
+    const errors = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const current = join(output, 'server.gen.go');
+    const modified = generated + '// intentionally edited\n';
+    write(current, modified);
+    tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: false,
+    });
+    expect(errors.mock.calls.flat().join('\n')).toContain(
+      'Modified: "server.gen.go"',
+    );
+    expect(readFileSync(current, 'utf8')).toBe(modified);
   });
 });

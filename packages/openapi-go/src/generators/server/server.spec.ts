@@ -94,6 +94,27 @@ describe('OpenAPI Go server generator', () => {
     });
   });
 
+  it('ignores only the configured ephemeral output directory and preserves existing rules', async () => {
+    const tree = workspace();
+    const ignore = `${root}/.gitignore`;
+    tree.write(ignore, '/local.env');
+    const options = {
+      contract: 'auth-api',
+      outputDirectory: 'nested/generated [Go]',
+      generatedMode: 'ephemeral' as const,
+    };
+
+    await serverGenerator(tree, options);
+    expect(tree.read(ignore, 'utf8')).toBe(
+      '/local.env\n/nested/generated \\[Go\\]/\n',
+    );
+    const changes = tree.listChanges();
+    await serverGenerator(tree, options);
+    expect(tree.listChanges()).toEqual(changes);
+    expect(tree.isFile(`${root}/openapi-go.json`)).toBe(true);
+    expect(tree.isFile(`${root}/oapi-codegen.yaml`)).toBe(true);
+  });
+
   it('rejects a missing or unregistered contract without changing the workspace', async () => {
     const tree = workspace();
     addProjectConfiguration(tree, 'app', { root: 'apps/app' });
