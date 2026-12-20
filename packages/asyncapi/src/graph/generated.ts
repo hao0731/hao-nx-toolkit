@@ -6,9 +6,10 @@ import {
 } from '@nx/devkit';
 import { posix } from 'node:path';
 import { workspacePath } from '../config/files';
+import { templateInputs } from '../config/template';
 import {
   codegenManifest,
-  parseModelConfiguration,
+  parseGeneratedConfiguration,
   projectOutput,
 } from '../config/generated';
 import {
@@ -27,11 +28,20 @@ export function generatedTarget(
   options: ResolvedAsyncApiPluginOptions,
   file: string,
 ) {
-  const config = parseModelConfiguration(
+  const config = parseGeneratedConfiguration(
     readJsonFile(workspacePath(workspace, 'codegen manifest', file)),
   );
   const output = projectOutput(root, config);
   workspacePath(workspace, 'model output', output);
+  const template =
+    config.mode === 'template'
+      ? templateInputs(workspace, config.template)
+      : undefined;
+  if (config.mode === 'template' && overlaps(output, config.template)) {
+    throw new Error(
+      'AsyncAPI template and generated output must use separate directories.',
+    );
+  }
   const bundle = resolveAsyncApiBundle(config.contract, options);
   const target: TargetConfiguration = {
     executor: asyncapiPlugin + ':codegen',
@@ -50,9 +60,20 @@ export function generatedTarget(
         'bun.lockb',
       ].map((p) => '{workspaceRoot}/' + p),
       createBundleInput({ bundle }),
-      { externalDependencies: [asyncapiPlugin, '@asyncapi/modelina'] },
       {
-        runtime: 'node -p "process.version + process.platform + process.arch"',
+        externalDependencies: [
+          asyncapiPlugin,
+          ...(template
+            ? Object.keys(template.dependencies)
+            : ['@asyncapi/modelina']),
+        ],
+      },
+      ...(config.mode === 'template'
+        ? ['{workspaceRoot}/' + config.template + '/**/*']
+        : []),
+      {
+        runtime:
+          'node --no-warnings -p "process.version + process.platform + process.arch"',
       },
       ...['NODE_OPTIONS', 'NODE_PATH', 'LANG', 'LC_ALL', 'TZ'].map((env) => ({
         env,

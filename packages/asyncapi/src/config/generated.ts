@@ -4,13 +4,63 @@ import { projectName, relativePath } from '../generators/paths';
 export const codegenManifest = 'asyncapi.codegen.json';
 export const generatedSchema = '@hao-nx-toolkit/asyncapi/codegen.schema.json';
 
-export interface ModelConfiguration {
+interface GeneratedOutput {
   contract: string;
+  outputDirectory: string;
+  generatedMode: 'committed' | 'ephemeral';
+}
+
+export interface ModelConfiguration extends GeneratedOutput {
   mode: 'models';
   language: 'go' | 'java';
   package: string;
-  outputDirectory: string;
-  generatedMode: 'committed' | 'ephemeral';
+}
+
+export interface TemplateConfiguration extends GeneratedOutput {
+  mode: 'template';
+  template: string;
+  parameters: Record<string, string>;
+  modelProject?: string;
+}
+
+export type GeneratedConfiguration = ModelConfiguration | TemplateConfiguration;
+
+export function parseGeneratedConfiguration(
+  input: unknown,
+): GeneratedConfiguration {
+  const value = input as Partial<TemplateConfiguration> | undefined;
+  if (value?.mode !== 'template') return parseModelConfiguration(input);
+  if (typeof value.template !== 'string')
+    throw new Error('Expected a local AsyncAPI template directory.');
+  const template = relativePath(value.template, 'template');
+  if (
+    template
+      .split('/')
+      .some((part) => part === 'node_modules' || part === '.git') ||
+    /[?*{}[\]]/.test(template)
+  ) {
+    throw new Error('Choose a literal workspace template directory.');
+  }
+  const parameters = value.parameters ?? {};
+  if (
+    !parameters ||
+    typeof parameters !== 'object' ||
+    Array.isArray(parameters) ||
+    Object.values(parameters).some((item) => typeof item !== 'string')
+  ) {
+    throw new Error(
+      'AsyncAPI template parameters must be an object with string values.',
+    );
+  }
+  return {
+    ...parseOutput(value),
+    mode: 'template',
+    template,
+    parameters,
+    ...(value.modelProject !== undefined && {
+      modelProject: projectName(value.modelProject),
+    }),
+  };
 }
 
 export function parseModelConfiguration(input: unknown): ModelConfiguration {
@@ -18,7 +68,7 @@ export function parseModelConfiguration(input: unknown): ModelConfiguration {
     throw new Error('Expected an AsyncAPI codegen configuration object.');
   }
   const value = input as Partial<ModelConfiguration>;
-  const { language, generatedMode = 'committed' } = value;
+  const { language } = value;
   if (value.mode !== 'models' || (language !== 'java' && language !== 'go')) {
     throw new Error(
       'AsyncAPI models require mode "models" and language "go" or "java".',
@@ -39,6 +89,16 @@ export function parseModelConfiguration(input: unknown): ModelConfiguration {
   ) {
     throw new Error('Choose a valid package name for ' + language + '.');
   }
+  return {
+    ...parseOutput(value),
+    mode: 'models',
+    language,
+    package: value.package,
+  };
+}
+
+function parseOutput(value: Partial<GeneratedOutput>): GeneratedOutput {
+  const { generatedMode = 'committed' } = value;
   if (generatedMode !== 'committed' && generatedMode !== 'ephemeral') {
     throw new Error('generatedMode must be committed or ephemeral.');
   }
@@ -62,9 +122,6 @@ export function parseModelConfiguration(input: unknown): ModelConfiguration {
   }
   return {
     contract: projectName(value.contract ?? ''),
-    mode: 'models',
-    language,
-    package: value.package,
     outputDirectory,
     generatedMode,
   };
@@ -72,7 +129,7 @@ export function parseModelConfiguration(input: unknown): ModelConfiguration {
 
 export function projectOutput(
   root: string,
-  config: Pick<ModelConfiguration, 'outputDirectory'>,
+  config: Pick<GeneratedOutput, 'outputDirectory'>,
 ) {
   if (root === '.')
     throw new Error('Create the generated project below the workspace root.');

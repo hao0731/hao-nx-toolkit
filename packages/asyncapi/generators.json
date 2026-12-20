@@ -24,6 +24,11 @@
       "factory": "./dist/generators/models/models",
       "schema": "./dist/generators/models/schema.json",
       "description": "Create an AsyncAPI Go or Java models project."
+    },
+    "template": {
+      "factory": "./dist/generators/template/template",
+      "schema": "./dist/generators/template/schema.json",
+      "description": "Create an AsyncAPI project using a local template."
     }
   }
 }

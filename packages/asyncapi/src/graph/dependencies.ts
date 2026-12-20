@@ -2,11 +2,16 @@ import {
   DependencyType,
   type CreateDependencies,
   type ProjectConfiguration,
+  readJsonFile,
 } from '@nx/devkit';
 import { posix } from 'node:path';
-import { codegenManifest } from '../config/generated';
+import { templateInputs } from '../config/template';
+import {
+  codegenManifest,
+  parseGeneratedConfiguration,
+} from '../config/generated';
 import { checkGeneratedTarget, generatedTarget, overlaps } from './generated';
-import { discoverInputs } from '../config/files';
+import { discoverInputs, workspacePath } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit';
@@ -165,6 +170,59 @@ export const createDependencies: CreateDependencies = (
       );
     }
     generated.add(output);
+    if (config.mode === 'template') {
+      const ownersOfTemplate = new Set(
+        templateInputs(workspaceRoot, config.template).files.map((file) =>
+          owners.get(file),
+        ),
+      );
+      for (const owner of ownersOfTemplate) {
+        if (
+          owner &&
+          owner !== name &&
+          owner !== config.contract &&
+          owner !== config.modelProject
+        ) {
+          dependencies.push({
+            source: name,
+            target: owner,
+            type: DependencyType.implicit as const,
+          });
+        }
+      }
+      if (config.modelProject) {
+        const modelProject = projects[config.modelProject];
+        if (!modelProject || config.modelProject === name) {
+          throw new Error(
+            name + ' must refer to a separate AsyncAPI Go models project.',
+          );
+        }
+        const modelConfig = parseGeneratedConfiguration(
+          readJsonFile(
+            workspacePath(
+              workspaceRoot,
+              'model manifest',
+              posix.join(modelProject.root, codegenManifest),
+            ),
+          ),
+        );
+        if (
+          modelConfig.mode !== 'models' ||
+          modelConfig.language !== 'go' ||
+          modelConfig.contract !== config.contract
+        ) {
+          throw new Error(
+            name +
+              ' modelProject must generate Go models from the same contract.',
+          );
+        }
+        dependencies.push({
+          source: name,
+          target: config.modelProject,
+          type: DependencyType.implicit as const,
+        });
+      }
+    }
     if (
       filesToProcess?.projectFileMap[name]?.some(
         ({ file }) => file === sourceFile,

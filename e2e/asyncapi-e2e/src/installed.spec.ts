@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -715,7 +716,43 @@ async function verifyModels(
     },
     required: ['orderId', 'reservationId', 'sku', 'quantity', 'items'],
   };
+  document.operations.receiveStatus = {
+    ...document.operations.publishStatus,
+    action: 'receive',
+  };
   await writeFile(source, JSON.stringify(document));
+  const localTemplate = join(workspace, 'tools/ports');
+  await mkdir(localTemplate, { recursive: true });
+  await writeFile(
+    join(localTemplate, 'template.cjs'),
+    "module.exports = () => ({ 'ports.go': 'package ports\\n' });\n",
+  );
+  await writeFile(
+    join(localTemplate, 'parameters.schema.json'),
+    JSON.stringify({
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    }),
+  );
+  const templateArgs = [
+    '--contract=order-events',
+    '--name=sample-ports',
+    '--template=tools/ports',
+  ];
+  await generate('template', ...templateArgs, '--dry-run');
+  const portManifest = join(
+    workspace,
+    'libs/generated/asyncapi/sample-ports/asyncapi.codegen.json',
+  );
+  await expect(access(portManifest)).rejects.toThrow();
+  await generate('template', ...templateArgs);
+  expect(JSON.parse(await readFile(portManifest, 'utf8'))).toMatchObject({
+    mode: 'template',
+    template: 'tools/ports',
+    contract: 'order-events',
+    parameters: {},
+  });
   const goArgs = [
     '--contract=order-events',
     '--name=order-go',
@@ -752,6 +789,10 @@ async function verifyModels(
   );
   const target = (name: string) =>
     nx(['run', name + ':codegen', '--output-style=static']);
+  await target('sample-ports');
+  expect(
+    await readFile(join(dirname(portManifest), 'generated/ports.go'), 'utf8'),
+  ).toContain('package ports');
   await target('order-go');
   await target('order-java');
   const javaRoot = join(workspace, 'libs/generated/asyncapi/order-java');
@@ -789,6 +830,157 @@ async function verifyModels(
   await access(join(javaPackage, 'OrderCreated.java'));
   if (process.env.TOOLKIT_E2E_MODEL_INTEROP === '1') {
     await roundTripModels(workspace, javaPackage, run);
+  }
+  await verifyPorts(
+    workspace,
+    nx,
+    run,
+    async (operations) => {
+      document.operations = operations;
+      await writeFile(source, JSON.stringify(document));
+    },
+    document.operations,
+  );
+}
+
+async function verifyPorts(
+  workspace: string,
+  nx: NxRun,
+  run: FixtureRun,
+  updateOperations: (operations: Record<string, unknown>) => Promise<void>,
+  operations: Record<string, unknown>,
+) {
+  const modelPath =
+    'example.com/contracts/libs/generated/asyncapi/order-go/generated';
+  const templateSource = join(
+    repository,
+    'examples/asyncapi-only/templates/go-ports',
+  );
+  const output = (name: string) =>
+    join(workspace, 'libs/generated/asyncapi', name, 'generated', 'ports.go');
+  const target = (name: string) =>
+    nx(['run', name + ':codegen', '--output-style=static']);
+  const setup = async (role: string) => {
+    await cp(templateSource, join(workspace, 'tools', role), {
+      recursive: true,
+    });
+    const generate = (roleValue: string) =>
+      nx([
+        'generate',
+        '@hao-nx-toolkit/asyncapi:template',
+        '--contract=order-events',
+        '--name=' + role,
+        '--template=tools/' + role,
+        '--modelProject=order-go',
+        '--parameters=' +
+          JSON.stringify({
+            package: role,
+            role: roleValue,
+            modelImport: modelPath,
+          }),
+        '--no-interactive',
+      ]);
+    await expect(generate('unknown')).rejects.toThrow(
+      /Invalid template parameter "role"/,
+    );
+    await expect(
+      access(join(dirname(output(role)), '../asyncapi.codegen.json')),
+    ).rejects.toThrow();
+    await generate(role);
+    await target(role);
+  };
+  await setup('publisher');
+  await setup('handler');
+  const publisher = await readFile(output('publisher'), 'utf8');
+  const handler = await readFile(output('handler'), 'utf8');
+  expect(publisher).toContain(
+    'PublishOrderCreated(ctx context.Context, event models.OrderCreated) error',
+  );
+  expect(publisher).not.toContain('OnOrderCreated');
+  expect(handler).toContain(
+    'OnOrderCreated(ctx context.Context, event models.OrderCreated) error',
+  );
+  expect(handler).not.toContain('PublishOrderCreated');
+
+  const graph = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+  for (const name of ['publisher', 'handler']) {
+    expect(
+      graph.dependencies[name]
+        .map((edge: { target: string }) => edge.target)
+        .sort(),
+    ).toEqual(['order-events', 'order-go']);
+  }
+
+  const template = join(workspace, 'tools/publisher/template.cjs');
+  const original = await readFile(template, 'utf8');
+  await writeFile(
+    template,
+    original.replace("'ports.go': [", "'ports.go': [ '// Updated template',"),
+  );
+  expect((await target('handler')).stdout).toMatch(
+    /handler:codegen +\[local cache\]/,
+  );
+  expect((await target('order-go')).stdout).toMatch(
+    /order-go:codegen +\[local cache\]/,
+  );
+  await target('publisher');
+  const modified = await readFile(output('publisher'), 'utf8');
+  expect(modified).toContain('// Updated template');
+  expect(await readFile(output('handler'), 'utf8')).toBe(handler);
+
+  await updateOperations({
+    ...operations,
+    duplicateSend: operations['publishStatus'],
+  });
+  await expect(target('publisher')).rejects.toThrow(
+    /Duplicate Go ports message "OrderCreated"/,
+  );
+  expect(await readFile(output('publisher'), 'utf8')).toBe(modified);
+  await updateOperations(operations);
+
+  if (process.env.TOOLKIT_E2E_MODEL_INTEROP === '1') {
+    await writeFile(
+      join(workspace, 'ports_test.go'),
+      String.raw`package main
+
+import (
+  "bytes"
+  "context"
+  "encoding/json"
+  "testing"
+  models "${modelPath}"
+  "example.com/contracts/libs/generated/asyncapi/handler/generated"
+  "example.com/contracts/libs/generated/asyncapi/publisher/generated"
+)
+
+type jsonLines struct { bytes.Buffer }
+func (out *jsonLines) PublishOrderCreated(_ context.Context, event models.OrderCreated) error {
+  return json.NewEncoder(out).Encode(event)
+}
+
+type receiver struct { order string }
+func (r *receiver) OnOrderCreated(_ context.Context, event models.OrderCreated) error {
+  r.order = event.OrderId
+  return nil
+}
+
+var _ publisher.OrderEventPublisher = (*jsonLines)(nil)
+var _ handler.OrderEventHandler = (*receiver)(nil)
+
+func TestPublisherAndHandler(t *testing.T) {
+  var output jsonLines
+  event := models.OrderCreated{OrderId: "ORDER-42"}
+  if err := output.PublishOrderCreated(context.Background(), event); err != nil { t.Fatal(err) }
+  if !bytes.HasSuffix(output.Bytes(), []byte("\n")) { t.Fatal("missing JSONL newline") }
+  var decoded models.OrderCreated
+  if err := json.Unmarshal(output.Bytes(), &decoded); err != nil { t.Fatal(err) }
+  var consumer receiver
+  if err := consumer.OnOrderCreated(context.Background(), decoded); err != nil { t.Fatal(err) }
+  if consumer.order != "ORDER-42" { t.Fatalf("wrong order: %s", consumer.order) }
+}
+`,
+    );
+    await run('go', ['test', '-count=1', './...']);
   }
 }
 

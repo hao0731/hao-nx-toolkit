@@ -108,3 +108,36 @@ Keep handwritten files outside the dedicated output. The executor rewrites
 generated sources as a directory and checks ownership before loading cached
 outputs. Run the optional installed-package interop test with Go 1.26.2, JDK 21,
 and Maven using `TOOLKIT_E2E_MODEL_INTEROP=1 pnpm nx run asyncapi-e2e:e2e`.
+
+### Local code generation templates
+
+Create a template project from a trusted directory in the workspace.
+
+```sh
+pnpm nx generate @hao-nx-toolkit/asyncapi:template --name=order-ports \
+  --contract=order-events --template=tools/templates/go-ports \
+  --modelProject=order-events-go \
+  --parameters='{"package":"orderports","role":"publisher","modelImport":"example.com/shop/libs/generated/asyncapi/order-events-go/generated"}'
+pnpm nx run order-ports:codegen
+```
+
+The directory must contain `template.cjs` and `parameters.schema.json`.
+The CommonJS module exports a synchronous or async function that receives the
+parsed bundle and the parameters object. Return an object mapping relative
+`.go` or `.java` paths to source text. The template executes as trusted
+workspace code. Keep rendering deterministic and read only the supplied
+bundle, template directory, and declared package dependencies.
+
+The parameter schema defines an object with `additionalProperties: false`
+and string properties. It supports `required`, string `enum`, and `pattern`.
+Declare any npm dependencies in the template's own `package.json` with exact
+versions and install them in the workspace before generation. Nx tracks the
+template directory, declared dependencies, and workspace lockfile. Execution
+requires a local directory and uses the packages already installed there or
+in its parent workspace.
+
+Set `--modelProject` when the generated interfaces import Go models from the
+same contract. This adds a project dependency. The template receives the bundle,
+so rendering does not need to execute model generation first. Consumers should
+build with both generated projects available. The [Go ports template](../../examples/asyncapi-only/templates/go-ports/)
+uses `send` for the Publisher and `receive` for the Handler.

@@ -7,7 +7,7 @@
       "type": "string"
     },
     "mode": {
-      "const": "models"
+      "enum": ["models", "template"]
     },
     "contract": {
       "type": "string"
@@ -27,7 +27,60 @@
       "type": "string",
       "enum": ["committed", "ephemeral"],
       "default": "committed"
+    },
+    "template": {
+      "type": "string"
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "modelProject": {
+      "type": "string"
     }
   },
-  "required": ["contract", "mode", "language", "package"]
+  "required": ["contract", "mode"],
+  "oneOf": [
+    {
+      "properties": {
+        "mode": {
+          "const": "models"
+        }
+      },
+      "required": ["language", "package"],
+      "not": {
+        "anyOf": [
+          {
+            "required": ["template"]
+          },
+          {
+            "required": ["parameters"]
+          },
+          {
+            "required": ["modelProject"]
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "mode": {
+          "const": "template"
+        }
+      },
+      "required": ["template"],
+      "not": {
+        "anyOf": [
+          {
+            "required": ["language"]
+          },
+          {
+            "required": ["package"]
+          }
+        ]
+      }
+    }
+  ]
 }
