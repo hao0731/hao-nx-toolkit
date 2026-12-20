@@ -24,6 +24,11 @@
       "factory": "./dist/generators/connect/connect",
       "schema": "./dist/generators/connect/schema.json",
       "description": "Connect a consumer's targets to an OpenAPI Go generated project."
+    },
+    "doctor": {
+      "factory": "./dist/generators/doctor/doctor",
+      "schema": "./dist/generators/doctor/schema.json",
+      "description": "Diagnose Go tools, generated projects, and consumer dependencies."
     }
   }
 }

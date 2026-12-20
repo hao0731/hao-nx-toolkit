@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiAdopt",
+  "title": "Adopt an OpenAPI contract",
+  "description": "Register an existing specification without modifying it or its rules.",
+  "type": "object",
+  "required": ["name", "directory", "entry"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Name of the Nx contract project.",
+      "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "directory": {
+      "type": "string",
+      "description": "Existing workspace-relative contract directory.",
+      "minLength": 1
+    },
+    "entry": {
+      "type": "string",
+      "description": "Project-relative path to the existing YAML or JSON specification.",
+      "minLength": 1
+    },
+    "redoclyConfig": {
+      "type": "string",
+      "description": "Project-relative Redocly config. Reuses redocly.yaml or redocly.yml when present. Defaults to redocly.yaml.",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:adopt --name=auth-api --directory=services/auth/api --entry=swagger.yaml",
+      "description": "Adopt an existing contract."
+    }
+  ]
+}

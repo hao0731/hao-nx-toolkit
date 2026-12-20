@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiGoDoctor",
+  "title": "Diagnose OpenAPI Go",
+  "description": "Report Core, Go, oapi-codegen, modules, generation paths and consumer connections.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "examples": [
+    {
+      "command": "nx g @hao-nx-toolkit/openapi-go:doctor",
+      "description": "Inspect both plugins and the Go projects connected to an OpenAPI contract."
+    }
+  ]
+}
