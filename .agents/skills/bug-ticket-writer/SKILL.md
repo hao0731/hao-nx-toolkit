@@ -33,8 +33,9 @@ description: Create or refine bug tickets with reproduction steps, a focused fix
 - Use independent, repeatable Given/When/Then scenarios; add And when necessary.
 - Given defines relevant initial state and data; When specifies a concrete trigger; Then states observable, objectively assertable results at the tested boundary, not private implementation details.
 - Include a scenario for the original defect that should fail before the fix and pass afterward. Add relevant edge cases and checks that at-risk existing behavior remains unchanged.
-- Cover every requirement with at least one scenario and reference its ID, e.g. `AC1: <Scenario> (R1)`.
-- Support regression testing at the appropriate level: unit, integration, or E2E. Do not require every scenario to be E2E.
+- Cover every requirement with at least one scenario and reference its ID, e.g. `AC1: <Scenario> (R1)`. For engineering constraints, specify an appropriate verification criterion instead of forcing a functional scenario.
+- Describe acceptance behavior without prescribing a test level. Implementation selects unit, component, integration, or E2E tests; several tests may jointly establish an AC, and existing applicable tests may be reused.
+- Preserve user-confirmed important user journeys in the relevant requirement or AC with an explicit E2E coverage obligation and the confirmed journey boundaries. Do not assign this obligation to every AC or silently remove an existing one. Clarify unsettled acceptance scope instead of guessing.
 - For asynchronous behavior, specify an observable completion condition and any established timeout. Avoid arbitrary waits or vague results such as "works correctly."
 
 ## Output Template

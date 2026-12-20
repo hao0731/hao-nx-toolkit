@@ -1,70 +1,29 @@
 ---
 name: handoff
-description: Write or read a compact, verifiable increment handoff between implementer sessions.
+description: Create or consume compact, verifiable handoffs for implementer replacement/recovery or successive review rounds of the same role.
 ---
 
 # Handoff
 
-Use Create for a handoff-only assignment and Consume when given a document to continue from.
+Main selects the next scope and curates the local record. Never commit a handoff.
 
-## Create
+## Select a mode
 
-### Inputs and destination
+Read only the relevant procedure:
 
-Require the supplied worktree root, actual outgoing subagent session ID, increment number, original work source, last accepted HEAD, and next assignment or recovery scope. Missing identity or state is a blocker; never guess.
+| Situation | Procedure |
+| --- | --- |
+| Replacing an implementer, including interrupted work | [Implementer Create / Consume](references/implementer.md) |
+| Continuing a later round of the same reviewer role | [Review Create / Consume](references/review.md) |
 
-Write to `<worktree-root>/.handoff/<subagent_id>-incremental-<NUMBER>.md`, creating `.handoff` if absent. Resolve from the supplied worktree root, not the skill directory or shell working directory.
+## Shared record rules
 
-- `subagent_id` is the tool-returned session ID, not `implementer` or a planning label. Require a filename-safe ID matching `[A-Za-z0-9][A-Za-z0-9_-]*`; do not silently transform it.
-- `NUMBER` is the main agent's positive increment number, not a per-session counter. Reused increments need no file; gaps are normal.
-- Keep the resolved destination inside the worktree; reject symlink redirection, tracked destinations, and collisions with unrelated files. Only update a draft for the same work source, session, increment, and accepted HEAD. Reuse an already validated matching snapshot instead of overwriting it.
+- Verify the full outgoing host ID in `subagent_id`. Record the author separately. Filename `<key>` equals that ID for `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`, otherwise `sha256.` plus the lowercase SHA-256 hex digest of its full UTF-8 bytes.
+- Create `.handoff/` in the assigned worktree as needed. Reject symlinks, tracked destinations and unrelated collisions. Never infer the record from order, time or sequence number.
+- Update only drafts matching source, session, role or mode, sequence and snapshot. Preserve accepted records. Changed scope needs a verified delta or new record.
+- Consolidate verified decisions, reasons, entry points, findings, evidence, gaps and recheck conditions into one self-contained record.
+- Stay within 600 words unless accuracy, coverage or recovery requires more. Explain exceptions. Reference files and logs without copying transcripts, credentials or unnecessary personal data.
+- Main verifies the snapshot and content even when authoring. Never claim unobserved execution, acceptance or completion.
+- Write only the designated handoff. Preserve HEAD, staging, product files, protected changes, other records and ignore rules. Read back the file and return its exact path and gaps.
 
-### Write
-
-Use current task context, reports, relevant code, and actual check results. Read the explicitly supplied prior handoff when useful; carry forward only still-relevant findings, not an expanding transcript or a chain the next agent must read in full.
-
-Create a `draft`; only the main agent accepts it after checking the recorded snapshot. For recovery, identify the actual author and mark unfinished work `interrupted`, listing its changes separately from completed work. Never claim a test ran or an increment was accepted without evidence.
-
-Use this structure; keep entries short and reference files or logs instead of copying large content:
-
-```markdown
----
-subagent_id: "<actual outgoing session ID>"
-increment: <positive integer>
-worktree: "<absolute worktree root>"
-accepted_head: "<last accepted commit SHA>"
-status: draft
----
-
-# Increment handoff
-
-## Source and scope
-- Original ticket/file/conversation reference; relevant Requirement/AC IDs.
-- Next assignment supplied by the main agent; constraints and non-goals.
-
-## Accepted progress
-- Completed increments and commit references; behavior now available.
-
-## Start here
-- Relevant paths/symbols, existing abstractions, and reusable decisions with reasons.
-
-## Already checked
-- Search scope and result, evidence/version, and conditions that require rechecking.
-
-## Verification
-- Commands, actual outcomes, and snapshot/log references; distinguish dirty-tree results.
-- Testing approach and `tdd` skill path when applicable.
-
-## Remaining work and cautions
-- Open issues, unverified assumptions, protected user changes, and interrupted edits.
-```
-
-Treat "already checked" as scoped findings, never a prohibition on further inspection. Do not include credentials, unnecessary personal data, raw transcripts, or unsupported completion claims. Do not edit product files, stage/commit, change ignore rules, or clean up other handoffs.
-
-Read back the file and return its exact path, recorded HEAD/status, and unresolved gaps; do not repeat the full document in the report.
-
-## Consume
-
-Read only the explicitly selected handoff first; do not select by filename order, modification time, or highest number. Normal continuation requires `accepted`, never `draft`. Verify its work source, worktree, status, and accepted HEAD against the current assignment. For mismatches, request a refreshed handoff or an explicit, verified delta; unresolved gaps are blockers. An `interrupted` handoff requires the main agent's recovery instructions before editing.
-
-Use it to locate relevant code and avoid redundant discovery. Original requirements, applicable policies, the current repository, and the main agent's assignment remain authoritative; refresh changed context rather than treating the summary as proof.
+Consumers verify the assigned record against current code, requirements, policies and scope. Acceptance validates context only. It never grants code approval or limits inspection.

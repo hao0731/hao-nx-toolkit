@@ -1,6 +1,6 @@
 ---
 name: feature-ticket-writer
-description: Create or refine feature-oriented development tickets across frontend, backend, APIs, and workflows, with Background, Description, a Requirements checklist, and E2E-verifiable Given/When/Then Acceptance Criteria. Use when asked to write feature tickets, functional requirements, or acceptance criteria.
+description: Create or refine feature-oriented development tickets across frontend, backend, APIs, and workflows, with Background, Description, a Requirements checklist, and behavior-focused Given/When/Then Acceptance Criteria. Use when asked to write feature tickets, functional requirements, or acceptance criteria.
 ---
 
 # Feature Ticket Writer
@@ -29,21 +29,22 @@ Explain how the problems should be addressed, including target behavior, key int
 
 - Use a checklist with sequential IDs: `- [ ] R1: ...`. Each item must describe one clear requirement.
 - Include feature behavior, interactions, data handling, and confirmed engineering constraints as applicable. Do not assume every feature needs a UI or changes across all layers.
-- Avoid vague statements such as "improve the experience." Label purely engineering constraints that cannot be verified through E2E as "Engineering constraint"; do not force them into E2E scenarios.
+- Avoid vague statements such as "improve the experience." Label engineering constraints explicitly and give them suitable verification criteria, such as an architecture check or benchmark; do not force them into functional scenarios.
 
 ### Acceptance Criteria
 
-- Each AC must represent one independent, repeatable E2E test case focused on a single scenario. It must not depend on other test cases' execution results.
+- Each AC describes one independent, repeatable acceptance scenario, not a prescribed test case or test level. It must not depend on another scenario's execution results.
 - Use Given / When / Then, with And for additional conditions, actions, or outcomes.
   - Given: The actor or caller, initial data, and system state needed to reproduce the scenario.
   - When: A specific action at the feature's entry point, such as a user interaction, API request, CLI command, incoming event, or controlled scheduled trigger.
   - Then: An explicit, observable, assertable outcome, such as visible content, API response data, an emitted event, a delivered notification, or a generated file.
-- Exercise the relevant end-to-end feature flow within the boundaries defined in Description. An isolated component check does not qualify as E2E merely because it uses an API or event.
-- Verify outcomes through supported interfaces. Do not use internal function calls, private application state, source-file organization, or source code content as pass conditions. Verify persistence through subsequent reads or interactions when required.
+- Describe behavior within the boundaries defined in Description. Leave the choice of unit, component, integration, or E2E tests to implementation; several tests may jointly establish an AC, and existing applicable tests may be reused.
+- Preserve user-confirmed important user journeys in the relevant requirement or AC with an explicit E2E coverage obligation and the confirmed journey boundaries. Do not assign this obligation to every AC or silently remove an existing one. Clarify unsettled acceptance scope instead of guessing.
+- Verify behavior through supported interfaces at the relevant boundary, not private methods or state. Verify persistence through subsequent reads or interactions when required. Keep structural engineering checks separate from behavioral outcomes.
 - Make asynchronous outcomes testable using a concrete completion signal or an agreed timeout. Do not invent timing thresholds.
 - Avoid vague outcomes such as "works normally," "displays correctly," or "is fast." Specify concrete data, states, or confirmed quantitative criteria.
 - Cover the main flow and applicable error, empty-state, boundary, and permission scenarios within the stated scope. Do not invent requirements.
-- Every E2E-verifiable requirement must have at least one AC. Reference the relevant R IDs in each AC, and do not verify out-of-scope behavior.
+- Every requirement must have acceptance criteria or, for engineering constraints, an explicit verification criterion. Reference the relevant R IDs and do not verify out-of-scope behavior.
 
 ## Output Format
 
@@ -68,5 +69,5 @@ Output these four sections in order. Add requirements and ACs as needed, and rep
 
 - **Given** <Explicit preconditions and test data>
 - **When** <Specific action or trigger at the feature's entry point>
-- **Then** <Externally observable outcome assertable through E2E>
+- **Then** <Specific, observable, assertable outcome>
 ```

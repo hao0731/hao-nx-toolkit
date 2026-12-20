@@ -24,8 +24,9 @@ Follow all `grill-with-docs` rules, with these overrides:
 6. Wait for the user's answer before asking the next question.
 7. Recompute the design tree after every answer. Do not pre-write future questions.
 8. Research discoverable facts yourself. Ask the user only about preferences, constraints, priorities, and decisions.
-9. When all branches are resolved, summarize the agreed decisions and ask the user to confirm the shared understanding.
-10. Do not begin implementation unless the user explicitly requests it after confirmation.
+9. For work involving user journeys, propose which journeys are important enough to require E2E coverage, explaining their product impact and relevant system boundaries. Have the user confirm the selection through the discussion; do not assume every feature needs a journey or every scenario needs E2E.
+10. When all branches are resolved, summarize the agreed decisions, including verifiable acceptance outcomes and the confirmed important journeys with their E2E coverage obligations. Preserve these in the requirements or ACs for subsequent ticket writing or direct implementation; a ticket is not required. Ask the user to confirm the shared understanding.
+11. Do not begin implementation unless the user explicitly requests it after confirmation.
 
 Use this format:
 

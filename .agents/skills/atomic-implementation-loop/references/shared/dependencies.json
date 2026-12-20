@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "agents": ["implementer", "policy-reviewer", "goal-reviewer"],
+  "skills": {
+    "handoff": ["SKILL.md", "references/implementer.md", "references/review.md"],
+    "test-quality-review": ["SKILL.md", "references/testing.md"]
+  },
+  "optional": ["tdd"]
+}

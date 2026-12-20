@@ -1,94 +1,124 @@
 {
-  "version": 1,
   "skills": {
     "atomic-implementation-loop": {
-      "source": "git@github.com:hao0731/hao-engineering.git",
-      "sourceUrl": "git@github.com:hao0731/hao-engineering.git",
-      "sourceType": "git",
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "39e3b5213aeefd3b60d3a7dec01ec0622a0c9dcbc22575b421ddc327e6b07574",
       "skillPath": "skills/productivity/atomic-implementation-loop/SKILL.md",
-      "computedHash": "eacde6423033e589411a150b2ef4c11df9a148f4d68a38e6a8b466c7c97b2e43"
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
+    },
+    "atomic-implementation-loop-parallel": {
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "aeb85a195e0994b9432748861e707e834e3004fc55d511046293e000950fa092",
+      "skillPath": "skills/productivity/atomic-implementation-loop-parallel/SKILL.md",
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "bug-ticket-writer": {
-      "source": "git@github.com:hao0731/hao-engineering.git",
-      "sourceUrl": "git@github.com:hao0731/hao-engineering.git",
-      "sourceType": "git",
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "760dec224606c0e0816fae1269dbbf2bfc79c4c2c5365f273e20d82c5f6ed4f4",
       "skillPath": "skills/ticket/bug-ticket-writer/SKILL.md",
-      "computedHash": "9906932571fb676566e7cdf30d03445d47d7974f4fd85c62609ee78e2fd77845"
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "diagnosing-bugs": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513",
       "skillPath": "skills/engineering/diagnosing-bugs/SKILL.md",
-      "computedHash": "ede7254edbd22fcab97a0941511f7d440d8f9a249348fea97c50987ad5501674"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "domain-modeling": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "0309daaa3e5520b6a1d9c8496bb20284c478748148910730294311ee5690e364",
       "skillPath": "skills/engineering/domain-modeling/SKILL.md",
-      "computedHash": "b3eb40152b81f0c98fd2095a023c019452dbdce56f7540cc67fece2972db8369"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "feature-ticket-writer": {
-      "source": "git@github.com:hao0731/hao-engineering.git",
-      "sourceUrl": "git@github.com:hao0731/hao-engineering.git",
-      "sourceType": "git",
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "ac360993bde3a8481ba83e9f1d8bc918b2f7f22c83f4cb37873b133eb5faa4f8",
       "skillPath": "skills/ticket/feature-ticket-writer/SKILL.md",
-      "computedHash": "c1d3111bd2f1aa2d99bf8d924df96a0211d0a35dcc9ade6e74ca9d46333e2346"
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "grill-with-docs": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "02e258f41d210f9b2e7cce9faf62b3c59e8fcebe5d2736369c3cd07d471324f8",
       "skillPath": "skills/engineering/grill-with-docs/SKILL.md",
-      "computedHash": "35e62aa423aaeab6a414bcac273f56dfb17802ef2334b41b6a3b00f28196c8cf"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "grilling": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
       "skillPath": "skills/productivity/grilling/SKILL.md",
-      "computedHash": "ef1641a2047b71b60f1942cd35efb47d3afc9d584dff5a0b01f8c7db923aaa08"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "handoff": {
-      "source": "git@github.com:hao0731/hao-engineering.git",
-      "sourceUrl": "git@github.com:hao0731/hao-engineering.git",
-      "sourceType": "git",
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "2193cfe57888186ffea1080c29769b33dc454a230af6549b46fba125db818519",
       "skillPath": "skills/productivity/handoff/SKILL.md",
-      "computedHash": "3bde7b6cb82db385fa6a7541111f43465859787e5b01f51822edd8bcf2c30f23"
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "idea-discussion": {
-      "source": "git@github.com:hao0731/hao-engineering.git",
-      "sourceUrl": "git@github.com:hao0731/hao-engineering.git",
-      "sourceType": "git",
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "73e8e9bd2b49766c26279bdaceaccac1ba0435b5556113e3021a01cebc5d31db",
       "skillPath": "skills/productivity/idea-discussion/SKILL.md",
-      "computedHash": "d220f7af21442e2bd512d52b63ddf46af7d5371e02b56189b4a0619c815807b7"
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "implement": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "abe188a500831f368a485445255512b072da7c136d9be3ff3bc20c23b6109ee8",
       "skillPath": "skills/engineering/implement/SKILL.md",
-      "computedHash": "b6371a0a6723bad551f3adc721e3729a6a97acfc3670dc2bdea198bbe78408c0"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "setup-matt-pocock-skills": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "9374516d587925001361f819bf849fbd023255deaf8b0b33d1e26fc2f1b50d05",
       "skillPath": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
-      "computedHash": "1d35d0afa3ded88c9324d38db08b2cff91cd03e0e11d64786bee41385cd7b9fb"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "tdd": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "bffd3030bb0bf970d839dbff3e643492a45932d2a33e61edc8f193f4f69159a1",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "daf55026f456af104a72fa43247f7bcec89e5127316dc5b1b8d675d6a9d8ce94"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "test-quality-review": {
+      "commit": "9613671a84b2e25557dbba13ddf11dfdc48a8315",
+      "computedHash": "39bc8fcd4be67184b49778c39126530a379d2eb2b3bd19e5c566135ae9bfe45b",
+      "skillPath": "skills/productivity/test-quality-review/SKILL.md",
+      "source": "git@github.com:hao0731/hao-engineering.git",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:hao0731/hao-engineering.git"
     },
     "to-tickets": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "47fd8213fdeb06518742443d9acee53deeded22572a88d8528dfca523234503b",
       "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "computedHash": "5f871bdc46a9212222214ba399be4965374208af1bd7f48f1271bef72841dd31"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "triage": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+      "computedHash": "4342a07c9ebe0696713ec93a883c46e56503a587a34d824fabab5ca61e3bdfbb",
       "skillPath": "skills/engineering/triage/SKILL.md",
-      "computedHash": "a683e69163e23630f39c05a50fb9d83a3795a6a6fbd317357669e082cd43a158"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
