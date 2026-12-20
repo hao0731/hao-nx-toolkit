@@ -252,6 +252,86 @@ describe('breaking executor', () => {
     });
   });
 
+  it('rejects historical transformations even when baselineEntry explicitly selects the registered contract', async () => {
+    git('init', '-q');
+    registerCore();
+    installFixtureRedocly();
+    const entry = 'previous/auth/api.json';
+    write(
+      'previous/auth/project.json',
+      JSON.stringify({
+        name,
+        metadata: {
+          openapi: { entry: 'api.json', redoclyConfig: 'rules/custom.yaml' },
+        },
+      }),
+    );
+    write(
+      'previous/auth/rules/custom.yaml',
+      'decorators:\n  remove-x-internal: on\n',
+    );
+    write(entry, oldDocument);
+    git('add', 'nx.json', 'previous');
+    git('commit', '-qm', 'Register historical custom Redocly configuration');
+    compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
+
+    expect(
+      await breaking(
+        {
+          against: 'HEAD',
+          baselineEntry: entry,
+          format: 'json',
+          reportFile: 'report.json',
+        },
+        context(),
+      ),
+    ).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      baseline: { kind: 'git', entry },
+      result: 'error',
+      error: { phase: 'baseline' },
+      summary: expect.stringMatching(
+        /rules\/custom\.yaml.*decorators.*trusted baselineFile/s,
+      ),
+    });
+    expect(compare).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '{}'])(
+    'accepts an explicit entry from before Core adoption (Nx config: %s)',
+    async (nxConfig) => {
+      git('init', '-q');
+      installFixtureRedocly();
+      const entry = 'legacy/api.json';
+      write(entry, oldDocument);
+      if (nxConfig !== undefined) {
+        write('nx.json', nxConfig);
+        git('add', 'nx.json');
+      }
+      git('add', entry);
+      git('commit', '-qm', 'Record API before Core adoption');
+      compare.mockImplementation(({ baseline }) => {
+        expect(readFileSync(baseline, 'utf8')).toBe(oldDocument);
+        return { status: 'pass', changes: [], stderr: '' };
+      });
+      expect(
+        await breaking(
+          {
+            against: 'HEAD',
+            baselineEntry: entry,
+            reportFile: 'report.json',
+            format: 'json',
+          },
+          context(),
+        ),
+      ).toEqual({ success: true });
+      expect(read('report.json')).toMatchObject({
+        baseline: { kind: 'git', entry },
+        result: 'pass',
+      });
+    },
+  );
+
   it('compares a renamed contract against its predecessor even with skip-new enabled', async () => {
     git('init', '-q');
     registerCore();

@@ -1,6 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { posix } from 'node:path';
 import { normalizeRelativePath, parseOpenApiContractMetadata } from '../config';
+import { escapeNxOutputPath, readNxOutputPath } from '../config/nx-output';
 
 export interface OpenApiContractDescriptor {
   readonly name: string;
@@ -54,10 +55,16 @@ export function resolveOpenApiContract(
   const output = config.outputs[0];
   const outputLabel = `${source} target "${target}" output`;
   const projectRelative = output.startsWith('{projectRoot}/');
+  if (projectRelative && escapeNxOutputPath(root) !== root) {
+    throw new Error(
+      `${outputLabel} uses {projectRoot} with glob characters in the project root. Remove the outputs override and set bundleDirectory in nx.json instead.`,
+    );
+  }
+  const pattern = projectRelative
+    ? output.slice('{projectRoot}/'.length)
+    : output.replace(/^\{workspaceRoot\}\//, '');
   const relative = normalizeRelativePath(
-    projectRelative
-      ? output.slice('{projectRoot}/'.length)
-      : output.replace(/^\{workspaceRoot\}\//, ''),
+    readNxOutputPath(pattern, outputLabel),
     outputLabel,
   );
   return {

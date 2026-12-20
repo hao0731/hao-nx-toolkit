@@ -489,6 +489,43 @@ it(
 );
 
 it(
+  'restores the bundle to a literal output directory containing glob characters',
+  async () => {
+    const configuration = readFileSync(join(workspace, 'nx.json'));
+    const ignore = readFileSync(join(workspace, '.gitignore'));
+    const bundleDirectory = '!dist/[ab] {spec,test} (api)';
+    const output = join(workspace, bundleDirectory, 'auth-api/openapi.yaml');
+    try {
+      write(
+        workspace,
+        '.gitignore',
+        Buffer.concat([ignore, Buffer.from('/!dist/\n')]),
+      );
+      json(workspace, 'nx.json', {
+        ...JSON.parse(configuration.toString()),
+        plugins: [{ plugin: core, options: { bundleDirectory } }],
+      });
+      await nxSuccess('run', 'auth-api:bundle', '--output-style=static');
+      const contents = readFileSync(output);
+      rmSync(output);
+      const replay = await nxSuccess(
+        'run',
+        'auth-api:bundle',
+        '--output-style=static',
+      );
+      expect(replay).toMatch(/> nx run auth-api:bundle[^\n]*\[local cache\]/);
+      expect(existsSync(output), replay).toBe(true);
+      expect(readFileSync(output)).toEqual(contents);
+    } finally {
+      write(workspace, 'nx.json', configuration);
+      write(workspace, '.gitignore', ignore);
+      rmSync(join(workspace, '!dist'), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'blocks a renamed target with missing prerequisites before an existing bundle can be compared',
   async () => {
     const configuration = readFileSync(join(workspace, 'nx.json'));

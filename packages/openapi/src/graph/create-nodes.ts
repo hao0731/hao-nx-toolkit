@@ -5,6 +5,7 @@ import {
 } from '@nx/devkit';
 import { parseOpenApiPluginOptions, resolveWorkspacePath } from '../config';
 import { additionalInputFilesets } from '../config/contract-sources';
+import { escapeNxOutputPath } from '../config/nx-output';
 import { readOpenApiPluginOptions, resolveOpenApiBundle } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import { contractFilesGlob, readOpenApiProjects } from './contract-projects';
@@ -175,7 +176,9 @@ export const createNodesV2: CreateNodesV2 = [
                     cache: true,
                     inputs,
                     dependsOn: [options.lintTargetName],
-                    outputs: [`{workspaceRoot}/${bundle.output}`],
+                    outputs: [
+                      `{workspaceRoot}/${escapeNxOutputPath(bundle.output)}`,
+                    ],
                   },
                 },
               },

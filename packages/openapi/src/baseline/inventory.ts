@@ -47,6 +47,7 @@ export function currentInventory(
 
 export function historicalInventory(
   snapshot: GitBaseline,
+  { allowUnregistered = false } = {},
 ): Map<string, InventoryContract> {
   function readConfig<T extends object>(file: string): T {
     const bytes = snapshot.read(file);
@@ -64,12 +65,17 @@ export function historicalInventory(
   }
 
   try {
+    if (allowUnregistered && !snapshot.paths.includes('nx.json')) {
+      return new Map();
+    }
     const nxJson = readConfig<NxJsonConfiguration>('nx.json');
-    const options = readOpenApiPluginOptions(nxJson);
     const plugin = nxJson.plugins?.find(
       (item) =>
-        typeof item !== 'string' && item.plugin === '@hao-nx-toolkit/openapi',
+        (typeof item === 'string' ? item : item.plugin) ===
+        '@hao-nx-toolkit/openapi',
     );
+    if (allowUnregistered && !plugin) return new Map();
+    const options = readOpenApiPluginOptions(nxJson);
     const files = snapshot.paths.filter(
       (file) =>
         minimatch(file, contractFilesGlob, { dot: true }) &&
@@ -101,6 +107,26 @@ export function historicalInventory(
       { cause },
     );
   }
+}
+
+export function historicalConfigForEntry(
+  snapshot: GitBaseline,
+  projectName: string,
+  entry: string,
+): string | undefined {
+  const historical = historicalInventory(snapshot, { allowUnregistered: true });
+  const matches = new Set(
+    [...historical.values()]
+      .filter((contract) => contract.entry === entry)
+      .map((contract) => contract.redoclyConfig),
+  );
+  if (matches.size > 1) {
+    throw new Error(
+      `Multiple historical Redocly configurations apply to baselineEntry "${entry}". Provide a trusted baselineFile artifact.`,
+    );
+  }
+  const [matchingConfig] = matches;
+  return matchingConfig ?? historical.get(projectName)?.redoclyConfig;
 }
 
 function withinPluginScope(

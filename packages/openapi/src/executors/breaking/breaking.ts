@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import {
   historicalInventory,
+  historicalConfigForEntry,
   currentInventory,
   compareInventories,
 } from '../../baseline/inventory';
@@ -118,7 +119,14 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
         await withGitBaselineBundle(
           root,
           snapshot,
-          { entry: options.baselineEntry },
+          {
+            entry: options.baselineEntry,
+            redoclyConfig: historicalConfigForEntry(
+              snapshot,
+              projectName,
+              options.baselineEntry,
+            ),
+          },
           compareBaseline,
         );
       } else {
