@@ -4,6 +4,11 @@
       "factory": "./dist/generators/init/init",
       "schema": "./dist/generators/init/schema.json",
       "description": "Register the OpenAPI plugin and the workspace Redocly dependency."
+    },
+    "contract": {
+      "factory": "./dist/generators/contract/contract",
+      "schema": "./dist/generators/contract/schema.json",
+      "description": "Create an Nx project for a new OpenAPI contract."
     }
   }
 }
