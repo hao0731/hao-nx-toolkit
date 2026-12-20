@@ -114,6 +114,43 @@ export const createNodesV2: CreateNodesV2 = [
           ],
         ];
       }
+      if (project.metadata?.asyncapiGovernance === true && paths.project) {
+        const target = options.checkDeletionsTargetName;
+        const executor = asyncapiPlugin + ':check-deletions';
+        if (
+          [project.targets?.[target], manifest.nx?.targets?.[target]].some(
+            (config) =>
+              config?.command ||
+              (config?.executor && config.executor !== executor),
+          ) ||
+          ((
+            manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {})
+          ).includes(target) &&
+            !manifest.nx?.targets?.[target])
+        ) {
+          throw new Error(
+            root +
+              ' has a conflicting target. Set checkDeletionsTargetName in nx.json.',
+          );
+        }
+        return [
+          [
+            paths.project,
+            {
+              projects: {
+                [root]: {
+                  targets: {
+                    [target]: {
+                      executor,
+                      cache: false,
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        ];
+      }
       if (projectMetadata === undefined && packageMetadata === undefined)
         return [];
       if (projectMetadata !== undefined && packageMetadata !== undefined) {
@@ -182,6 +219,12 @@ export const createNodesV2: CreateNodesV2 = [
           ['@asyncapi/parser', '@asyncapi/bundler'],
           [options.lintTargetName],
         ],
+        [
+          options.breakingTargetName,
+          'breaking',
+          [],
+          [options.bundleTargetName],
+        ],
       ] as const) {
         const executor = `${asyncapiPlugin}:${kind}`;
         for (const authored of [
@@ -207,7 +250,7 @@ export const createNodesV2: CreateNodesV2 = [
         }
         targets[target] = {
           executor,
-          cache: referencesComplete,
+          cache: kind !== 'breaking' && referencesComplete,
           inputs: [
             ...inputs,
             installedToolsInput(tools),

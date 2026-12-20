@@ -141,3 +141,48 @@ same contract. This adds a project dependency. The template receives the bundle,
 so rendering does not need to execute model generation first. Consumers should
 build with both generated projects available. The [Go ports template](../../examples/asyncapi-only/templates/go-ports/)
 uses `send` for the Publisher and `receive` for the Handler.
+
+## Compatibility and contract inventory
+
+Run the contract's inferred `breaking` target against an immutable Git commit in CI.
+For release checks, compare against a trusted, self-contained AsyncAPI 3.0.0 bundle.
+The default Git ref is `origin/main`. The comparison resolves the ref again on every
+run and reconstructs the historical contract together with its tracked references.
+Fetch the baseline and sufficient history if a shallow checkout cannot resolve it.
+
+```sh
+pnpm nx run order-events:breaking --against="$NX_BASE"
+pnpm nx run order-events:breaking --baselineFile=artifacts/order-events.yaml --format=json --reportFile=reports/{projectName}.json
+pnpm nx generate @hao-nx-toolkit/asyncapi:init --governance
+pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE"
+```
+
+Run the governance target independently of `nx affected` so removed projects are
+still checked. Governance checks both inventories and compares the contents of
+explicitly renamed contracts. For a rename, set `renames` in the AsyncAPI plugin's
+`options.breaking` in `nx.json`, mapping the historical name to the current name.
+Keep that mapping one-to-one. If the project name is unchanged, the comparison
+reads the entry declared in the historical project automatically. Use
+`--baselineEntry=contracts/archive/orders.yaml` to select an explicit entry inside
+the Git snapshot.
+
+Workspace defaults belong in the plugin's `options.breaking`. Per-project defaults
+belong in `metadata.asyncapiBreaking`. The command line takes precedence and a
+baseline selection at a higher level replaces the lower-level selection. Use only
+one of `against` and `baselineFile` at any one level. The default
+`onMissingBaseline=fail` detects an absent baseline. Use `skip-new` only with the
+Git inventory, where a valid baseline can prove a contract is new and explain
+all removed names. A change to scan scope, ignore rules or rule definitions can
+require review.
+
+The comparison checks stable channel addresses, operation direction, message
+names, JSON types, direction-sensitive required fields and enum changes. It
+allows additions such as an independent channel or a new optional field in a
+supported open object. Local reference aliases are resolved before comparison.
+Complex schemas, unknown formats, bindings, ambiguous renames and other
+unsupported material changes require manual review. It cannot establish
+compatibility for a consumer with stricter deserialization rules than the contract.
+
+The task exits nonzero for `breaking`, `review-required`, or `error`. A mixed
+report retains both breaking and review findings. Console output supports text and
+JSON. Saved reports use JSON and isolate files by protocol and project.

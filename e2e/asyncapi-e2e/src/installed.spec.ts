@@ -16,6 +16,7 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { delimiter, dirname, join, sep } from 'node:path';
 
 const plugins = ['asyncapi'];
@@ -201,6 +202,7 @@ it.each(['registry', 'tarball'])(
         await verifyModels(workspace, nx, run, local);
         await verifyExecutors(workspace, nx);
         await verifyBundles(workspace, nx, local);
+        await verifyCompatibility(workspace, nx, (args) => run('git', args));
         await verifyMissingTools(workspace, nx);
         await run(process.execPath, [
           join(repository, 'node_modules/typescript/bin/tsc'),
@@ -655,6 +657,16 @@ async function verifyMissingTools(
       await expect(
         nx(['run', 'modular-json:' + target, '--output-style=static']),
       ).rejects.toThrow('Missing ' + tool + '@');
+      if (tool === '@asyncapi/parser') {
+        await expect(
+          nx([
+            'run',
+            'modular-json:breaking',
+            '--baselineFile=release-baseline.yaml',
+            '--output-style=static',
+          ]),
+        ).rejects.toThrow('Missing ' + tool + '@');
+      }
       expect(await readFile(bundle, 'utf8')).toBe(original);
     } finally {
       await rename(disabled, directory);
@@ -1058,5 +1070,189 @@ async function roundTripModels(
       ...payload,
       orderId: 'ORD-1002',
     });
+  }
+}
+
+async function verifyCompatibility(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<{ stdout: string }>,
+  git: (args: string[]) => PromiseLike<{ stdout: string }>,
+) {
+  const project = 'modular-yaml';
+  const historicalRoot = 'contracts/asyncapi/' + project;
+  const oldEntry = historicalRoot + '/asyncapi.yaml';
+  const bundle = 'dist/contracts/asyncapi/' + project + '/asyncapi.yaml';
+  const archive = 'release-baseline.yaml';
+  await cp(join(workspace, bundle), join(workspace, archive));
+  const compare = (...options: string[]) =>
+    nx([
+      'run',
+      project + ':breaking',
+      '--format=json',
+      '--output-style=static',
+      ...options,
+    ]);
+  expect((await compare('--baselineFile=' + archive)).stdout).toContain(
+    '"status": "pass"',
+  );
+
+  await git(['init', '-q']);
+  const payload = 'shared/shared-status.json';
+  await git(['add', 'nx.json', historicalRoot, payload]);
+  const commit = (message: string) =>
+    git([
+      '-c',
+      'user.name=Contract Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      message,
+    ]);
+  await commit('Original contract');
+  const base = (await git(['rev-parse', 'HEAD'])).stdout;
+  const index = (await git(['ls-files', '--stage'])).stdout;
+  const newEntry = historicalRoot + '/relocated.yaml';
+  await rename(join(workspace, oldEntry), join(workspace, newEntry));
+  const projectFile = join(workspace, historicalRoot, 'project.json');
+  const config = JSON.parse(await readFile(projectFile, 'utf8'));
+  config.metadata.asyncapi.entry = 'relocated.yaml';
+  await writeFile(projectFile, JSON.stringify(config));
+  const against = '--against=' + base;
+  expect((await compare(against)).stdout).toContain('"status": "pass"');
+  await git(['update-ref', 'refs/heads/compatibility-base', base]);
+  expect((await compare('--against=compatibility-base')).stdout).toContain(
+    '"status": "pass"',
+  );
+  const originalPayload = await readFile(join(workspace, payload), 'utf8');
+  const changedPayload = JSON.parse(originalPayload);
+  changedPayload.properties.status.type = 'string';
+  await writeFile(join(workspace, payload), JSON.stringify(changedPayload));
+  const beforeFile = 'reports/git.json';
+  const archiveFile = 'reports/artifact.json';
+  await expect(compare(against, '--reportFile=' + beforeFile)).rejects.toThrow(
+    'payload-type-changed',
+  );
+  await expect(
+    compare('--baselineFile=' + archive, '--reportFile=' + archiveFile),
+  ).rejects.toThrow('payload-type-changed');
+  const readReport = async (path: string) =>
+    JSON.parse(
+      await readFile(
+        join(
+          workspace,
+          path.replace(/\.json$/, '.asyncapi-' + project + '.json'),
+        ),
+        'utf8',
+      ),
+    );
+  expect((await readReport(beforeFile)).findings).toEqual(
+    (await readReport(archiveFile)).findings,
+  );
+  await writeFile(join(workspace, payload), originalPayload);
+  await expect(compare('--against=missing-baseline')).rejects.toThrow(
+    'Run git fetch',
+  );
+  await writeFile(join(workspace, 'corrupt.yaml'), 'asyncapi: [');
+  await expect(compare('--baselineFile=corrupt.yaml')).rejects.toThrow(
+    'corrupt.yaml',
+  );
+  const check = (...args: string[]) =>
+    nx([
+      'run',
+      'asyncapi-governance:check-deletions',
+      against,
+      '--output-style=static',
+      ...args,
+    ]);
+  expect((await check()).stdout).toContain('asyncapi-governance: pass');
+  config.metadata = {};
+  await writeFile(projectFile, JSON.stringify(config));
+  await expect(check()).rejects.toThrow('contract-removed');
+  await expect(compare(against)).rejects.toThrow();
+  await nx([
+    'generate',
+    '@hao-nx-toolkit/asyncapi:contract',
+    '--name=unrelated-new',
+    '--no-interactive',
+  ]);
+  await expect(check()).rejects.toThrow('contract-removed');
+  await expect(
+    nx([
+      'run',
+      'unrelated-new:breaking',
+      against,
+      '--onMissingBaseline=skip-new',
+      '--output-style=static',
+    ]),
+  ).rejects.toThrow('contract-removed');
+  config.name = 'renamed-events';
+  config.metadata.asyncapi = { entry: 'relocated.yaml' };
+  await writeFile(projectFile, JSON.stringify(config));
+  await expect(check()).rejects.toThrow('contract-removed');
+  const nxPath = join(workspace, 'nx.json');
+  const nxConfig = JSON.parse(await readFile(nxPath, 'utf8'));
+  nxConfig.plugins[0].options = {
+    ...nxConfig.plugins[0].options,
+    breaking: { against: base, renames: { [project]: config.name } },
+  };
+  await writeFile(nxPath, JSON.stringify(nxConfig));
+  expect((await check()).stdout).toContain('asyncapi-governance: pass');
+  const fresh = await nx([
+    'run',
+    'unrelated-new:breaking',
+    '--onMissingBaseline=skip-new',
+    '--output-style=static',
+  ]);
+  expect(fresh.stdout).toContain('unrelated-new: skipped-new');
+  await writeFile(join(workspace, payload), JSON.stringify(changedPayload));
+  await expect(check()).rejects.toThrow('payload-type-changed');
+  await rm(join(workspace, historicalRoot), { recursive: true, force: true });
+  delete nxConfig.plugins[0].options.breaking;
+  await writeFile(nxPath, JSON.stringify(nxConfig));
+  await expect(check()).rejects.toThrow('contract-removed');
+  await writeFile(join(workspace, payload), originalPayload);
+  await mkdir(join(workspace, historicalRoot), { recursive: true });
+  await writeFile(projectFile, JSON.stringify({ ...config, name: project }));
+  const oldSource = (await git(['show', base + ':' + oldEntry])).stdout;
+  await writeFile(join(workspace, newEntry), oldSource);
+  expect((await git(['rev-parse', 'HEAD'])).stdout).toBe(base);
+  expect((await git(['ls-files', '--stage'])).stdout).toBe(index);
+  await writeFile(join(workspace, payload), JSON.stringify(changedPayload));
+  await git(['add', payload]);
+  await commit('Different historical payload');
+  const updated = (await git(['rev-parse', 'HEAD'])).stdout;
+  await git(['update-ref', 'refs/heads/compatibility-base', updated]);
+  await writeFile(join(workspace, payload), originalPayload);
+  await expect(compare('--against=compatibility-base')).rejects.toThrow(
+    'payload-type-changed',
+  );
+
+  const shallow = await mkdtemp(join(tmpdir(), 'asyncapi-shallow-'));
+  const checkoutGit = join(workspace, '.git');
+  const saved = join(shallow, 'full-history');
+  try {
+    await git([
+      'clone',
+      '--depth=1',
+      '--no-checkout',
+      pathToFileURL(workspace).href,
+      join(shallow, 'checkout'),
+    ]);
+    await rename(checkoutGit, saved);
+    try {
+      await rename(join(shallow, 'checkout/.git'), checkoutGit);
+      try {
+        await expect(compare(against)).rejects.toThrow('shallow clone');
+      } finally {
+        await rename(checkoutGit, join(shallow, 'checkout/.git'));
+      }
+    } finally {
+      await rename(saved, checkoutGit);
+    }
+  } finally {
+    await rm(shallow, { recursive: true, force: true });
   }
 }

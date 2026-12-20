@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Check AsyncAPI inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "against": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
+    },
+    "format": {
+      "enum": ["text", "json"],
+      "description": "Comparison output format. Defaults to text."
+    },
+    "reportFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative path to the report. {projectName} expands to a unique project component. A multi-project invocation appends this component when the path has no placeholder."
+    },
+    "renames": {
+      "type": "object",
+      "description": "One-to-one mapping from old project names to different current project names.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    }
+  },
+  "description": "Detect disappeared managed contracts and compare mapped renames."
+}

@@ -20,6 +20,16 @@
       "hasher": "./dist/executors/codegen/hasher",
       "schema": "./dist/executors/codegen/schema.json",
       "description": "Generate Go or Java models from an AsyncAPI bundle."
+    },
+    "breaking": {
+      "implementation": "./dist/executors/breaking/breaking",
+      "schema": "./dist/executors/breaking/schema.json",
+      "description": "Compare AsyncAPI 3 contracts for supported compatibility changes."
+    },
+    "check-deletions": {
+      "implementation": "./dist/executors/breaking/check-deletions",
+      "schema": "./dist/executors/breaking/governance.schema.json",
+      "description": "Check managed AsyncAPI contracts for deletions and explicitly mapped renames."
     }
   }
 }

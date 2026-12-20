@@ -52,6 +52,10 @@
       "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
       "default": "validate",
       "description": "Name of the validate target."
+    },
+    "breaking": {
+      "type": "object",
+      "description": "Workspace defaults for compatibility checks. CLI baseline sources replace this level."
     }
   }
 }

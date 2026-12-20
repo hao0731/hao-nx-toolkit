@@ -57,6 +57,15 @@ export const createDependencies: CreateDependencies = (
   const dependencies = [];
   const bundleOutputs = new Set<string>();
   for (const [name, project] of Object.entries(projects)) {
+    const governance = project.targets?.[options.checkDeletionsTargetName];
+    if (
+      governance?.executor === asyncapiPlugin + ':check-deletions' &&
+      (governance.cache !== false || governance.continuous)
+    ) {
+      throw new Error(
+        `${name} governance must remain uncached and run to completion.`,
+      );
+    }
     const metadata = project.metadata?.asyncapi;
     if (
       metadata === undefined ||
@@ -82,6 +91,19 @@ export const createDependencies: CreateDependencies = (
     }
     requirePrerequisite(project, name, lintTargetName, validateTargetName);
     requirePrerequisite(project, name, bundleTargetName, lintTargetName);
+    const breaking = project.targets?.[options.breakingTargetName];
+    if (breaking?.executor === asyncapiPlugin + ':breaking') {
+      if (breaking.cache !== false || breaking.continuous)
+        throw new Error(
+          `${name} compatibility comparison must remain uncached and run to completion.`,
+        );
+      requirePrerequisite(
+        project,
+        name,
+        options.breakingTargetName,
+        bundleTargetName,
+      );
+    }
 
     const { output } = resolveAsyncApiBundle(name, options);
     const bundle = project.targets?.[bundleTargetName];

@@ -26,6 +26,7 @@ it('infers ordered AsyncAPI targets with renamed prerequisites and a literal bun
         validateTargetName: 'event-validate',
         lintTargetName: 'event-lint',
         bundleTargetName: 'event-bundle',
+        breakingTargetName: 'event-breaking',
         bundleDirectory: 'build output/events',
       },
       { workspaceRoot, nxJsonConfiguration: {} },
@@ -40,6 +41,11 @@ it('infers ordered AsyncAPI targets with renamed prerequisites and a literal bun
         executor: '@hao-nx-toolkit/asyncapi:lint',
         dependsOn: ['event-validate'],
         outputs: [],
+      },
+      'event-breaking': {
+        executor: '@hao-nx-toolkit/asyncapi:breaking',
+        dependsOn: ['event-bundle'],
+        cache: false,
       },
       'event-bundle': {
         executor: '@hao-nx-toolkit/asyncapi:bundle',

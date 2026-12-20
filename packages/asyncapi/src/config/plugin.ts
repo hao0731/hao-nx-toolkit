@@ -15,6 +15,7 @@ const defaults = {
 
 export type ResolvedAsyncApiPluginOptions = typeof defaults & {
   bundleDirectory: string;
+  breaking?: Record<string, unknown>;
 };
 export type AsyncApiPluginOptions = Partial<ResolvedAsyncApiPluginOptions>;
 
@@ -25,9 +26,19 @@ export function parseAsyncApiPluginOptions(
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('AsyncAPI plugin options must be an object.');
   }
-  const result = { ...defaults, bundleDirectory: 'dist/contracts/asyncapi' };
+  const result: ResolvedAsyncApiPluginOptions = {
+    ...defaults,
+    bundleDirectory: 'dist/contracts/asyncapi',
+  };
   for (const [key, value] of Object.entries(options)) {
-    if (key === 'bundleDirectory' && typeof value === 'string') {
+    if (
+      key === 'breaking' &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      result.breaking = value as Record<string, unknown>;
+    } else if (key === 'bundleDirectory' && typeof value === 'string') {
       result.bundleDirectory = relativePath(value, 'bundleDirectory');
       if (/[[\]{}()*?!]/.test(result.bundleDirectory)) {
         throw new Error(

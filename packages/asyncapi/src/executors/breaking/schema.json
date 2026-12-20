@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Check AsyncAPI compatibility",
+  "type": "object",
+  "additionalProperties": false,
+  "not": {
+    "required": ["against", "baselineFile"]
+  },
+  "properties": {
+    "against": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
+    },
+    "baselineFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative path to a self-contained baseline bundle."
+    },
+    "baselineEntry": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative entry in the historical Git snapshot."
+    },
+    "format": {
+      "enum": ["text", "json"],
+      "description": "Comparison output format. Defaults to text."
+    },
+    "onMissingBaseline": {
+      "enum": ["fail", "skip-new"],
+      "description": "Behavior for a project absent from a valid historical inventory. Defaults to fail."
+    },
+    "reportFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative path to the report. {projectName} expands to a unique project component. A multi-project invocation appends this component when the path has no placeholder."
+    },
+    "renames": {
+      "type": "object",
+      "description": "One-to-one mapping from old project names to different current project names.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    }
+  },
+  "description": "Compare the current contract bundle against a Git commit or a local bundle.",
+  "examples": [
+    {
+      "command": "nx run shipping-events:breaking --against=origin/main",
+      "description": "Compare against the contract in the baseline ref."
+    },
+    {
+      "command": "nx run shipping-events:breaking --baselineFile=artifacts/shipping-events-v1.yaml --format=json --reportFile=reports/{projectName}.json",
+      "description": "Compare with an archived bundle and save a project-specific report."
+    }
+  ]
+}

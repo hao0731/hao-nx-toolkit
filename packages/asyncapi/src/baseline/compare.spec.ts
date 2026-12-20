@@ -1,0 +1,259 @@
+import { expect, it } from 'vitest';
+import { compareBundles } from './compare';
+
+function source(direction: 'send' | 'receive') {
+  return {
+    asyncapi: '3.0.0',
+    info: {
+      title: 'Shop notices',
+      version: '1.0.0',
+      description: 'Original text',
+    },
+    channels: {
+      orders: {
+        address: 'orders',
+        messages: {
+          created: {
+            name: 'OrderCreated',
+            payload: {
+              type: 'object',
+              properties: {
+                orderId: { type: 'string' },
+                priority: { type: 'string', enum: ['normal', 'high'] },
+              },
+              required: ['orderId'],
+            },
+          },
+        },
+      },
+    },
+    operations: {
+      handle: {
+        action: direction,
+        channel: { $ref: '#/channels/orders' },
+        messages: [{ $ref: '#/channels/orders/messages/created' }],
+      },
+    },
+  };
+}
+type Source = ReturnType<typeof source>;
+const payload = (value: Source) =>
+  value.channels.orders.messages.created.payload;
+function compare(old: Source, current: unknown) {
+  return compareBundles(JSON.stringify(old), JSON.stringify(current));
+}
+
+it.each([
+  [
+    'channel removed',
+    (value: Source) => ({ ...value, channels: {}, operations: {} }),
+    'channel-removed',
+  ],
+  [
+    'channel address changed',
+    (value: Source) => {
+      value.channels.orders.address = 'new-address';
+      return value;
+    },
+    'channel-removed',
+  ],
+  [
+    'message removed',
+    (value: Source) => ({
+      ...value,
+      channels: { orders: { address: 'orders' } },
+      operations: {},
+    }),
+    'message-removed',
+  ],
+  [
+    'operation removed',
+    (value: Source) => ({ ...value, operations: {} }),
+    'operation-removed',
+  ],
+  [
+    'direction flipped',
+    (value: Source) => {
+      value.operations.handle.action = 'receive';
+      return value;
+    },
+    'operation-direction-changed',
+  ],
+  [
+    'send required field removed',
+    (value: Source) => {
+      Reflect.deleteProperty(payload(value).properties, 'orderId');
+      payload(value).required = [];
+      return value;
+    },
+    'payload-required-incompatible',
+  ],
+  [
+    'send field made optional',
+    (value: Source) => {
+      payload(value).required = [];
+      return value;
+    },
+    'payload-required-incompatible',
+  ],
+  [
+    'string field changed to integer',
+    (value: Source) => {
+      payload(value).properties.orderId.type = 'integer';
+      return value;
+    },
+    'payload-type-changed',
+  ],
+  [
+    'send enum widened',
+    (value: Source) => {
+      payload(value).properties.priority.enum.push('low');
+      return value;
+    },
+    'payload-enum-incompatible',
+  ],
+] as const)('classifies %s as breaking', (_name, change, ruleId) => {
+  const before = source('send');
+  expect(compare(before, change(structuredClone(before)))).toContainEqual(
+    expect.objectContaining({
+      ruleId,
+      severity: 'breaking',
+      location: expect.stringMatching(/^\//),
+    }),
+  );
+});
+
+it.each(['optionality', 'enum', 'new required field'])(
+  'checks receiver %s against old senders',
+  (change) => {
+    const before = source('receive');
+    const after = structuredClone(before);
+    if (change === 'optionality') payload(after).required.push('priority');
+    else if (change === 'new required field') {
+      Object.assign(payload(after).properties, {
+        customer: { type: 'string' },
+      });
+      payload(after).required.push('customer');
+    } else payload(after).properties.priority.enum = ['high'];
+    expect(compare(before, after)).toContainEqual(
+      expect.objectContaining({
+        severity: 'breaking',
+        ruleId:
+          change === 'enum'
+            ? 'payload-enum-incompatible'
+            : 'payload-required-incompatible',
+      }),
+    );
+  },
+);
+
+it('accepts description edits, a new independent channel and optional fields in open objects', () => {
+  const before = source('send');
+  const after = structuredClone(before);
+  after.info.description = 'New text';
+  Object.assign(after.channels, { unrelated: { address: 'unrelated' } });
+  Object.assign(payload(after).properties, { comment: { type: 'string' } });
+  expect(compare(before, after)).toEqual([]);
+});
+
+it('accepts aliases reorganized into local references', () => {
+  const before = source('send');
+  const after = structuredClone(before);
+  const order = after.channels.orders;
+  const body = order.messages.created.payload;
+  const renamed = {
+    ...after,
+    components: { schemas: { RenamedPayload: body } },
+    channels: {
+      renamed: {
+        ...order,
+        messages: {
+          renamed: {
+            name: 'OrderCreated',
+            payload: { $ref: '#/components/schemas/RenamedPayload' },
+          },
+        },
+      },
+    },
+    operations: {
+      handle: {
+        ...after.operations.handle,
+        channel: { $ref: '#/channels/renamed' },
+        messages: [{ $ref: '#/channels/renamed/messages/renamed' }],
+      },
+    },
+  };
+  expect(compare(before, renamed)).toEqual([]);
+});
+
+it.each(['oneOf', 'if', 'format', 'additionalProperties'])(
+  'requires review of changed schema keyword %s',
+  (keyword) => {
+    const before = source('send');
+    const after = structuredClone(before);
+    Object.assign(payload(after), {
+      [keyword]:
+        keyword === 'oneOf'
+          ? [{ type: 'object' }]
+          : keyword === 'if'
+            ? { required: ['orderId'] }
+            : keyword === 'format'
+              ? 'unknown-format'
+              : false,
+    });
+    expect(compare(before, after)).toContainEqual(
+      expect.objectContaining({
+        severity: 'review-required',
+        location: expect.stringMatching(new RegExp('/' + keyword + '$')),
+      }),
+    );
+  },
+);
+
+it('retains bindings review when a type also breaks', () => {
+  const before = source('send');
+  const after = structuredClone(before);
+  payload(after).properties.orderId.type = 'integer';
+  Object.assign(after.operations.handle, {
+    bindings: { kafka: { groupId: { type: 'string' } } },
+  });
+  expect(compare(before, after)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        severity: 'review-required',
+        location: '/operations/handle/bindings',
+      }),
+      expect.objectContaining({
+        severity: 'breaking',
+        ruleId: 'payload-type-changed',
+      }),
+    ]),
+  );
+});
+
+it('requires review of an unmatched operation rename instead of pairing it automatically', () => {
+  const before = source('send');
+  const after = {
+    ...before,
+    operations: { renamed: before.operations.handle },
+  };
+  expect(compare(before, after)).toContainEqual(
+    expect.objectContaining({
+      severity: 'review-required',
+      ruleId: 'operation-rename',
+      location: '/operations/handle',
+    }),
+  );
+});
+
+it('reports a changed payload with no operation to establish compatibility direction', () => {
+  const before = { ...source('send'), operations: {} };
+  const after = structuredClone(before);
+  payload(after as Source).properties.orderId.type = 'integer';
+  expect(compare(before as Source, after)).toContainEqual(
+    expect.objectContaining({
+      severity: 'review-required',
+      ruleId: 'operation-direction-unknown',
+    }),
+  );
+});
