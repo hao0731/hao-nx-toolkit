@@ -14,6 +14,12 @@
       "implementation": "./dist/executors/bundle/bundle",
       "schema": "./dist/executors/bundle/schema.json",
       "description": "Write a validated, self-contained AsyncAPI YAML bundle."
+    },
+    "codegen": {
+      "implementation": "./dist/executors/codegen/codegen",
+      "hasher": "./dist/executors/codegen/hasher",
+      "schema": "./dist/executors/codegen/schema.json",
+      "description": "Generate Go or Java models from an AsyncAPI bundle."
     }
   }
 }

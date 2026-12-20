@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "mode": {
+      "const": "models"
+    },
+    "contract": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["go", "java"]
+    },
+    "package": {
+      "type": "string"
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated"
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed"
+    }
+  },
+  "required": ["contract", "mode", "language", "package"]
+}

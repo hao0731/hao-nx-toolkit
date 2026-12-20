@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Generate AsyncAPI models",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "directory": {
+      "type": "string"
+    },
+    "contract": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["go", "java"]
+    },
+    "package": {
+      "type": "string"
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated"
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed"
+    }
+  },
+  "required": ["contract", "name", "language", "package"]
+}

@@ -9,6 +9,8 @@ import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit/contract';
 import { discoverInputs, workspacePath } from '../config/files';
+import { codegenManifest } from '../config/generated';
+import { generatedTarget } from './generated';
 export { createDependencies } from './dependencies';
 
 /** Include actual installed identities so a removed or replaced tool cannot reuse a cached result. */
@@ -39,14 +41,18 @@ interface PackageConfig {
 }
 
 export const createNodesV2: CreateNodesV2 = [
-  '**/{project.json,package.json}',
+  '**/{project.json,package.json,asyncapi.codegen.json}',
   (files, rawOptions, context) => {
     const options = parseAsyncApiPluginOptions(rawOptions);
-    const grouped = new Map<string, { project?: string; package?: string }>();
+    const grouped = new Map<
+      string,
+      { project?: string; package?: string; generated?: string }
+    >();
     for (const file of files) {
       const root = posix.dirname(file);
       const group = grouped.get(root) ?? {};
       if (posix.basename(file) === 'project.json') group.project = file;
+      else if (posix.basename(file) === codegenManifest) group.generated = file;
       else group.package = file;
       grouped.set(root, group);
     }
@@ -61,6 +67,53 @@ export const createNodesV2: CreateNodesV2 = [
         : {};
       const projectMetadata = project.metadata?.asyncapi;
       const packageMetadata = manifest.nx?.metadata?.asyncapi;
+      if (paths.generated) {
+        if (!paths.project && !paths.package)
+          throw new Error(
+            root + ' has an AsyncAPI manifest without a project.',
+          );
+        if (projectMetadata !== undefined || packageMetadata !== undefined)
+          throw new Error(
+            root + ' must be an AsyncAPI contract or generated project.',
+          );
+        const targetName = options.codegenTargetName;
+        if (
+          [
+            project.targets?.[targetName],
+            manifest.nx?.targets?.[targetName],
+          ].some(
+            (target) =>
+              target?.command ||
+              (target?.executor &&
+                target.executor !== asyncapiPlugin + ':codegen'),
+          ) ||
+          ((
+            manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {})
+          ).includes(targetName) &&
+            !manifest.nx?.targets?.[targetName])
+        ) {
+          throw new Error(
+            root +
+              ' has a conflicting target. Set codegenTargetName in nx.json.',
+          );
+        }
+        const { target } = generatedTarget(
+          context.workspaceRoot,
+          root,
+          options,
+          paths.generated,
+        );
+        return [
+          [
+            paths.generated,
+            {
+              projects: {
+                [root]: { targets: { [options.codegenTargetName]: target } },
+              },
+            },
+          ],
+        ];
+      }
       if (projectMetadata === undefined && packageMetadata === undefined)
         return [];
       if (projectMetadata !== undefined && packageMetadata !== undefined) {

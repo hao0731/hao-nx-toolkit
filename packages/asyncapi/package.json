@@ -18,7 +18,8 @@
       "types": "./dist/devkit/index.d.ts",
       "import": "./dist/devkit/index.js",
       "default": "./dist/devkit/index.js"
-    }
+    },
+    "./codegen.schema.json": "./dist/config/codegen.schema.json"
   },
   "files": [
     "dist",

@@ -19,6 +19,11 @@
       "factory": "./dist/generators/adopt/adopt",
       "schema": "./dist/generators/adopt/schema.json",
       "description": "Adopt an existing AsyncAPI 3.0.0 contract."
+    },
+    "models": {
+      "factory": "./dist/generators/models/models",
+      "schema": "./dist/generators/models/schema.json",
+      "description": "Create an AsyncAPI Go or Java models project."
     }
   }
 }

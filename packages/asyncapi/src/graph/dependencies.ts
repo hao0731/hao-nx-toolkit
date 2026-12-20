@@ -3,6 +3,9 @@ import {
   type CreateDependencies,
   type ProjectConfiguration,
 } from '@nx/devkit';
+import { posix } from 'node:path';
+import { codegenManifest } from '../config/generated';
+import { checkGeneratedTarget, generatedTarget, overlaps } from './generated';
 import { discoverInputs } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
@@ -39,7 +42,7 @@ function requirePrerequisite(
 
 export const createDependencies: CreateDependencies = (
   rawOptions,
-  { fileMap, projects, workspaceRoot },
+  { fileMap, filesToProcess, projects, workspaceRoot },
 ) => {
   const options = parseAsyncApiPluginOptions(rawOptions);
   const owners = new Map<string, string>();
@@ -112,6 +115,66 @@ export const createDependencies: CreateDependencies = (
         source: name,
         target,
         type: DependencyType.implicit as const,
+      });
+    }
+  }
+  const generated = new Set<string>();
+  for (const [name, project] of Object.entries(projects)) {
+    if (
+      !Object.values(project.targets ?? {}).some(
+        ({ executor }) => executor === asyncapiPlugin + ':codegen',
+      )
+    )
+      continue;
+    const sourceFile = posix.join(project.root, codegenManifest);
+    const { config, output, target } = generatedTarget(
+      workspaceRoot,
+      project.root,
+      options,
+      sourceFile,
+    );
+    const contract = projects[config.contract];
+    if (
+      !contract?.metadata?.asyncapi ||
+      contract.targets?.[options.bundleTargetName]?.executor !==
+        asyncapiPlugin + ':bundle'
+    ) {
+      throw new Error(
+        name +
+          ' must refer to an AsyncAPI contract with an inferred bundle target.',
+      );
+    }
+    checkGeneratedTarget(
+      name,
+      project,
+      output,
+      options.codegenTargetName,
+      target,
+    );
+    if (
+      [...generated, ...bundleOutputs].some((path) => overlaps(output, path)) ||
+      Object.entries(projects).some(
+        ([other, value]) =>
+          other !== name && value.root !== '.' && overlaps(output, value.root),
+      )
+    ) {
+      throw new Error(
+        'AsyncAPI generated output "' +
+          output +
+          '" overlaps another project or output.',
+      );
+    }
+    generated.add(output);
+    if (
+      filesToProcess?.projectFileMap[name]?.some(
+        ({ file }) => file === sourceFile,
+      )
+    ) {
+      dependencies.push({
+        source: name,
+        target: config.contract,
+        sourceFile,
+        type: DependencyType.static as const,
       });
     }
   }

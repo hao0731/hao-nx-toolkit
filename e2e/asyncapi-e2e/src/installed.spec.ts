@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 
 const plugins = ['asyncapi'];
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
@@ -197,6 +197,7 @@ it.each(['registry', 'tarball'])(
       );
       if (installation === 'tarball') {
         await verifyContracts(workspace, nx, local);
+        await verifyModels(workspace, nx, run, local);
         await verifyExecutors(workspace, nx);
         await verifyBundles(workspace, nx, local);
         await verifyMissingTools(workspace, nx);
@@ -657,5 +658,213 @@ async function verifyMissingTools(
     } finally {
       await rename(disabled, directory);
     }
+  }
+}
+
+type NxRun = (args: string[]) => PromiseLike<{ stdout: string }>;
+type FixtureRun = (
+  program: string,
+  args: string[],
+  cwd?: string,
+) => PromiseLike<{ stdout: string }>;
+
+async function verifyModels(
+  workspace: string,
+  nx: NxRun,
+  run: FixtureRun,
+  local: NodeJS.Require,
+): Promise<void> {
+  const generate = (kind: string, ...args: string[]) =>
+    nx([
+      'generate',
+      '@hao-nx-toolkit/asyncapi:' + kind,
+      ...args,
+      '--no-interactive',
+    ]);
+  await generate('init', '--models', '--skipFormat');
+  expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
+  await generate('contract', '--name=order-events', '--format=json');
+  const source = join(
+    workspace,
+    'contracts',
+    'asyncapi',
+    'order-events',
+    'asyncapi.json',
+  );
+  const document = JSON.parse(await readFile(source, 'utf8'));
+  const messages = document.channels.statusChanged.messages;
+  messages.StatusChanged.name = 'OrderCreated';
+  messages.StatusChanged.payload = {
+    title: 'OrderCreated',
+    type: 'object',
+    properties: {
+      orderId: { type: 'string' },
+      reservationId: { type: 'string' },
+      sku: { type: 'string' },
+      quantity: { type: 'integer', minimum: 1, maximum: 2147483647 },
+      note: { type: 'string' },
+      items: {
+        type: 'array',
+        items: {
+          title: 'Item',
+          type: 'object',
+          properties: { sku: { type: 'string' } },
+          required: ['sku'],
+        },
+      },
+    },
+    required: ['orderId', 'reservationId', 'sku', 'quantity', 'items'],
+  };
+  await writeFile(source, JSON.stringify(document));
+  const goArgs = [
+    '--contract=order-events',
+    '--name=order-go',
+    '--language=go',
+    '--package=events',
+  ];
+  await generate('models', ...goArgs, '--dry-run');
+  const goRoot = join(workspace, 'libs/generated/asyncapi/order-go');
+  await expect(access(goRoot)).rejects.toThrow();
+  await generate('models', ...goArgs);
+  const goManifest = await readFile(
+    join(goRoot, 'asyncapi.codegen.json'),
+    'utf8',
+  );
+  await generate('models', ...goArgs);
+  expect(await readFile(join(goRoot, 'asyncapi.codegen.json'), 'utf8')).toBe(
+    goManifest,
+  );
+  await generate(
+    'models',
+    '--contract=order-events',
+    '--name=order-java',
+    '--language=java',
+    '--package=shop.events',
+    '--generatedMode=ephemeral',
+  );
+  const graph = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+  expect(graph.dependencies['order-go']).toContainEqual(
+    expect.objectContaining({
+      source: 'order-go',
+      target: 'order-events',
+      type: 'static',
+    }),
+  );
+  const target = (name: string) =>
+    nx(['run', name + ':codegen', '--output-style=static']);
+  await target('order-go');
+  await target('order-java');
+  const javaRoot = join(workspace, 'libs/generated/asyncapi/order-java');
+  expect(await readFile(join(javaRoot, '.gitignore'), 'utf8')).toBe(
+    '/generated/\n',
+  );
+  const output = join(goRoot, 'generated');
+  const model = join(output, 'OrderCreated.go');
+  const original = await readFile(model, 'utf8');
+  expect(original).toContain('json:"reservationId"');
+  const handWritten = join(output, 'manual.go');
+  await writeFile(handWritten, 'package events\n');
+  await expect(target('order-go')).rejects.toThrow(/Unmanaged entry/);
+  expect(await readFile(handWritten, 'utf8')).toBe('package events\n');
+  await rm(handWritten);
+  await rm(output, { recursive: true });
+  await target('order-go');
+  expect(await readFile(model, 'utf8')).toBe(original);
+  messages.Conflicting = {
+    name: 'Conflicting',
+    payload: {
+      title: 'OrderCreated',
+      type: 'object',
+      properties: { different: { type: 'boolean' } },
+    },
+  };
+  await writeFile(source, JSON.stringify(document));
+  await expect(target('order-go')).rejects.toThrow(
+    /conflicting AsyncAPI payload name/,
+  );
+  expect(await readFile(model, 'utf8')).toBe(original);
+  delete messages.Conflicting;
+  await writeFile(source, JSON.stringify(document));
+  const javaPackage = join(javaRoot, 'generated', 'shop', 'events');
+  await access(join(javaPackage, 'OrderCreated.java'));
+  if (process.env.TOOLKIT_E2E_MODEL_INTEROP === '1') {
+    await roundTripModels(workspace, javaPackage, run);
+  }
+}
+
+async function roundTripModels(
+  workspace: string,
+  javaPackage: string,
+  run: FixtureRun,
+): Promise<void> {
+  const fixture = join(import.meta.dirname, 'fixtures', 'models');
+  const classes = join(workspace, 'classes');
+  await mkdir(classes);
+  const classpathFile = join(workspace, 'classpath');
+  await run('mvn', [
+    '-B',
+    '-f',
+    join(fixture, 'pom.xml'),
+    'org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath',
+    '-Dmdep.outputFile=' + classpathFile,
+  ]);
+  const classpath = (await readFile(classpathFile, 'utf8')).trim();
+  await run('javac', [
+    '-encoding',
+    'UTF-8',
+    '-cp',
+    classpath,
+    '-d',
+    classes,
+    ...(await readdir(javaPackage))
+      .filter((file) => file.endsWith('.java'))
+      .map((file) => join(javaPackage, file)),
+    join(fixture, 'ModelRoundTrip.java'),
+  ]);
+  await writeFile(
+    join(workspace, 'go.mod'),
+    'module example.com/contracts\n\ngo 1.26.2\n',
+  );
+  await writeFile(
+    join(workspace, 'main.go'),
+    await readFile(join(fixture, 'main.go')),
+  );
+  const binary = join(
+    workspace,
+    'models' + (process.platform === 'win32' ? '.exe' : ''),
+  );
+  await run('go', ['build', '-o', binary, '.']);
+  const event = {
+    orderId: 'ORD-1001',
+    reservationId: 'RES-1001',
+    sku: 'SKU-42',
+    quantity: 2,
+    items: [{ sku: 'SKU-42' }],
+  };
+  for (const payload of [
+    event,
+    { ...event, note: '出貨測試' },
+    { ...event, note: '' },
+  ]) {
+    const options = {
+      cwd: workspace,
+      timeout: 30_000,
+      env: { JAVA_TOOL_OPTIONS: '-Dfile.encoding=UTF-8' },
+    };
+    const go = await execa(binary, [], {
+      ...options,
+      input: JSON.stringify(payload),
+    });
+    expect(JSON.parse(go.stdout)).toEqual(payload);
+    const java = await execa(
+      'java',
+      ['-cp', classes + delimiter + classpath, 'ModelRoundTrip'],
+      { ...options, input: go.stdout },
+    );
+    const reverse = await execa(binary, [], { ...options, input: java.stdout });
+    expect(JSON.parse(reverse.stdout)).toEqual({
+      ...payload,
+      orderId: 'ORD-1002',
+    });
   }
 }

@@ -78,3 +78,33 @@ configuration, dependency lockfile, and workspace tool identities.
 Consumers can import `resolveAsyncApiContract`, `createBundleDependency`, and
 `createBundleInput` from `@hao-nx-toolkit/asyncapi/devkit`. They describe the
 resolved contract and use its bundle target and output for task configuration.
+
+## Generate Go and Java models
+
+Install the pinned workspace Modelina dependency once. Each model project
+declares its input contract and owns its output directory.
+
+```sh
+nx generate @hao-nx-toolkit/asyncapi:init --models
+nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-go --language=go --package=events
+nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-java --language=java --package=shop.events
+nx run order-go:codegen
+nx run order-java:codegen
+```
+
+The generator writes `asyncapi.codegen.json` and defaults to
+`libs/generated/asyncapi/<name>/generated`. Set `--generatedMode=ephemeral`
+to ignore the output directory. Nx runs the declared contract's bundle target
+first. Use `codegenTargetName` in the plugin configuration to rename generation.
+
+Go models use `encoding/json` field names from the schema. Java models use
+Jackson annotations. The generated sources and their language dependencies
+must be added to your consumer's Go module or Java source set. Model generation
+accepts JSON object payloads with local references. Cyclic references, unsupported
+schema formats, and conflicting payload names produce errors. The Go preset
+serializes declared properties and omits arbitrary extra fields.
+
+Keep handwritten files outside the dedicated output. The executor rewrites
+generated sources as a directory and checks ownership before loading cached
+outputs. Run the optional installed-package interop test with Go 1.26.2, JDK 21,
+and Maven using `TOOLKIT_E2E_MODEL_INTEROP=1 pnpm nx run asyncapi-e2e:e2e`.
