@@ -1483,8 +1483,18 @@ async function verifyCompatibility(
   git: (args: string[]) => PromiseLike<{ stdout: string }>,
 ) {
   const project = 'modular-yaml';
-  const historicalRoot = 'contracts/asyncapi/' + project;
-  const oldEntry = historicalRoot + '/asyncapi.yaml';
+  const originalRoot = 'contracts/asyncapi/' + project;
+  const historicalRoot = 'contracts/asyncapi/modular events';
+  const oldEntry = historicalRoot + '/event contract.yaml';
+  await rename(join(workspace, originalRoot), join(workspace, historicalRoot));
+  await rename(
+    join(workspace, historicalRoot, 'asyncapi.yaml'),
+    join(workspace, oldEntry),
+  );
+  const projectFile = join(workspace, historicalRoot, 'project.json');
+  const config = JSON.parse(await readFile(projectFile, 'utf8'));
+  config.metadata.asyncapi.entry = 'event contract.yaml';
+  await writeFile(projectFile, JSON.stringify(config));
   const bundle = 'dist/contracts/asyncapi/' + project + '/asyncapi.yaml';
   const archive = 'release-baseline.yaml';
   await cp(join(workspace, bundle), join(workspace, archive));
@@ -1550,8 +1560,6 @@ async function verifyCompatibility(
   const index = (await git(['ls-files', '--stage'])).stdout;
   const newEntry = historicalRoot + '/relocated.yaml';
   await rename(join(workspace, oldEntry), join(workspace, newEntry));
-  const projectFile = join(workspace, historicalRoot, 'project.json');
-  const config = JSON.parse(await readFile(projectFile, 'utf8'));
   config.metadata.asyncapi.entry = 'relocated.yaml';
   await writeFile(projectFile, JSON.stringify(config));
   const against = '--against=' + base;

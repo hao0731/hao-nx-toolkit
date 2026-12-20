@@ -48,7 +48,7 @@ const bundle: PromiseExecutor<BundleOptions> = async ({ output }, context) => {
 
   const build = resolveAsyncApiTool(context.root, '@asyncapi/bundler').load();
   const yaml = await withStagedDocuments(documents, async (root) => {
-    const result = await build(join(root, entry));
+    const result = await build([join(root, entry)]);
     const text: unknown = result.yml();
     if (typeof text !== 'string' || !text.trim()) {
       throw new Error(`AsyncAPI bundler did not produce YAML for "${entry}".`);

@@ -17,7 +17,7 @@ export async function buildComparisonBundle(
       documents.get(entry),
       join(stage, entry),
     );
-    const result = await bundler(join(stage, entry));
+    const result = await bundler([join(stage, entry)]);
     const text: unknown = result.yml();
     if (typeof text !== 'string' || !text.trim())
       throw new Error(`Cannot bundle "${entry}".`);
