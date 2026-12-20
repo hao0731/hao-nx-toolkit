@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "type": "string",
+      "description": "Nx Protobuf contract project name."
+    },
+    "name": { "type": "string", "description": "Nx generated project name." },
+    "directory": {
+      "type": "string",
+      "description": "Workspace-relative directory for the generated project."
+    },
+    "preset": {
+      "type": "string",
+      "enum": ["go-grpc"],
+      "description": "Local Buf generation preset."
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated",
+      "description": "Dedicated output directory relative to the generated project."
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed",
+      "description": "Whether to track the generated output in Git."
+    }
+  },
+  "required": ["contract", "name", "preset"],
+  "additionalProperties": false
+}

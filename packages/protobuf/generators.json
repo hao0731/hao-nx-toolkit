@@ -19,6 +19,11 @@
       "factory": "./dist/generators/adopt/adopt",
       "schema": "./dist/generators/adopt/schema.json",
       "description": "Adopt an existing Buf v2 workspace without moving sources."
+    },
+    "codegen": {
+      "factory": "./dist/generators/codegen/codegen",
+      "schema": "./dist/generators/codegen/schema.json",
+      "description": "Scaffold a Protobuf generated project with local Buf plugins."
     }
   }
 }

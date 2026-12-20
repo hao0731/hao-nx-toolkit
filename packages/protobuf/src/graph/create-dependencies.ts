@@ -10,11 +10,16 @@ import { safePath } from '../executors/contract';
 import { validateBundles } from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
 
+import { validateCodegenTarget } from './validate-generated';
+
 export const createDependencies: CreateDependencies = (_options, context) => {
   const { workspaceRoot, projects, filesToProcess, fileMap } = context;
   validateBundles(workspaceRoot, projects);
   const links = [];
   for (const [source, project] of Object.entries(projects)) {
+    if (project.metadata?.protobufCodegen === true) {
+      validateCodegenTarget(workspaceRoot, source, projects);
+    }
     const sourceFile = posix.join(project.root, 'protobuf.codegen.json');
     if (!lstatSync(join(workspaceRoot, sourceFile), { throwIfNoEntry: false }))
       continue;

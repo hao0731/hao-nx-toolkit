@@ -14,12 +14,14 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 
 const plugins = ['protobuf'];
 const packageName = '@hao-nx-toolkit/protobuf';
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const repository = join(import.meta.dirname, '../../..');
+const goImport =
+  'example.com/status/libs/generated/protobuf/status-go/generated/corp/status/v1;statusv1';
 
 async function withRegistry(
   archive: Buffer,
@@ -259,12 +261,38 @@ it.each(['tarball', 'nx add'])(
           '--name=status-api',
           '--directory=contracts/status api',
           '--package=corp.status.v1',
-          '--goPackage=example.com/status;statusv1',
+          '--goPackage=' + goImport,
           '--javaPackage=com.example.status.v1',
         ];
         await generate('contract', ...contract, '--dry-run');
         expect(await workspaceDigest(workspace)).toBe(configured);
         await generate('contract', ...contract);
+        const generatedProject = [
+          '--contract=status-api',
+          '--name=status-go',
+          '--preset=go-grpc',
+        ];
+        const beforeCodegen = await workspaceDigest(workspace);
+        await generate('codegen', ...generatedProject, '--dry-run');
+        expect(await workspaceDigest(workspace)).toBe(beforeCodegen);
+        await generate('codegen', ...generatedProject);
+        const generatedRoot = join(
+          workspace,
+          'libs/generated/protobuf/status-go',
+        );
+        expect(
+          JSON.parse(
+            await readFile(
+              join(generatedRoot, 'protobuf.codegen.json'),
+              'utf8',
+            ),
+          ),
+        ).toMatchObject({
+          contract: 'status-api',
+          config: 'buf.gen.yaml',
+          outputDirectory: 'generated',
+          generatedMode: 'committed',
+        });
         const scaffold = await workspaceDigest(workspace);
         await generate('contract', ...contract);
         expect(await workspaceDigest(workspace)).toBe(scaffold);
@@ -389,7 +417,7 @@ it.each(['tarball', 'nx add'])(
         const detail = `syntax = "proto3";
 package corp.status.v1;
 import "google/protobuf/descriptor.proto";
-option go_package = "example.com/status;statusv1";
+option go_package = "${goImport}";
 option java_multiple_files = true;
 option java_package = "com.example.status.v1";
 extend google.protobuf.MessageOptions {
@@ -411,6 +439,116 @@ message Detail { string value = 1; }
           'dist/proto images/status-api/schema.binpb',
         );
         const originalImage = await readFile(image);
+        const toolDir = join(workspace, 'go-tools');
+        await mkdir(toolDir);
+        env.GOBIN = toolDir;
+        env.PATH = toolDir + delimiter + env.PATH;
+        await run('go', [
+          'install',
+          'google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11',
+        ]);
+        await run('go', [
+          'install',
+          'google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1',
+        ]);
+        const codegen = () =>
+          nx(['run', 'status-go:codegen', '--output-style=static']);
+        await codegen();
+        const stubs = join(generatedRoot, 'generated/corp/status/v1');
+        expect(await readFile(join(stubs, 'api.pb.go'), 'utf8')).toContain(
+          'type GetStatusResponse struct',
+        );
+        expect(await readFile(join(stubs, 'api_grpc.pb.go'), 'utf8')).toContain(
+          'RegisterStatusServiceServer',
+        );
+        const generatedOutput = join(generatedRoot, 'generated');
+        const expectedOutput = await workspaceDigest(generatedOutput);
+        const repeat = await codegen();
+        expect(repeat.stdout).toMatch(
+          /status-go:codegen[^\n]*\[(?:local|remote) cache\]/,
+        );
+        await rm(generatedOutput, { recursive: true });
+        const restoredCode = await codegen();
+        expect(restoredCode.stdout).toMatch(
+          /status-go:codegen[^\n]*\[(?:local|remote) cache\]/,
+        );
+        expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
+
+        const handWritten = join(stubs, 'notes.txt');
+        await writeFile(handWritten, 'keep me');
+        await expect(codegen()).rejects.toThrow(/unmanaged file/);
+        expect(await readFile(handWritten, 'utf8')).toBe('keep me');
+        await rm(handWritten);
+
+        const generator = join(
+          toolDir,
+          'protoc-gen-go' + (process.platform === 'win32' ? '.exe' : ''),
+        );
+        const generatorBytes = await readFile(generator);
+        try {
+          await writeFile(generator, 'unusable executable');
+          await expect(codegen()).rejects.toThrow(/protoc-gen-go/);
+          expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
+        } finally {
+          await writeFile(generator, generatorBytes);
+        }
+
+        const nativeTemplate = join(generatedRoot, 'buf.gen.yaml');
+        const templateSource = await readFile(nativeTemplate, 'utf8');
+        try {
+          await writeFile(
+            nativeTemplate,
+            templateSource.replaceAll(
+              'paths=source_relative',
+              'paths=unsupported',
+            ),
+          );
+          await expect(codegen()).rejects.toThrow(/unsupported/);
+          expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
+          expect(await readdir(generatedRoot)).not.toContain(
+            'generated.protobuf-staging',
+          );
+          await writeFile(
+            nativeTemplate,
+            templateSource.replaceAll('out: generated', 'out: ../unsafe'),
+          );
+          await expect(codegen()).rejects.toThrow(
+            /relative path inside the workspace/,
+          );
+          expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
+        } finally {
+          await writeFile(nativeTemplate, templateSource);
+        }
+        for (const name of ['go.mod', 'go.sum', 'status_test.go']) {
+          const fixtureFile = join(
+            import.meta.dirname,
+            '../fixtures',
+            name + '.txt',
+          );
+          await writeFile(join(workspace, name), await readFile(fixtureFile));
+        }
+        const rpc = await run('go', [
+          'test',
+          '-mod=readonly',
+          '-count=1',
+          '-v',
+          '.',
+        ]);
+        expect(rpc.stdout).toContain('--- PASS: TestGeneratedStatusRPC');
+
+        const nestedProject = join(generatedRoot, 'generated/nested');
+        await mkdir(nestedProject);
+        await writeFile(
+          join(nestedProject, 'project.json'),
+          JSON.stringify({ name: 'nested' }),
+        );
+        try {
+          await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+            /overlaps project root/,
+          );
+        } finally {
+          await rm(nestedProject, { recursive: true });
+        }
         await rm(image);
         const restored = await target('bundle');
         expect(restored.stdout).toMatch(

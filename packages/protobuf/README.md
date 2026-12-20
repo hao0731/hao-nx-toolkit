@@ -44,3 +44,20 @@ Consumers can import `resolveProtobufContract`, `createBundleDependency`,
 and `createBundleInput` from `@hao-nx-toolkit/protobuf/devkit`. Pass the
 resolved Nx project graph to discover the active bundle target and its
 workspace-relative image path.
+
+## Generate Go gRPC code
+
+Install the pinned Go generators and add their Go binary directory to `PATH`.
+
+```sh
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1
+nx generate @hao-nx-toolkit/protobuf:codegen --contract=status-api --name=status-go --preset=go-grpc
+nx run status-go:codegen
+```
+
+Set `go_package` in each source proto to its actual Go import path. For a root module named `example.com/status`, a proto at `corp/status/v1/api.proto` uses `example.com/status/libs/generated/protobuf/status-go/generated/corp/status/v1;statusv1` with the default generated project location.
+
+The generator creates `protobuf.codegen.json` and `buf.gen.yaml`. Change the project path with `--directory` and its dedicated output subdirectory with `--outputDirectory`. Use `--generatedMode=ephemeral` to ignore the dedicated output directory in Git. Set `codegenTargetName` in the plugin options to rename the inferred target.
+
+The target uses the contract's Buf image and the local plugins listed in the native template. Template `out` values must stay inside the dedicated output and template `inputs` are rejected. The executor checks the selected tools' versions, generates in an isolated directory, and replaces the output only after success. Keep `.protobuf-generated.json` alongside the generated source. Put handwritten files outside the generated directory.
