@@ -206,6 +206,7 @@ it.each(['registry', 'tarball'])(
         await verifyMissingTools(workspace, nx);
         await run(process.execPath, [
           join(repository, 'node_modules/typescript/bin/tsc'),
+          '--ignoreConfig',
           '--noEmit',
           '--module',
           'Node16',

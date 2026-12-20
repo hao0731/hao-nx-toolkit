@@ -389,6 +389,7 @@ it.each(['tarball', 'nx add'])(
         );
         await run(process.execPath, [
           join(repository, 'node_modules/typescript/bin/tsc'),
+          '--ignoreConfig',
           '--noEmit',
           '--skipLibCheck',
           '--strict',
