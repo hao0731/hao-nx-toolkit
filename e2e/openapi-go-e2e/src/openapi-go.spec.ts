@@ -123,6 +123,8 @@ async function install(withCore: boolean) {
     manager === 'pnpm'
       ? [
           'install',
+          // The second install adds Core to the disposable consumer's manifest.
+          '--no-frozen-lockfile',
           '--strict-peer-dependencies',
           '--store-dir',
           join(temp, 'store'),

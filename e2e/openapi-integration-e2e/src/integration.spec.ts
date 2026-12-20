@@ -177,6 +177,8 @@ beforeAll(async () => {
     NX_DAEMON: 'false',
     NX_ISOLATE_PLUGINS: 'false',
     NX_NO_CLOUD: 'true',
+    // Keep the nested task lines and cache markers identical on GitHub Actions.
+    NX_SKIP_LOG_GROUPING: 'true',
     FORCE_COLOR: '0',
     GOENV: 'off',
     GOTOOLCHAIN: 'local',
