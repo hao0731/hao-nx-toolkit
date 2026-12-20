@@ -18,6 +18,14 @@ const bundle: PromiseExecutor<BundleOptions> = async ({ output }, context) => {
     output ?? `dist/contracts/asyncapi/${name}/asyncapi.yaml`,
     'bundle output',
   );
+  const inferred =
+    context.targetName &&
+    context.projectGraph.nodes[name]?.data.targets?.[context.targetName];
+  if (inferred && inferred.options?.output !== relative) {
+    throw new Error(
+      'Set bundleDirectory in nx.json to change the inferred AsyncAPI bundle output.',
+    );
+  }
   const destination = workspacePath(context.root, 'bundle output', relative);
   if (!/\.ya?ml$/i.test(relative)) {
     throw new Error('Bundle output must be a workspace-relative YAML file.');

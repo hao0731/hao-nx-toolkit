@@ -1,22 +1,25 @@
 import { execa } from 'execa';
 import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
+  rename,
+  symlink,
   rm,
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 
-const plugins = ['asyncapi', 'protobuf'];
+const plugins = ['asyncapi', 'protobuf', 'openapi'];
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const repository = join(import.meta.dirname, '../../..');
 
-it('installs and loads the selected plugin tarballs in a separate workspace', async () => {
+it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one workspace', async () => {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'toolkit-contracts-')),
   );
@@ -86,8 +89,11 @@ it('installs and loads the selected plugin tarballs in a separate workspace', as
         expect.any(String),
         expect.any(Function),
       ]);
-      const symbol = plugin + 'Plugin';
-      expect(local(name + '/devkit')[symbol]).toBe(name);
+      const symbol =
+        plugin === 'openapi' ? 'resolveOpenApiContract' : plugin + 'Plugin';
+      expect(typeof local(name + '/devkit')[symbol]).toBe(
+        plugin === 'openapi' ? 'function' : 'string',
+      );
       expect(local(name + '/package.json').peerDependencies.nx).toBe(
         '^23.2.0 || ^24.0.0',
       );
@@ -115,7 +121,403 @@ it('installs and loads the selected plugin tarballs in a separate workspace', as
     );
     const { stdout } = await nx(['show', 'projects', '--json']);
     expect(JSON.parse(stdout)).toContain('fixture');
+    for (const [protocol, name] of [
+      ['asyncapi', 'events'],
+      ['protobuf', 'inventory'],
+      ['openapi', 'catalog'],
+    ]) {
+      await nx([
+        'generate',
+        scope + protocol + ':contract',
+        '--name=' + name,
+        '--no-interactive',
+        ...(protocol === 'protobuf'
+          ? [
+              '--goPackage=example.com/shop/inventory',
+              '--javaPackage=com.example.inventory',
+            ]
+          : []),
+      ]);
+    }
+    const nxConfig = JSON.parse(await readFile(nxJson, 'utf8'));
+    const renamed = plugins.map((protocol) => ({
+      plugin: scope + protocol,
+      options: {
+        bundleTargetName: protocol + '-bundle',
+        ...(protocol === 'asyncapi'
+          ? { bundleDirectory: 'build output/asyncapi' }
+          : {}),
+      },
+    }));
+    for (const configured of [renamed, [...renamed].reverse()]) {
+      await writeFile(
+        nxJson,
+        JSON.stringify({ ...nxConfig, plugins: configured }),
+      );
+      for (const [name, protocol] of [
+        ['events', 'asyncapi'],
+        ['inventory', 'protobuf'],
+        ['catalog', 'openapi'],
+      ]) {
+        const info = JSON.parse(
+          (await nx(['show', 'project', name, '--json'])).stdout,
+        );
+        expect(info.targets[protocol + '-bundle'].executor).toBe(
+          scope + protocol + ':bundle',
+        );
+        expect(info.targets.bundle).toBeUndefined();
+      }
+    }
+
+    await verifyAffected(workspace, nx, run, env);
+
+    const legacySpec = join(
+      workspace,
+      'contracts/openapi/catalog/openapi.yaml',
+    );
+    const legacyBytes = await readFile(legacySpec);
+    await expect(
+      nx([
+        'run',
+        'events:asyncapi-bundle',
+        '--output=contracts/openapi/catalog/openapi.yaml',
+        '--output-style=static',
+      ]),
+    ).rejects.toThrow(/Set bundleDirectory/);
+    expect(await readFile(legacySpec)).toEqual(legacyBytes);
+
+    await verifyHistory(workspace, nx, run);
+
+    // Collision detection must work before either output has been written.
+    await rm(
+      join(workspace, 'dist/contracts/protobuf/inventory/schema.binpb'),
+      {
+        force: true,
+      },
+    );
+    const colliding = renamed.map((entry) =>
+      entry.plugin === scope + 'asyncapi'
+        ? {
+            ...entry,
+            options: {
+              ...entry.options,
+              bundleDirectory: 'dist/contracts/protobuf/inventory/schema.binpb',
+            },
+          }
+        : entry,
+    );
+    await writeFile(
+      nxJson,
+      JSON.stringify({ ...nxConfig, plugins: colliding }),
+    );
+    await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+      /overlaps.*inventory/,
+    );
+    const collision = (protocol: string, bundleDirectory: string) =>
+      renamed.map((entry) =>
+        entry.plugin === scope + protocol
+          ? { ...entry, options: { ...entry.options, bundleDirectory } }
+          : entry,
+      );
+    await symlink(
+      join(workspace, 'fixture'),
+      join(workspace, 'linked-output'),
+      'junction',
+    );
+    for (const [directory, diagnostic] of [
+      ['linked-output', /symbolic link/],
+      ['.nx/output', /reserved/],
+      ['../outside', /relative path/],
+      ['build(output)', /parentheses/],
+      ['contracts/openapi/catalog', /overlaps.*catalog/],
+    ] as const) {
+      await writeFile(
+        nxJson,
+        JSON.stringify({
+          ...nxConfig,
+          plugins: collision('asyncapi', directory),
+        }),
+      );
+      await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+        diagnostic,
+      );
+    }
+    await writeFile(
+      nxJson,
+      JSON.stringify({
+        ...nxConfig,
+        plugins: collision(
+          'openapi',
+          'dist/contracts/protobuf/inventory/schema.binpb',
+        ),
+      }),
+    );
+    await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+      /overlaps.*inventory/,
+    );
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
 }, 240_000);
+
+type Run = (
+  program: string,
+  args: string[],
+  cwd?: string,
+) => PromiseLike<{ stdout: string }>;
+type Nx = (args: string[]) => PromiseLike<{ stdout: string }>;
+
+async function verifyAffected(
+  workspace: string,
+  nx: Nx,
+  run: Run,
+  env: NodeJS.ProcessEnv,
+) {
+  const generate = (protocol: string, generator: string, options: string[]) =>
+    nx([
+      'generate',
+      '@hao-nx-toolkit/' + protocol + ':' + generator,
+      '--no-interactive',
+      ...options,
+    ]);
+  for (const language of ['go', 'java']) {
+    const go = language === 'go';
+    await generate('asyncapi', 'models', [
+      '--contract=events',
+      '--name=events-' + language,
+      '--language=' + language,
+      '--package=' + (go ? 'events' : 'com.example.events'),
+    ]);
+    await generate('protobuf', 'codegen', [
+      '--contract=inventory',
+      '--name=inventory-' + language,
+      '--preset=' + language + '-grpc',
+    ]);
+  }
+  const template = 'tools/go-ports';
+  await cp(
+    join(repository, 'examples/asyncapi-only/templates/go-ports'),
+    join(workspace, template),
+    { recursive: true },
+  );
+  await generate('asyncapi', 'template', [
+    '--contract=events',
+    '--name=events-ports',
+    '--template=' + template,
+    '--modelProject=events-go',
+    '--parameters=' +
+      JSON.stringify({
+        package: 'ports',
+        role: 'publisher',
+        modelImport: 'example.com/shop/events',
+      }),
+  ]);
+
+  const consumers = {
+    order: ['events-go', 'events-ports', 'inventory-go'],
+    fulfillment: ['events-java'],
+    stock: ['inventory-go'],
+    'stock-client': ['inventory-java'],
+  };
+  for (const [consumer, generated] of Object.entries(consumers)) {
+    const root = join(workspace, 'services', consumer);
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        name: consumer,
+        targets: { build: { command: 'node --version' } },
+      }),
+    );
+    for (const project of generated) {
+      await generate(
+        project.startsWith('events-') ? 'asyncapi' : 'protobuf',
+        'connect',
+        ['--consumer=' + consumer, '--generated=' + project, '--targets=build'],
+      );
+    }
+  }
+  await mkdir(join(workspace, 'checkout'));
+  await writeFile(
+    join(workspace, 'checkout/project.json'),
+    JSON.stringify({
+      name: 'checkout',
+      implicitDependencies: Object.keys(consumers),
+    }),
+  );
+
+  const full = process.env.TOOLKIT_E2E_JAVA_GRPC === '1';
+  const generateAll = () =>
+    nx(['run-many', '-t', 'codegen', '--output-style=static']);
+  await generate('asyncapi', 'init', ['--models']);
+  if (full) {
+    const bin = join(workspace, 'go-tools');
+    for (const tool of [
+      'google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11',
+      'google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1',
+    ]) {
+      env.GOBIN = bin;
+      await run('go', ['install', tool]);
+    }
+    env.PATH = bin + delimiter + env.PATH;
+    await generateAll();
+    const second = await generateAll();
+    expect(second.stdout).toMatch(/inventory-go:codegen +\[local cache\]/);
+    expect(second.stdout).toMatch(/events-java:codegen +\[local cache\]/);
+  }
+
+  const scenarios = [
+    {
+      file: 'contracts/asyncapi/events/asyncapi.yaml',
+      change: (source: string) =>
+        source.replace('type: string', 'type: integer'),
+      affected: [
+        'events',
+        'events-go',
+        'events-java',
+        'events-ports',
+        'order',
+        'fulfillment',
+        'checkout',
+      ],
+      generated: ['events-go', 'events-java', 'events-ports'],
+    },
+    {
+      file: 'contracts/protobuf/inventory/proto/api/v1/api.proto',
+      change: (source: string) =>
+        source.replace('string status', 'int32 status'),
+      affected: [
+        'inventory',
+        'inventory-go',
+        'inventory-java',
+        'order',
+        'stock',
+        'stock-client',
+        'checkout',
+      ],
+      generated: ['inventory-go', 'inventory-java'],
+    },
+    {
+      file: 'libs/generated/protobuf/inventory-java/buf.gen.yaml',
+      change: (source: string) => source + '\n# Java-only template edit\n',
+      affected: ['inventory-java', 'stock-client', 'checkout'],
+      generated: ['inventory-java'],
+    },
+  ];
+  for (const { file, change, affected, generated } of scenarios) {
+    const path = join(workspace, file);
+    const original = await readFile(path, 'utf8');
+    const modified = change(original);
+    expect(modified).not.toBe(original);
+    await writeFile(path, modified);
+    const result = await nx([
+      'show',
+      'projects',
+      '--affected',
+      '--files=' + file,
+      '--json',
+    ]);
+    expect(JSON.parse(result.stdout).sort()).toEqual(affected.sort());
+    if (full) {
+      const executed = (await generateAll()).stdout;
+      for (const name of [
+        'events-go',
+        'events-java',
+        'events-ports',
+        'inventory-go',
+        'inventory-java',
+      ]) {
+        const line = executed
+          .split('\n')
+          .find((entry) => entry.startsWith('> nx run ' + name + ':codegen'));
+        expect(line).toBeDefined();
+        if (generated.includes(name)) expect(line).not.toMatch(/local cache/);
+        else expect(line).toMatch(/local cache/);
+      }
+    }
+    await writeFile(path, original);
+    if (full) await generateAll();
+  }
+
+  if (full) {
+    const taskFile = join(workspace, 'order-task-graph.json');
+    await nx(['run', 'order:build', '--graph=' + taskFile]);
+    const graph = JSON.parse(await readFile(taskFile, 'utf8'));
+    const taskGraph = graph.tasks ?? graph.taskGraph;
+    const prerequisites = (target: string) =>
+      taskGraph.dependencies[target]
+        .map((item: string | { id: string }) =>
+          typeof item === 'string' ? item : item.id,
+        )
+        .sort();
+    expect(prerequisites('order:build')).toEqual([
+      'events-go:codegen',
+      'events-ports:codegen',
+      'inventory-go:codegen',
+    ]);
+    expect(prerequisites('inventory-go:codegen')).toEqual([
+      'inventory:protobuf-bundle',
+    ]);
+    expect(prerequisites('events-ports:codegen')).toEqual([
+      'events:asyncapi-bundle',
+    ]);
+  }
+  if (full) {
+    const output = join(
+      workspace,
+      'libs/generated/asyncapi/events-go/generated',
+    );
+    const handwritten = join(output, 'manual.go');
+    await writeFile(handwritten, 'package events\n// Handwritten fixture\n');
+    await expect(nx(['run', 'events-go:codegen'])).rejects.toThrow(
+      /unmanaged/i,
+    );
+    expect(await readFile(handwritten, 'utf8')).toContain(
+      'Handwritten fixture',
+    );
+    await rm(handwritten);
+  }
+}
+
+async function verifyHistory(workspace: string, nx: Nx, run: Run) {
+  const git = (args: string[]) => run('git', args);
+  await git(['init', '-q']);
+  const root = 'contracts/asyncapi/events';
+  await git([
+    'add',
+    'nx.json',
+    root,
+    'contracts/protobuf/inventory',
+    'contracts/openapi/catalog',
+  ]);
+  await git([
+    '-c',
+    'user.name=Contract Fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'Original contracts',
+  ]);
+  const baseline = (await git(['rev-parse', 'HEAD'])).stdout;
+  const index = (await git(['ls-files', '--stage'])).stdout;
+  await rename(
+    join(workspace, root, 'asyncapi.yaml'),
+    join(workspace, root, 'renamed.yaml'),
+  );
+  const projectFile = join(workspace, root, 'project.json');
+  const project = JSON.parse(await readFile(projectFile, 'utf8'));
+  project.metadata.asyncapi.entry = 'renamed.yaml';
+  await writeFile(projectFile, JSON.stringify(project));
+  const result = await nx([
+    'run',
+    'events:breaking',
+    '--against=' + baseline,
+    '--output-style=static',
+  ]);
+  expect(result.stdout).toContain('AsyncAPI events: pass');
+  expect((await git(['rev-parse', 'HEAD'])).stdout).toBe(baseline);
+  expect((await git(['ls-files', '--stage'])).stdout).toBe(index);
+}

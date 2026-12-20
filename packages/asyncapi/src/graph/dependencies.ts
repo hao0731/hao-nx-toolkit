@@ -60,7 +60,25 @@ export const createDependencies: CreateDependencies = (
     for (const { file } of files) owners.set(file, project);
   }
   const dependencies = [];
-  const bundleOutputs = new Set<string>();
+  const bundleOutputs = new Map<string, string>();
+  const contractInputs = new Set<string>();
+  const foreignOutputs = new Map<string, string>();
+  for (const [name, project] of Object.entries(projects)) {
+    for (const [target, settings] of Object.entries(project.targets ?? {})) {
+      if (
+        !/^@hao-nx-toolkit\/(?:openapi(?:-go)?|protobuf):(?:bundle|codegen)$/.test(
+          settings.executor ?? '',
+        )
+      )
+        continue;
+      for (const declaration of settings.outputs ?? []) {
+        const path = declaration
+          .replace(/^\{workspaceRoot\}\/(?:\.\/)?/, '')
+          .replace(/\[([[\]{}()*?])\]/g, '$1');
+        foreignOutputs.set(path, name + ':' + target);
+      }
+    }
+  }
   for (const [name, project] of Object.entries(projects)) {
     const governance = project.targets?.[options.checkDeletionsTargetName];
     if (
@@ -127,16 +145,9 @@ export const createDependencies: CreateDependencies = (
       project.root,
       parseAsyncApiContractMetadata(metadata, name),
     );
-    const normalizedOutput = output.toLowerCase();
-    if (
-      bundleOutputs.has(normalizedOutput) ||
-      Array.from(files).some((file) => file.toLowerCase() === normalizedOutput)
-    ) {
-      throw new Error(
-        `${name}:${bundleTargetName} bundle output "${output}" overlaps another bundle or contract source.`,
-      );
-    }
-    bundleOutputs.add(normalizedOutput);
+    workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
+    for (const file of files) contractInputs.add(file);
+    bundleOutputs.set(name + ':' + bundleTargetName, output);
     const references = new Set<string>();
     for (const file of files) {
       const owner = owners.get(file);
@@ -148,6 +159,22 @@ export const createDependencies: CreateDependencies = (
         target,
         type: DependencyType.implicit as const,
       });
+    }
+  }
+  for (const [label, output] of bundleOutputs) {
+    const conflict =
+      [...bundleOutputs].find(
+        ([other, path]) => other !== label && overlaps(output, path),
+      )?.[0] ??
+      [...foreignOutputs].find(([path]) => overlaps(output, path))?.[1] ??
+      [...contractInputs].find((path) => overlaps(output, path)) ??
+      Object.values(projects).find(
+        ({ root }) => root !== '.' && overlaps(output, root),
+      )?.root;
+    if (conflict) {
+      throw new Error(
+        `${label} bundle output "${output}" overlaps "${conflict}". Set a separate bundleDirectory in nx.json.`,
+      );
     }
   }
   const generated = new Set<string>();
@@ -191,7 +218,9 @@ export const createDependencies: CreateDependencies = (
         target,
       );
     if (
-      [...generated, ...bundleOutputs].some((path) => overlaps(output, path)) ||
+      [...generated, ...bundleOutputs.values(), ...foreignOutputs.keys()].some(
+        (path) => overlaps(output, path),
+      ) ||
       Object.entries(projects).some(
         ([other, value]) =>
           other !== name && value.root !== '.' && overlaps(output, value.root),

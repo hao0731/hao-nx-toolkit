@@ -40,9 +40,14 @@ export function parseAsyncApiPluginOptions(
       result.breaking = value as Record<string, unknown>;
     } else if (key === 'bundleDirectory' && typeof value === 'string') {
       result.bundleDirectory = relativePath(value, 'bundleDirectory');
-      if (/[[\]{}()*?!]/.test(result.bundleDirectory)) {
+      if (
+        /[[\]{}()*?!]/.test(result.bundleDirectory) ||
+        result.bundleDirectory
+          .split('/')
+          .some((part) => /^(?:\.git|\.nx|node_modules)$/i.test(part))
+      ) {
         throw new Error(
-          'bundleDirectory must be a literal Nx output path without glob characters or parentheses.',
+          'bundleDirectory must be a literal Nx output path outside reserved directories and without glob characters or parentheses.',
         );
       }
     } else if (

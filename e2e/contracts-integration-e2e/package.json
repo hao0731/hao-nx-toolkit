@@ -7,6 +7,7 @@
     "sourceRoot": "e2e/contracts-integration-e2e/src",
     "implicitDependencies": [
       "asyncapi",
+      "openapi",
       "protobuf"
     ],
     "targets": {
