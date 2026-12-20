@@ -1,5 +1,10 @@
 {
   "executors": {
+    "breaking": {
+      "implementation": "./dist/executors/breaking/breaking",
+      "schema": "./dist/executors/breaking/schema.json",
+      "description": "Check an OpenAPI bundle for breaking changes."
+    },
     "lint": {
       "implementation": "./dist/executors/lint/lint",
       "schema": "./dist/executors/lint/schema.json",

@@ -16,6 +16,7 @@ import { openApiBundleExecutor } from '../devkit/contract';
 
 const corePlugin = '@hao-nx-toolkit/openapi';
 const lintExecutor = `${corePlugin}:lint`;
+const breakingExecutor = `${corePlugin}:breaking`;
 const excludedDiscoveryDirectories = new Set([
   'dist',
   'generated',
@@ -110,6 +111,11 @@ function assertTargetCompatible(
   ) {
     throw new Error(
       `${file}: OpenAPI project "${name}" already uses target "${target}". Set ${option} in nx.json to a different target name.`,
+    );
+  }
+  if (executor === breakingExecutor && authored?.cache === true) {
+    throw new Error(
+      `${file}: OpenAPI target "${name}:${target}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
     );
   }
 }
@@ -214,6 +220,7 @@ export const createNodesV2: CreateNodesV2 = [
         for (const [option, target, executor] of [
           ['lintTargetName', options.lintTargetName, lintExecutor],
           ['bundleTargetName', bundle.target, openApiBundleExecutor],
+          ['breakingTargetName', options.breakingTargetName, breakingExecutor],
         ]) {
           if (projectFile)
             assertTargetCompatible(
@@ -260,6 +267,11 @@ export const createNodesV2: CreateNodesV2 = [
                       cache: true,
                       inputs,
                       outputs: [],
+                    },
+                    [options.breakingTargetName]: {
+                      executor: breakingExecutor,
+                      dependsOn: [bundle.target],
+                      cache: false,
                     },
                     [bundle.target]: {
                       executor: openApiBundleExecutor,

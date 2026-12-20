@@ -106,6 +106,19 @@ describe('Core project inference', () => {
     }
   });
 
+  it('rejects turning on cache for the breaking executor with a moving ref', async () => {
+    write('contracts/auth/project.json', {
+      name: 'auth-api',
+      metadata: { openapi: { entry: 'spec.yaml' } },
+      targets: {
+        breaking: { executor: '@hao-nx-toolkit/openapi:breaking', cache: true },
+      },
+    });
+    await expect(projects()).rejects.toThrow(
+      /auth-api.*breaking.*must not be cached/,
+    );
+  });
+
   it('reports collisions with explicitly authored targets and suggests renaming', async () => {
     write('contracts/auth/project.json', {
       name: 'auth-api',
@@ -223,6 +236,7 @@ describe('Core project inference', () => {
       include: ['contracts/**'],
       lintTargetName: 'verify-api',
       bundleTargetName: 'assemble-api',
+      breakingTargetName: 'check-api-compat',
       bundleDirectory: 'outputs with spaces',
     });
     expect(Object.keys(result)).toEqual(['contracts/auth']);
@@ -231,6 +245,11 @@ describe('Core project inference', () => {
         executor: '@hao-nx-toolkit/openapi:lint',
         cache: true,
         outputs: [],
+      },
+      'check-api-compat': {
+        executor: '@hao-nx-toolkit/openapi:breaking',
+        cache: false,
+        dependsOn: ['assemble-api'],
       },
       'assemble-api': {
         executor: '@hao-nx-toolkit/openapi:bundle',
