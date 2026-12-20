@@ -200,6 +200,14 @@ it.each(['registry', 'tarball'])(
         await verifyExecutors(workspace, nx);
         await verifyBundles(workspace, nx, local);
         await verifyMissingTools(workspace, nx);
+        await run(process.execPath, [
+          join(repository, 'node_modules/typescript/bin/tsc'),
+          '--noEmit',
+          '--module',
+          'Node16',
+          '--skipLibCheck',
+          'contract-consumer.cts',
+        ]);
       }
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toEqual(
@@ -430,14 +438,6 @@ async function verifyExecutors(
   nx: (args: string[]) => PromiseLike<unknown>,
 ): Promise<void> {
   const root = join(workspace, 'contracts/asyncapi/single-yaml');
-  const config = join(root, 'project.json');
-  const project = JSON.parse(await readFile(config, 'utf8'));
-  const executor = '@hao-nx-toolkit/asyncapi:';
-  project.targets = {
-    validate: { executor: executor + 'validate' },
-    lint: { executor: executor + 'lint', dependsOn: ['validate'] },
-  };
-  await writeFile(config, JSON.stringify(project));
   const source = join(root, 'asyncapi.yaml');
   const valid = await readFile(source, 'utf8');
   await nx(['run', 'single-yaml:validate', '--output-style=static']);
@@ -476,11 +476,33 @@ async function verifyExecutors(
 
 async function verifyBundles(
   workspace: string,
-  nx: (args: string[]) => PromiseLike<unknown>,
+  nx: (args: string[]) => PromiseLike<{ stdout: string }>,
   local: NodeJS.Require,
 ): Promise<void> {
+  const nxJson = join(workspace, 'nx.json');
+  const settings = await readFile(nxJson, 'utf8');
+  await writeFile(
+    nxJson,
+    JSON.stringify({
+      ...JSON.parse(settings),
+      plugins: [
+        {
+          plugin: '@hao-nx-toolkit/asyncapi',
+          options: {
+            validateTargetName: 'event-validate',
+            lintTargetName: 'event-lint',
+            bundleTargetName: 'event-bundle',
+          },
+        },
+      ],
+    }),
+  );
   const shared = join(workspace, 'shared');
   await mkdir(shared);
+  await writeFile(
+    join(shared, 'project.json'),
+    JSON.stringify({ name: 'shared-schemas' }),
+  );
   await writeFile(
     join(shared, 'shared-status.json'),
     JSON.stringify({
@@ -495,12 +517,6 @@ async function verifyBundles(
     const config = join(root, 'project.json');
     const project = JSON.parse(await readFile(config, 'utf8'));
     delete project.metadata.asyncapi.ruleset;
-    const prefix = '@hao-nx-toolkit/asyncapi:';
-    project.targets = {
-      validate: { executor: prefix + 'validate' },
-      lint: { executor: prefix + 'lint', dependsOn: ['validate'] },
-      bundle: { executor: prefix + 'bundle', dependsOn: ['lint'] },
-    };
     await writeFile(config, JSON.stringify(project));
     const file = join(root, 'asyncapi.' + format);
     const original = await readFile(file, 'utf8');
@@ -511,7 +527,7 @@ async function verifyBundles(
     expect(contract).not.toBe(original);
     await writeFile(file, contract);
     const runBundle = () =>
-      nx(['run', name + ':bundle', '--output-style=static']);
+      nx(['run', name + ':event-bundle', '--output-style=static']);
     await runBundle();
 
     const output = join(
@@ -537,6 +553,83 @@ async function verifyBundles(
     expect(await readFile(output, 'utf8')).toBe(bundled);
     await writeFile(file, contract);
   }
+  const { stdout: affected } = await nx([
+    'show',
+    'projects',
+    '--affected',
+    '--json',
+    '--files=shared/shared-status.json',
+  ]);
+  const selected = JSON.parse(affected);
+  expect(selected).toEqual(
+    expect.arrayContaining(['modular-yaml', 'modular-json', 'shared-schemas']),
+  );
+  expect(selected).not.toContain('single-yaml');
+  expect(selected).not.toContain('legacy-events');
+
+  const { stdout: graph } = await nx(['graph', '--print']);
+  const devkit = local('@hao-nx-toolkit/asyncapi/devkit');
+  const descriptor = devkit.resolveAsyncApiContract(
+    JSON.parse(graph).graph,
+    'modular-yaml',
+  );
+  expect(descriptor).toEqual({
+    name: 'modular-yaml',
+    protocol: 'asyncapi',
+    root: 'contracts/asyncapi/modular-yaml',
+    entry: 'contracts/asyncapi/modular-yaml/asyncapi.yaml',
+    bundle: {
+      target: 'event-bundle',
+      output: 'dist/contracts/asyncapi/modular-yaml/asyncapi.yaml',
+    },
+  });
+
+  await writeFile(
+    join(workspace, 'contract-consumer.cts'),
+    [
+      "import { resolveAsyncApiContract, createBundleDependency, createBundleInput } from '@hao-nx-toolkit/asyncapi/devkit';",
+      "import type { AsyncApiContractDescriptor } from '@hao-nx-toolkit/asyncapi/devkit';",
+      'export function link(graph: Parameters<typeof resolveAsyncApiContract>[0]) {',
+      "  const contract: AsyncApiContractDescriptor = resolveAsyncApiContract(graph, 'modular-yaml');",
+      '  return { dependsOn: [createBundleDependency(contract)], inputs: [createBundleInput(contract)] };',
+      '}',
+    ].join('\n'),
+  );
+
+  const output = join(workspace, descriptor.bundle.output);
+  const originalBundle = await readFile(output, 'utf8');
+  await rm(output);
+  const restored = await nx([
+    'run',
+    'modular-yaml:event-bundle',
+    '--output-style=static',
+  ]);
+  expect(restored.stdout).toMatch(/modular-yaml:event-bundle +\[local cache\]/);
+  expect(await readFile(output, 'utf8')).toBe(originalBundle);
+  await writeFile(
+    join(shared, 'shared-status.json'),
+    JSON.stringify({
+      type: 'object',
+      properties: { status: { type: 'integer' } },
+    }),
+  );
+  for (const name of ['modular-yaml', 'modular-json']) {
+    await nx(['run', name + ':event-bundle', '--output-style=static']);
+    const bundled = await readFile(
+      join(workspace, 'dist/contracts/asyncapi', name, 'asyncapi.yaml'),
+      'utf8',
+    );
+    const parsed = await new Parser().parse(bundled);
+    expect(
+      parsed.document
+        .allMessages()
+        .all()[0]
+        .payload()
+        .properties()
+        .status.type(),
+    ).toBe('integer');
+  }
+  await writeFile(nxJson, settings);
 }
 
 async function verifyMissingTools(

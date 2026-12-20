@@ -60,3 +60,21 @@ The entry and optional ruleset are relative to the contract project. Document
 references may cross project directories within the workspace. Use relative
 YAML or JSON references. The executors reject remote references, symlink paths,
 and references outside the workspace.
+
+Nx infers these targets for projects with `metadata.asyncapi.entry` in
+`project.json` or `package.json#nx`. Keep the metadata in one file. Local
+references add dependencies on the projects that own the referenced files, so
+a shared schema change affects its consumers. Keep these inputs visible to Nx.
+
+The plugin registration accepts `validateTargetName`, `lintTargetName`,
+`bundleTargetName`, and `bundleDirectory`. For example, set
+`"bundleTargetName": "event-bundle"` when another plugin owns `bundle`.
+The inferred task sequence follows the configured names. To move bundles,
+set `bundleDirectory` to a workspace-relative directory such as
+`dist/event contracts`. Keep the inferred single-file output declaration and
+task dependencies. Nx hashes the input documents, ruleset, project
+configuration, dependency lockfile, and workspace tool identities.
+
+Consumers can import `resolveAsyncApiContract`, `createBundleDependency`, and
+`createBundleInput` from `@hao-nx-toolkit/asyncapi/devkit`. They describe the
+resolved contract and use its bundle target and output for task configuration.

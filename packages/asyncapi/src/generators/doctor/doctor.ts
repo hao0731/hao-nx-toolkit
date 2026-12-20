@@ -6,7 +6,11 @@ import {
 } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { asyncapiPlugin } from '../../devkit';
+import {
+  asyncapiPlugin,
+  readAsyncApiPluginOptions,
+  resolveAsyncApiContract,
+} from '../../devkit';
 import { resolveAsyncApiTool, type AsyncApiTool } from '../../tools/resolve';
 
 export default async function doctorGenerator(tree: Tree): Promise<void> {
@@ -37,13 +41,14 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
   tool('@stoplight/spectral-cli');
   command('git', ['--version']);
 
-  const registration = readNxJson(tree)?.plugins?.find(
+  const config = readNxJson(tree) ?? {};
+  const registered = config.plugins?.some(
     (entry) =>
       (typeof entry === 'string' ? entry : entry.plugin) === asyncapiPlugin,
   );
-  if (registration) {
-    logger.info(
-      `AsyncAPI settings: ${JSON.stringify(typeof registration === 'string' ? {} : (registration.options ?? {}))}`,
+  if (registered) {
+    probe('AsyncAPI settings', () =>
+      JSON.stringify(readAsyncApiPluginOptions(config)),
     );
   } else {
     logger.warn(
@@ -64,7 +69,8 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
           const entry = join(data.root, contractEntry);
           if (!tree.exists(entry))
             throw new Error(`Missing contract entry ${entry}.`);
-          return entry;
+          const descriptor = resolveAsyncApiContract(graph, name);
+          return `${entry} → ${descriptor.bundle.target} → ${descriptor.bundle.output}`;
         });
       }
 
