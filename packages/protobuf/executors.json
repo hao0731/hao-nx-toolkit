@@ -1,3 +1,24 @@
 {
-  "executors": {}
+  "executors": {
+    "lint": {
+      "implementation": "./dist/executors/lint",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Lint a Protobuf contract with Buf."
+    },
+    "format": {
+      "implementation": "./dist/executors/format",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Format the Protobuf sources in place."
+    },
+    "format-check": {
+      "implementation": "./dist/executors/format#formatCheck",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Check Protobuf source formatting."
+    },
+    "bundle": {
+      "implementation": "./dist/executors/bundle",
+      "schema": "./dist/executors/bundle.schema.json",
+      "description": "Build a Protobuf contract image."
+    }
+  }
 }

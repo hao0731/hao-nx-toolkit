@@ -286,9 +286,125 @@ it.each(['tarball', 'nx add'])(
             [join(workspace, 'node_modules/@bufbuild/buf/bin/buf'), ...args],
             status,
           );
-        await buf('lint');
-        await buf('format', '--diff', '--exit-code');
-        await buf('build');
+        const projectPath = join(status, 'project.json');
+        const project = JSON.parse(await readFile(projectPath, 'utf8'));
+        await writeFile(
+          projectPath,
+          JSON.stringify({
+            ...project,
+            targets: {
+              lint: { executor: packageName + ':lint' },
+              'format-check': { executor: packageName + ':format-check' },
+              format: { executor: packageName + ':format' },
+              bundle: { executor: packageName + ':bundle' },
+            },
+          }),
+        );
+        const target = (name: string) =>
+          nx(['run', 'status-api:' + name, '--output-style=static']);
+        await target('lint');
+        const invalid = join(status, 'proto/corp/status/v1/diagnostic.proto');
+        await writeFile(
+          invalid,
+          'syntax = "proto3"; package corp.status.v1; message BAD_name {}',
+        );
+        await expect(target('lint')).rejects.toThrow(
+          /diagnostic[.]proto.*Message name "BAD_name"/s,
+        );
+        await rm(invalid);
+        const source = join(status, 'proto/corp/status/v1/api.proto');
+        const canonical = await readFile(source, 'utf8');
+        const unformatted = canonical.replace('syntax = ', 'syntax=');
+        await writeFile(source, unformatted);
+        await expect(target('format-check')).rejects.toThrow(/api[.]proto/);
+        expect(await readFile(source, 'utf8')).toBe(unformatted);
+        await target('format');
+        expect(await readFile(source, 'utf8')).toBe(canonical);
+        await target('format-check');
+        const importFile = join(status, 'proto/corp/status/v1/detail.proto');
+        const detail = `syntax = "proto3";
+package corp.status.v1;
+import "google/protobuf/descriptor.proto";
+option go_package = "example.com/status;statusv1";
+option java_multiple_files = true;
+option java_package = "com.example.status.v1";
+extend google.protobuf.MessageOptions {
+  string category = 51000;
+}
+message Detail { string value = 1; }
+`;
+        await writeFile(importFile, detail);
+        const importing =
+          canonical.replace(
+            'package corp.status.v1;',
+            'package corp.status.v1; import "corp/status/v1/detail.proto";',
+          ) +
+          '\nmessage Record { option (category) = "inventory"; Detail detail = 1; }\n';
+        await writeFile(source, importing);
+        await target('bundle');
+        const image = join(
+          workspace,
+          'dist/contracts/protobuf/status-api/schema.binpb',
+        );
+        const originalImage = await readFile(image);
+        const inspected = join(workspace, 'inspect.json');
+        await buf('build', image, '--output', inspected);
+        const { file } = JSON.parse(await readFile(inspected, 'utf8'));
+        expect(file).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: 'corp/status/v1/detail.proto' }),
+            expect.objectContaining({
+              name: 'corp/status/v1/api.proto',
+              dependency: ['corp/status/v1/detail.proto'],
+              messageType: expect.arrayContaining([
+                expect.objectContaining({
+                  name: 'Record',
+                  options: { '[corp.status.v1.category]': 'inventory' },
+                }),
+              ]),
+              sourceCodeInfo: {
+                location: expect.arrayContaining([expect.any(Object)]),
+              },
+            }),
+          ]),
+        );
+        await rm(importFile);
+        await expect(target('bundle')).rejects.toThrow(
+          /imported file does not exist/,
+        );
+        expect(await readFile(image)).toEqual(originalImage);
+        await writeFile(
+          importFile,
+          detail.replace('string value', 'int32 value'),
+        );
+        await target('bundle');
+        expect(await readFile(image)).not.toEqual(originalImage);
+        const contractConfig = join(status, 'buf.yaml');
+        const originalConfig = await readFile(contractConfig, 'utf8');
+        await writeFile(
+          contractConfig,
+          originalConfig + '\ndeps: [buf.build/googleapis/googleapis]\n',
+        );
+        await expect(target('bundle')).rejects.toThrow(/Missing .*buf[.]lock/);
+        await expect(access(join(status, 'buf.lock'))).rejects.toThrow();
+
+        await writeFile(contractConfig, originalConfig);
+        const bufManifest = local.resolve('@bufbuild/buf/package.json');
+        const pinnedManifest = await readFile(bufManifest, 'utf8');
+        await writeFile(
+          bufManifest,
+          JSON.stringify({
+            ...JSON.parse(pinnedManifest),
+            version: '1.75.0',
+          }),
+        );
+        try {
+          await expect(target('lint')).rejects.toThrow(
+            /Expected Buf 1[.]76[.]0, found package version 1[.]75[.]0/,
+          );
+        } finally {
+          await writeFile(bufManifest, pinnedManifest);
+        }
 
         const native = join(fixture, 'proto');
         await mkdir(native);
