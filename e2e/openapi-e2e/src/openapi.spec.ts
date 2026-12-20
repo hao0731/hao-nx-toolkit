@@ -437,6 +437,112 @@ it(
 );
 
 it(
+  'prevents a custom bundle destination from replacing another contract entry',
+  async () => {
+    const configuration = readFileSync(join(workspace, 'nx.json'));
+    const other = 'openapi-artifacts/auth-api';
+    const otherEntry = other + '/openapi.yaml';
+    const original = JSON.stringify(spec).replace(
+      './token-request.json',
+      '#/components/schemas/Token',
+    );
+    // The conflicting entry is a valid contract document with an independent schema.
+    const protectedContract = {
+      ...JSON.parse(original),
+      components: { schemas: { Token: { type: 'string' } } },
+    };
+    try {
+      json(workspace, other + '/project.json', {
+        name: 'protected-contract',
+        metadata: { openapi: { entry: 'openapi.yaml' } },
+      });
+      write(workspace, otherEntry, JSON.stringify(protectedContract));
+      write(workspace, other + '/redocly.yaml', 'extends: [recommended]');
+      const before = readFileSync(join(workspace, otherEntry));
+      json(workspace, 'nx.json', {
+        ...JSON.parse(configuration.toString()),
+        plugins: [
+          { plugin: core, options: { bundleDirectory: 'openapi-artifacts' } },
+        ],
+      });
+
+      const result = await run(workspace, runtime, process.execPath, [
+        nx,
+        'run',
+        'auth-api:bundle',
+        '--output-style=static',
+      ]);
+      expect(result.code, result.message).toBe(1);
+      expect(result.message).toMatch(
+        /auth-api:bundle bundle output.*overlaps.*openapi-artifacts\/auth-api\/openapi.yaml/,
+      );
+      expect(readFileSync(join(workspace, otherEntry))).toEqual(before);
+    } finally {
+      write(workspace, 'nx.json', configuration);
+      rmSync(join(workspace, 'openapi-artifacts'), {
+        recursive: true,
+        force: true,
+      });
+    }
+  },
+  timeout,
+);
+
+it(
+  'blocks a renamed target with missing prerequisites before an existing bundle can be compared',
+  async () => {
+    const configuration = readFileSync(join(workspace, 'nx.json'));
+    const projectFile = contract + '/project.json';
+    const project = readFileSync(join(workspace, projectFile));
+    try {
+      json(workspace, 'nx.json', {
+        ...JSON.parse(configuration.toString()),
+        plugins: [
+          {
+            plugin: core,
+            options: {
+              lintTargetName: 'verify-spec',
+              bundleTargetName: 'assemble-spec',
+              breakingTargetName: 'compare-spec',
+            },
+          },
+        ],
+      });
+      await nxSuccess('run', 'auth-api:assemble-spec', '--output-style=static');
+      const previousBundle = readFileSync(join(workspace, bundle));
+      for (const [target, prerequisite] of [
+        ['assemble-spec', 'verify-spec'],
+        ['compare-spec', 'assemble-spec'],
+      ]) {
+        json(workspace, projectFile, {
+          ...JSON.parse(project.toString()),
+          targets: { [target]: { dependsOn: [] } },
+        });
+        const result = await run(workspace, runtime, process.execPath, [
+          nx,
+          'run',
+          'auth-api:compare-spec',
+          '--against=' + sha,
+          '--output-style=static',
+        ]);
+        expect(result.code, result.message).toBe(1);
+        expect(result.message).toContain(
+          'auth-api:' +
+            target +
+            ' must depend directly on auth-api:' +
+            prerequisite,
+        );
+        expect(readFileSync(join(workspace, bundle))).toEqual(previousBundle);
+      }
+    } finally {
+      write(workspace, 'nx.json', configuration);
+      write(workspace, projectFile, project);
+    }
+  },
+  timeout,
+);
+
+it(
   'detects deletion independently and tracks preserved identity across a move and explicit rename',
   async () => {
     const check = 'openapi-governance:check-deletions';

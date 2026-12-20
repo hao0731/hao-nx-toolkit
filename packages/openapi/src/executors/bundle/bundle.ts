@@ -1,42 +1,21 @@
 import type { PromiseExecutor } from '@nx/devkit';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-} from 'node:fs/promises';
-import { basename, dirname, join, sep } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import {
   parseOpenApiContractMetadata,
   resolveWorkspacePath,
 } from '../../config';
+import {
+  bundleLocations,
+  rejectBundleSourceOverlap,
+  rejectDeclaredBundleInputOverlap,
+} from '../../config/bundle-output';
+import { visitContractSources } from '../../config/contract-sources';
 import { resolveOpenApiContract } from '../../devkit';
 import { openApiBundleExecutor } from '../../devkit/contract';
 import { runRedocly } from '../../tools/redocly';
 import type { BundleExecutorSchema } from './schema';
-
-async function canonicalLocation(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    const parent = dirname(path);
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) {
-      throw error;
-    }
-    return join(await canonicalLocation(parent), basename(path));
-  }
-}
-
-function pathsOverlap(first: string, second: string): boolean {
-  // Output paths also need to be safe on case-insensitive filesystems.
-  const a = first.toLowerCase();
-  const b = second.toLowerCase();
-  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
-}
 
 async function validateBundle(path: string, source: string): Promise<void> {
   try {
@@ -92,40 +71,52 @@ const bundle: PromiseExecutor<BundleExecutorSchema> = async (
     descriptor.bundle.output,
     `${source} bundle output`,
   );
-  const canonicalOutput = await canonicalLocation(output);
-  for (const [label, input] of [
-    ['entry', entry],
-    ['Redocly config', config],
-  ]) {
-    if (pathsOverlap(canonicalOutput, await canonicalLocation(input))) {
-      throw new Error(
-        `${source} bundle output "${descriptor.bundle.output}" overlaps its ${label}. Choose a separate output path.`,
-      );
-    }
-  }
-  for (const other of Object.values(context.projectGraph.nodes)) {
+  const projects = Object.values(context.projectGraph.nodes);
+  const bundles = bundleLocations(
+    context.root,
+    Object.fromEntries(projects.map(({ name, data }) => [name, data])),
+  );
+  for (const project of projects) {
     if (
-      other.name === name ||
-      !Object.values(other.data.targets ?? {}).some(
-        (target) => target.executor === openApiBundleExecutor,
+      !project.data.metadata?.openapi ||
+      !Object.values(project.data.targets ?? {}).some(
+        ({ executor }) =>
+          executor === openApiBundleExecutor ||
+          executor === '@hao-nx-toolkit/openapi:lint',
       )
-    ) {
+    )
       continue;
-    }
-    const otherBundle = resolveOpenApiContract(
-      context.projectGraph,
-      other.name,
-    ).bundle;
-    const otherOutput = resolveWorkspacePath(
-      context.root,
-      otherBundle.output,
-      `Project "${other.name}" bundle output`,
+    const label = `Project "${project.name}"`;
+    const metadata = parseOpenApiContractMetadata(
+      project.data.metadata.openapi,
+      label,
     );
-    if (pathsOverlap(canonicalOutput, await canonicalLocation(otherOutput))) {
-      throw new Error(
-        `${source} bundle output "${descriptor.bundle.output}" overlaps the bundle output for project "${other.name}". Choose separate output paths.`,
-      );
-    }
+    rejectDeclaredBundleInputOverlap(
+      bundles,
+      context.root,
+      project.data.root,
+      metadata.additionalInputs,
+      label,
+    );
+    visitContractSources(
+      context.root,
+      project.data.root,
+      metadata,
+      (file, source, kind) => {
+        const path = resolveWorkspacePath(
+          context.root,
+          file,
+          `${source} input`,
+        );
+        rejectBundleSourceOverlap(bundles, file, path, kind);
+        return path;
+      },
+      (plugin) =>
+        Object.hasOwn(
+          context.projectGraph.externalNodes ?? {},
+          `npm:${plugin}`,
+        ),
+    );
   }
 
   const parent = dirname(output);

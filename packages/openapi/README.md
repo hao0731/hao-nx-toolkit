@@ -61,6 +61,8 @@ Register the plugin as an object in `nx.json` to customize target names, output 
 
 The bundle target depends on lint. It retains internal references by default and supports `--dereferenced`. Lint's `--format` defaults to `codeframe` and accepts `stylish`, `codeframe`, `json`, `checkstyle`, `codeclimate`, `summary`, `markdown`, `github-actions`, and `junit`.
 
+The workspace validates prerequisites after Nx merges target settings. Retain the same-project lint dependency on bundle and the bundle dependency on breaking if you extend `dependsOn`. Choose a bundle output outside contract entry points, referenced files, Redocly configuration, and declared extra inputs.
+
 ## Compare with a baseline
 
 ```sh

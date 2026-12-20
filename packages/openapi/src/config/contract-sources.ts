@@ -1,0 +1,172 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import { parse } from 'yaml';
+import { references } from '../baseline/references';
+import type { ResolvedOpenApiContractMetadata } from './metadata';
+import { normalizeRelativePath, resolveWorkspacePath } from './paths';
+
+const builtInPresets = new Set([
+  'recommended',
+  'recommended-strict',
+  'minimal',
+  'spec',
+]);
+const implicitPlugins = [
+  '@theme/plugin.js',
+  '@theme/plugin.cjs',
+  '@theme/plugin.mjs',
+];
+
+function referencePath(source: string, reference: string): string {
+  const target = reference.split('#', 1)[0];
+  let path: string;
+  try {
+    path = decodeURIComponent(target).replaceAll('\\', '/');
+  } catch {
+    throw new Error(
+      `${source}: Invalid OpenAPI reference "${reference}". Fix the path encoding.`,
+    );
+  }
+  if (path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    throw new Error(
+      `${source}: OpenAPI reference "${reference}" is remote or absolute. Use a workspace-local file.`,
+    );
+  }
+  return normalizeRelativePath(
+    posix.join(posix.dirname(source), path),
+    `${source} reference "${reference}"`,
+  );
+}
+
+function list(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).filter(
+    (item): item is string => typeof item === 'string',
+  );
+}
+
+function readYaml(path: string, file: string): unknown {
+  try {
+    return parse(readFileSync(path, 'utf8'), { merge: true });
+  } catch (cause) {
+    throw new Error(
+      `${file}: Cannot read OpenAPI source. Fix the YAML or JSON syntax.`,
+      { cause },
+    );
+  }
+}
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function additionalInputFilesets(
+  additional: string[],
+  source: string,
+): string[] {
+  return [
+    ...new Set(
+      additional.map((input) => {
+        const path = input.replaceAll('\\', '/');
+        const relative = path.replace(
+          /^\{(?:workspaceRoot|projectRoot)\}\//,
+          '',
+        );
+        if (
+          !relative ||
+          /^[!^/]/.test(relative) ||
+          relative.includes(':') ||
+          relative.split('/').includes('..')
+        ) {
+          throw new Error(
+            `${source} metadata.openapi.additionalInputs must contain positive filesets inside the workspace: "${input}".`,
+          );
+        }
+        return path === relative ? `{projectRoot}/${path}` : path;
+      }),
+    ),
+  ];
+}
+
+export function visitContractSources(
+  workspaceRoot: string,
+  root: string,
+  openapi: ResolvedOpenApiContractMetadata,
+  checkFile: (file: string, source: string, kind: string) => string,
+  isExternalPlugin: (plugin: string) => boolean,
+): void {
+  const specFiles = new Set<string>();
+  const configFiles = new Set<string>();
+  checkSpec(posix.join(root, openapi.entry));
+  checkConfig(posix.join(root, openapi.redoclyConfig));
+
+  function checkSpec(file: string, source = file): void {
+    if (specFiles.has(file)) return;
+    const path = checkFile(file, source, 'entry or referenced specification');
+    specFiles.add(file);
+    const document = readYaml(path, file);
+    for (const reference of references(document)) {
+      if (!reference.startsWith('#')) {
+        checkSpec(referencePath(file, reference), file);
+      }
+    }
+  }
+
+  function checkConfig(file: string, source = file): void {
+    if (configFiles.has(file)) return;
+    const path = checkFile(file, source, 'Redocly config');
+    configFiles.add(file);
+    const config = object(readYaml(path, file));
+    const ignore = referencePath(file, '.redocly.lint-ignore.yaml');
+    if (existsSync(resolveWorkspacePath(workspaceRoot, ignore, file))) {
+      checkFile(ignore, file, 'Redocly lint ignore');
+    }
+    for (const reference of references(config)) {
+      if (!reference.startsWith('#')) {
+        checkConfig(referencePath(file, reference), file);
+      }
+    }
+    const plugins = list(config.plugins);
+    const automatic = implicitPlugins.find((candidate) =>
+      existsSync(
+        resolveWorkspacePath(
+          workspaceRoot,
+          referencePath(file, candidate),
+          file,
+        ),
+      ),
+    );
+    if (automatic) plugins.push(automatic);
+    for (const plugin of plugins) {
+      const target = referencePath(file, plugin);
+      if (
+        !plugin.startsWith('.') &&
+        !existsSync(resolveWorkspacePath(workspaceRoot, target, file)) &&
+        isExternalPlugin(plugin)
+      )
+        continue;
+      checkFile(target, file, 'Redocly plugin');
+    }
+    const configurations = [
+      config,
+      ...Object.values(object(config.apis)).map(object),
+    ];
+    for (const options of configurations) {
+      for (const preset of list(options.extends)) {
+        // A namespace without a file path names a preset exported by a declared plugin.
+        if (
+          builtInPresets.has(preset) ||
+          /^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(preset)
+        ) {
+          continue;
+        }
+        checkConfig(referencePath(file, preset), file);
+      }
+    }
+    for (const api of configurations.slice(1)) {
+      if (typeof api.root === 'string')
+        checkSpec(referencePath(file, api.root), file);
+    }
+  }
+}

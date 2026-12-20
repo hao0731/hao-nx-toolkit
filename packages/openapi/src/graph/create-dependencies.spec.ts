@@ -40,6 +40,40 @@ function write(project: string | undefined, file: string, text: string): void {
 }
 
 describe('Contract source ownership', () => {
+  it('rejects a bundle output that would overwrite a referenced contract fragment', async () => {
+    write('auth', 'contracts/auth/spec.yaml', '$ref: "./openapi.yaml"');
+    write('auth', 'contracts/auth/openapi.yaml', 'type: string');
+    context.projects.auth.targets = {
+      ...context.projects.auth.targets,
+      bundle: {
+        executor: '@hao-nx-toolkit/openapi:bundle',
+        outputs: ['{workspaceRoot}/contracts/auth/openapi.yaml'],
+      },
+    };
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow(/auth:bundle.*overlaps.*contracts\/auth\/openapi.yaml/);
+  });
+
+  it('rejects a bundle output declared as additional Redocly rule data', async () => {
+    write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
+    context.projects.auth.metadata = {
+      openapi: { entry: 'spec.yaml', additionalInputs: ['rules/**/*.yaml'] },
+    };
+    context.projects.auth.targets = {
+      ...context.projects.auth.targets,
+      bundle: {
+        executor: '@hao-nx-toolkit/openapi:bundle',
+        outputs: ['{projectRoot}/rules/nested/data.yaml'],
+      },
+    };
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow(/auth:bundle.*overlaps.*additionalInputs/);
+  });
+
   it('requires an explicit Nx dependency for a local reference owned by another project', async () => {
     write(
       'auth',
@@ -103,6 +137,45 @@ describe('Contract source ownership', () => {
       /contracts\/auth.*auth:compatibility.*breakingTargetName/,
     );
   });
+
+  it.each([
+    ['assemble', 'verify-spec'],
+    ['compare-spec', 'assemble'],
+  ])(
+    'rejects an effective %s target that drops its %s prerequisite',
+    async (target, prerequisite) => {
+      write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');
+      context.nxJsonConfiguration.plugins = [
+        {
+          plugin: '@hao-nx-toolkit/openapi',
+          options: {
+            lintTargetName: 'verify-spec',
+            bundleTargetName: 'assemble',
+            breakingTargetName: 'compare-spec',
+          },
+        },
+      ];
+      context.projects.auth.targets = {
+        'verify-spec': { executor: '@hao-nx-toolkit/openapi:lint' },
+        assemble: {
+          executor: '@hao-nx-toolkit/openapi:bundle',
+          dependsOn: ['verify-spec'],
+          outputs: ['{workspaceRoot}/dist/auth.yaml'],
+        },
+        'compare-spec': {
+          executor: '@hao-nx-toolkit/openapi:breaking',
+          dependsOn: ['assemble'],
+        },
+      };
+      context.projects.auth.targets[target].dependsOn = ['^' + prerequisite];
+
+      await expect(async () =>
+        createDependencies(undefined, context),
+      ).rejects.toThrow(
+        'auth:' + target + ' must depend directly on auth:' + prerequisite,
+      );
+    },
+  );
 
   it('prevents a cached target from dropping the dependency fileset', async () => {
     write('auth', 'contracts/auth/spec.yaml', 'openapi: 3.0.3');

@@ -4,6 +4,7 @@ import {
   type ProjectConfiguration,
 } from '@nx/devkit';
 import { parseOpenApiPluginOptions, resolveWorkspacePath } from '../config';
+import { additionalInputFilesets } from '../config/contract-sources';
 import { readOpenApiPluginOptions, resolveOpenApiBundle } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import { contractFilesGlob, readOpenApiProjects } from './contract-projects';
@@ -22,26 +23,7 @@ export function sourceInputs(additional: string[], source: string) {
     '{workspaceRoot}/yarn.lock',
     '{workspaceRoot}/bun.lock',
     '{workspaceRoot}/bun.lockb',
-    ...new Set(
-      additional.map((input) => {
-        const path = input.replaceAll('\\', '/');
-        const relative = path.replace(
-          /^\{(?:workspaceRoot|projectRoot)\}\//,
-          '',
-        );
-        if (
-          !relative ||
-          /^[!^/]/.test(relative) ||
-          relative.includes(':') ||
-          relative.split('/').includes('..')
-        ) {
-          throw new Error(
-            `${source} metadata.openapi.additionalInputs must contain positive filesets inside the workspace: "${input}".`,
-          );
-        }
-        return path === relative ? `{projectRoot}/${path}` : path;
-      }),
-    ),
+    ...additionalInputFilesets(additional, source),
     { externalDependencies: ['@redocly/cli', corePlugin] },
     { runtime: 'node -p "process.version + process.platform + process.arch"' },
     { env: 'NODE_OPTIONS' },

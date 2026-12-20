@@ -1,14 +1,14 @@
-import type { CreateDependencies } from '@nx/devkit';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { posix, relative, sep } from 'node:path';
-import { parse } from 'yaml';
-import { references } from '../baseline/references';
-import {
-  normalizeRelativePath,
-  parseOpenApiContractMetadata,
-  resolveWorkspacePath,
-} from '../config';
+import type { CreateDependencies, ProjectConfiguration } from '@nx/devkit';
+import { realpathSync, statSync } from 'node:fs';
+import { relative, sep } from 'node:path';
+import { parseOpenApiContractMetadata, resolveWorkspacePath } from '../config';
 import { readOpenApiPluginOptions } from '../devkit';
+import {
+  bundleLocations,
+  rejectBundleSourceOverlap,
+  rejectDeclaredBundleInputOverlap,
+} from '../config/bundle-output';
+import { visitContractSources } from '../config/contract-sources';
 import { sourceInputs } from './create-nodes';
 
 const lintExecutor = '@hao-nx-toolkit/openapi:lint';
@@ -19,60 +19,37 @@ const managedExecutors = new Set([
   bundleExecutor,
   breakingExecutor,
 ]);
-const builtInPresets = new Set([
-  'recommended',
-  'recommended-strict',
-  'minimal',
-  'spec',
-]);
-const implicitPlugins = [
-  '@theme/plugin.js',
-  '@theme/plugin.cjs',
-  '@theme/plugin.mjs',
-];
-
-function referencePath(source: string, reference: string): string {
-  const target = reference.split('#', 1)[0];
-  let path: string;
-  try {
-    path = decodeURIComponent(target).replaceAll('\\', '/');
-  } catch {
-    throw new Error(
-      `${source}: Invalid OpenAPI reference "${reference}". Fix the path encoding.`,
-    );
-  }
-  if (path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
-    throw new Error(
-      `${source}: OpenAPI reference "${reference}" is remote or absolute. Use a workspace-local file.`,
-    );
-  }
-  return normalizeRelativePath(
-    posix.join(posix.dirname(source), path),
-    `${source} reference "${reference}"`,
+function requirePrerequisite(
+  project: ProjectConfiguration,
+  name: string,
+  target: string,
+  prerequisite: string,
+): void {
+  const directlyDependsOn = project.targets?.[target]?.dependsOn?.some(
+    (dependency) => {
+      if (typeof dependency === 'string') {
+        return (
+          dependency === prerequisite ||
+          dependency === `${name}:${prerequisite}`
+        );
+      }
+      if (dependency.target !== prerequisite || dependency.dependencies)
+        return false;
+      const projects = dependency.projects;
+      return (
+        projects === undefined ||
+        projects === name ||
+        (Array.isArray(projects) &&
+          projects.includes(name) &&
+          !projects.some((project) => project.startsWith('!')))
+      );
+    },
   );
-}
-
-function list(value: unknown): string[] {
-  return (Array.isArray(value) ? value : [value]).filter(
-    (item): item is string => typeof item === 'string',
-  );
-}
-
-function readYaml(path: string, file: string): unknown {
-  try {
-    return parse(readFileSync(path, 'utf8'), { merge: true });
-  } catch (cause) {
+  if (!directlyDependsOn || project.targets?.[prerequisite]?.continuous) {
     throw new Error(
-      `${file}: Cannot read OpenAPI source. Fix the YAML or JSON syntax.`,
-      { cause },
+      `${project.root}: ${name}:${target} must depend directly on ${name}:${prerequisite} and wait for it to finish. Remove the dependsOn override or add "${prerequisite}" as a same-project dependency and keep the prerequisite non-continuous.`,
     );
   }
-}
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 export const createDependencies: CreateDependencies = (_, context) => {
@@ -91,6 +68,7 @@ export const createDependencies: CreateDependencies = (_, context) => {
     for (const { file } of files) owners.set(file, name);
   }
   const canonicalWorkspace = realpathSync(workspaceRoot);
+  let bundles: ReturnType<typeof bundleLocations> | undefined;
 
   for (const [name, project] of Object.entries(projects)) {
     if (
@@ -120,6 +98,18 @@ export const createDependencies: CreateDependencies = (_, context) => {
           );
         }
       }
+      requirePrerequisite(
+        project,
+        name,
+        options.bundleTargetName,
+        options.lintTargetName,
+      );
+      requirePrerequisite(
+        project,
+        name,
+        options.breakingTargetName,
+        options.bundleTargetName,
+      );
     }
     const openapi = parseOpenApiContractMetadata(
       project.metadata.openapi,
@@ -158,13 +148,28 @@ export const createDependencies: CreateDependencies = (_, context) => {
       name,
       ...(project.implicitDependencies ?? []),
     ]);
-    const specFiles = new Set<string>();
-    const configFiles = new Set<string>();
-    checkSpec(posix.join(project.root, openapi.entry));
-    checkConfig(posix.join(project.root, openapi.redoclyConfig));
+    const outputLocations = (bundles ??= bundleLocations(
+      workspaceRoot,
+      projects,
+    ));
+    rejectDeclaredBundleInputOverlap(
+      outputLocations,
+      workspaceRoot,
+      project.root,
+      openapi.additionalInputs,
+      `Project "${name}"`,
+    );
+    visitContractSources(
+      workspaceRoot,
+      project.root,
+      openapi,
+      checkFile,
+      (plugin) => Object.hasOwn(context.externalNodes ?? {}, 'npm:' + plugin),
+    );
 
-    function checkFile(file: string, source: string): string {
+    function checkFile(file: string, source: string, kind: string): string {
       const path = resolveWorkspacePath(workspaceRoot, file, `${source} input`);
+      rejectBundleSourceOverlap(outputLocations, file, path, kind);
       const owner = owners.get(file);
       if (owner === undefined) {
         throw new Error(
@@ -187,75 +192,6 @@ export const createDependencies: CreateDependencies = (_, context) => {
         );
       }
       return path;
-    }
-
-    function checkSpec(file: string, source = file): void {
-      if (specFiles.has(file)) return;
-      const path = checkFile(file, source);
-      specFiles.add(file);
-      const document = readYaml(path, file);
-      for (const reference of references(document)) {
-        if (!reference.startsWith('#')) {
-          checkSpec(referencePath(file, reference), file);
-        }
-      }
-    }
-
-    function checkConfig(file: string, source = file): void {
-      if (configFiles.has(file)) return;
-      const path = checkFile(file, source);
-      configFiles.add(file);
-      const config = object(readYaml(path, file));
-      const ignore = referencePath(file, '.redocly.lint-ignore.yaml');
-      if (existsSync(resolveWorkspacePath(workspaceRoot, ignore, file))) {
-        checkFile(ignore, file);
-      }
-      for (const reference of references(config)) {
-        if (!reference.startsWith('#')) {
-          checkConfig(referencePath(file, reference), file);
-        }
-      }
-      const plugins = list(config.plugins);
-      const automatic = implicitPlugins.find((candidate) =>
-        existsSync(
-          resolveWorkspacePath(
-            workspaceRoot,
-            referencePath(file, candidate),
-            file,
-          ),
-        ),
-      );
-      if (automatic) plugins.push(automatic);
-      for (const plugin of plugins) {
-        const target = referencePath(file, plugin);
-        if (
-          !plugin.startsWith('.') &&
-          !existsSync(resolveWorkspacePath(workspaceRoot, target, file)) &&
-          Object.hasOwn(context.externalNodes ?? {}, `npm:${plugin}`)
-        )
-          continue;
-        checkFile(target, file);
-      }
-      const configurations = [
-        config,
-        ...Object.values(object(config.apis)).map(object),
-      ];
-      for (const options of configurations) {
-        for (const preset of list(options.extends)) {
-          // A namespace without a file path names a preset exported by a declared plugin.
-          if (
-            builtInPresets.has(preset) ||
-            /^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(preset)
-          ) {
-            continue;
-          }
-          checkConfig(referencePath(file, preset), file);
-        }
-      }
-      for (const api of configurations.slice(1)) {
-        if (typeof api.root === 'string')
-          checkSpec(referencePath(file, api.root), file);
-      }
     }
   }
   // Nx supplies the cross-project edges from implicitDependencies.

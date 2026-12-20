@@ -171,6 +171,28 @@ describe('OpenAPI bundle executor', () => {
     expect(readFileSync(join(project, entry), 'utf8')).toBe(bundled);
   });
 
+  it('keeps a referenced schema intact when the bundle output overlaps it', async () => {
+    const fragment = 'versions/token-request.yaml';
+    const bytes = 'type: string';
+    write(
+      join(project, entry),
+      bundled +
+        'components: {schemas: {Token: {$ref: "./token-request.yaml"}}}\n',
+    );
+    write(join(project, fragment), bytes);
+    bundleTarget.outputs = ['{projectRoot}/' + fragment];
+    installCli(
+      'require("node:fs").writeFileSync(process.argv.at(-1), ' +
+        JSON.stringify(bundled) +
+        ');',
+    );
+
+    await expect(bundle({}, context)).rejects.toThrow(
+      /bundle output.*overlaps.*token-request.yaml/,
+    );
+    expect(readFileSync(join(project, fragment), 'utf8')).toBe(bytes);
+  });
+
   it('rejects bundles whose declared outputs overlap across projects', async () => {
     const conflictingOutput = dirname(output);
     context.projectGraph.nodes['other-api'] = {
