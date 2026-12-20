@@ -17,9 +17,8 @@ export const createDependencies: CreateDependencies = (_options, context) => {
   validateBundles(workspaceRoot, projects);
   const links = [];
   for (const [source, project] of Object.entries(projects)) {
-    if (project.metadata?.protobufCodegen === true) {
-      validateCodegenTarget(workspaceRoot, source, projects);
-    }
+    if (project.metadata?.protobufCodegen !== true) continue;
+    validateCodegenTarget(workspaceRoot, source, projects);
     const sourceFile = posix.join(project.root, 'protobuf.codegen.json');
     if (!lstatSync(join(workspaceRoot, sourceFile), { throwIfNoEntry: false }))
       continue;

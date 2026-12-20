@@ -4,7 +4,10 @@ import {
   type ProjectGraph,
   type ProjectConfiguration,
 } from '@nx/devkit';
-import { matchesGlob, posix } from 'node:path';
+import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { registrations, scansManifest } from '../config/plugin';
+import { safePath } from '../executors/contract';
 import { protobufBundleExecutor } from '../devkit/contract';
 import { checkProjectName } from '../generators/locations';
 import type { Snapshot } from './git';
@@ -22,31 +25,45 @@ export function currentInventory(graph: ProjectGraph) {
   );
 }
 
-function matches(
-  file: string,
-  patterns: readonly string[] | undefined,
-  fallback: boolean,
-) {
-  if (!patterns?.length) return fallback;
-  let selected = patterns[0].startsWith('!');
-  for (const pattern of patterns) {
-    const negated = pattern.startsWith('!');
-    if (matchesGlob(file, negated ? pattern.slice(1) : pattern))
-      selected = !negated;
+function snapshotConfig(snapshot: Snapshot) {
+  return parseJson<NxJsonConfiguration>(
+    snapshot.read('nx.json').toString('utf8'),
+  );
+}
+
+export function changedInventoryScope(snapshot: Snapshot, workspace: string) {
+  function filters(config: NxJsonConfiguration) {
+    return registrations(config).map((entry) => ({
+      include: typeof entry === 'string' ? [] : (entry.include ?? []),
+      exclude: typeof entry === 'string' ? [] : (entry.exclude ?? []),
+    }));
   }
-  return selected;
+  const current = parseJson<NxJsonConfiguration>(
+    readFileSync(safePath(workspace, 'nx.json'), 'utf8'),
+  );
+  if (
+    JSON.stringify(filters(current)) !==
+    JSON.stringify(filters(snapshotConfig(snapshot)))
+  ) {
+    return 'nx.json';
+  }
+  for (const path of ['.nxignore', '.gitignore']) {
+    const historical = snapshot.paths.includes(path)
+      ? snapshot.read(path).toString('utf8')
+      : '';
+    let active = '';
+    try {
+      active = readFileSync(safePath(workspace, path), 'utf8');
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+    }
+    if (historical !== active) return path;
+  }
+  return undefined;
 }
 
 export function historicalInventory(snapshot: Snapshot) {
-  const nx = parseJson<NxJsonConfiguration>(
-    snapshot.read('nx.json').toString('utf8'),
-  );
-  const entries =
-    nx.plugins?.filter(
-      (entry) =>
-        (typeof entry === 'string' ? entry : entry.plugin) ===
-        '@hao-nx-toolkit/protobuf',
-    ) ?? [];
+  const entries = registrations(snapshotConfig(snapshot));
   if (!entries.length)
     throw new Error(
       'The Git baseline does not contain a tracked Protobuf plugin registration. Choose a baseline with a complete inventory or use baselineFile.',
@@ -62,12 +79,7 @@ export function historicalInventory(snapshot: Snapshot) {
     const basename = posix.basename(file);
     if (
       !['project.json', 'package.json'].includes(basename) ||
-      !entries.some(
-        (entry) =>
-          typeof entry === 'string' ||
-          (matches(file, entry.include, true) &&
-            !matches(file, entry.exclude, false)),
-      )
+      !entries.some((entry) => scansManifest(entry, file))
     )
       continue;
     const root = posix.dirname(file);

@@ -9,7 +9,7 @@ npm exec -- nx generate @hao-nx-toolkit/protobuf:init
 
 Use the workspace package manager for installation and Nx commands. Registry-based installation uses `nx add @hao-nx-toolkit/protobuf` after publication.
 
-Initialization pins the workspace development dependency `@bufbuild/buf` to `1.76.0`. Run `nx generate @hao-nx-toolkit/protobuf:doctor` to check the installed Buf executable, Git, and tools required by configured generation templates. Java gRPC plugin version verification uses the pinned distribution because it has no version command.
+Initialization pins the workspace development dependency `@bufbuild/buf` to `1.76.0`. Run `nx generate @hao-nx-toolkit/protobuf:doctor` to check the installed Buf executable, Git, and tools required by configured generation templates. Doctor compiles local imports in a disposable workspace, checks required locks for registry imports, and reports unmanaged files in generated outputs. Java gRPC plugin version verification uses the pinned distribution because it has no version command.
 
 Run `nx generate @hao-nx-toolkit/protobuf:init --governance --dry-run` to preview the deletion governance project. Use `--skipInstall` to update configuration and run the workspace package manager yourself. `--skipFormat` leaves formatting untouched. Local Buf plugins are supported.
 
@@ -41,7 +41,7 @@ and writes `dist/contracts/protobuf/<project>/schema.binpb`. Only `format`
 updates source files.
 
 Set `lintTargetName`, `formatCheckTargetName`, `formatTargetName`,
-`bundleTargetName`, or `bundleDirectory` in the plugin's `nx.json` options.
+`bundleTargetName`, or `bundleDirectory` in the plugin's `nx.json` options. Keep the image filename `schema.binpb` so dependent tasks can hash it consistently.
 Set `include` or `exclude` on the plugin registration to control which
 project configurations Nx passes to the plugin. Keep the inferred image
 output and bundle dependency when extending targets. The cached tasks
@@ -143,6 +143,6 @@ pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE"
 pnpm nx affected -t breaking --against="$NX_BASE"
 ```
 
-The inventory task detects deleted projects, removed Protobuf metadata and projects outside the plugin's scope. Set `renames` as an old-to-new name map in the governance target's options and in the renamed contract's breaking options. Each explicit rename still compares contract content. `onMissingBaseline=skip-new` requires a readable historical inventory and no unexplained removals. Changes to Buf breaking settings or module include/exclude lists produce `review-required` for Git and inventory checks. Artifact comparison uses the current policy because the image carries descriptors without the historical policy.
+The inventory task detects deleted projects, removed Protobuf metadata and projects outside the plugin's scope. Set `renames` as an old-to-new name map in the governance target's options and in the renamed contract's breaking options. Each explicit rename still compares contract content. `onMissingBaseline=skip-new` requires a readable historical inventory and no unexplained removals. Changes to Buf lint or breaking settings and module include/exclude lists produce `review-required` for Git and inventory checks. The inventory task also flags plugin scan filters and workspace ignore rule changes. Artifact comparison uses the current policy because the image carries descriptors without the historical policy.
 
 Configure default comparison options in the Protobuf plugin's `options.breaking` or the contract's `metadata.protobuf.breaking`. A CLI `baselineFile` replaces a configured Git source. Supply just one source at each configuration level. The report includes Buf rules and source locations, the baseline commit or artifact identity, and the current revision. Use `--format=json` for a JSON report on stdout and in any requested `reportFile`.

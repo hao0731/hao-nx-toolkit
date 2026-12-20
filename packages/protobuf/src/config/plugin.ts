@@ -1,3 +1,5 @@
+import type { NxJsonConfiguration, ProjectConfiguration } from '@nx/devkit';
+import { matchesGlob } from 'node:path';
 import { relativePath } from '../generators/locations';
 
 const defaults = {
@@ -47,4 +49,81 @@ export function parseProtobufPluginOptions(raw?: unknown) {
     );
   }
   return { ...targetNames, bundleDirectory };
+}
+
+export const protobufPlugin = '@hao-nx-toolkit/protobuf';
+
+export function registrations(config: NxJsonConfiguration) {
+  return (
+    config.plugins?.filter(
+      (entry) =>
+        (typeof entry === 'string' ? entry : entry.plugin) === protobufPlugin,
+    ) ?? []
+  );
+}
+
+function matches(
+  file: string,
+  patterns: readonly string[] | undefined,
+  fallback: boolean,
+) {
+  if (!patterns?.length) return fallback;
+  let selected = patterns[0].startsWith('!');
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith('!');
+    if (matchesGlob(file, negated ? pattern.slice(1) : pattern))
+      selected = !negated;
+  }
+  return selected;
+}
+
+export function scansManifest(
+  entry: NonNullable<NxJsonConfiguration['plugins']>[number],
+  file: string,
+) {
+  return (
+    typeof entry === 'string' ||
+    (matches(file, entry.include, true) && !matches(file, entry.exclude, false))
+  );
+}
+
+export interface PackageProject {
+  name?: string;
+  scripts?: Record<string, string>;
+  nx?: Partial<ProjectConfiguration> & { includedScripts?: string[] };
+}
+
+export function assertContractTargets(
+  project: Partial<ProjectConfiguration>,
+  manifest: PackageProject,
+  options: ReturnType<typeof parseProtobufPluginOptions>,
+  source: string,
+) {
+  const targets = {
+    [options.lintTargetName]: 'lint',
+    [options.formatCheckTargetName]: 'format-check',
+    [options.formatTargetName]: 'format',
+    [options.bundleTargetName]: 'bundle',
+    [options.breakingTargetName]: 'breaking',
+  };
+  const scripts =
+    manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
+  for (const [name, executor] of Object.entries(targets)) {
+    const existing = [project.targets?.[name], manifest.nx?.targets?.[name]];
+    if (
+      existing.some(
+        (target) =>
+          target?.command ||
+          (target?.executor &&
+            target.executor !== protobufPlugin + ':' + executor),
+      ) ||
+      (scripts.includes(name) &&
+        Object.hasOwn(manifest.scripts ?? {}, name) &&
+        !manifest.nx?.targets?.[name])
+    ) {
+      throw new Error(
+        `${source}: rename Protobuf target "${name}" with the plugin TargetName option to preserve the existing target.`,
+      );
+    }
+  }
 }

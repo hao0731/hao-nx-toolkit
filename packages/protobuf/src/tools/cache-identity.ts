@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { endianness } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
+
+import { readBufWorkspace } from '../config/workspace';
 
 function digest(path: string): string {
   try {
@@ -44,14 +46,37 @@ function toolFiles(root: string): string[] {
   return [manifest, join(buf, launcher), path];
 }
 
+// Buf reads module files directly, including sources omitted from the Nx file map.
+function sourceFiles(root: string, directory: string): [string, string][] {
+  const path = join(root, directory);
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(path, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .flatMap((entry): [string, string][] => {
+      const relative = posix.join(directory, entry.name);
+      if (entry.isDirectory()) return sourceFiles(root, relative);
+      return entry.isFile() && entry.name.endsWith('.proto')
+        ? [[relative, digest(join(root, relative))]]
+        : [];
+    });
+}
+
 export function bufCacheIdentity(root: string, contractRoot: string): string {
+  const contract = join(root, contractRoot);
+  const config = join(contract, 'buf.yaml');
+  const configDigest = digest(config);
+  const modulePath =
+    configDigest === 'missing'
+      ? '.'
+      : readBufWorkspace(readFileSync(config, 'utf8'), config).modulePath;
   return JSON.stringify([
     process.version,
     process.platform,
     process.arch,
     endianness(),
     ...toolFiles(root).map(digest),
-    digest(join(root, contractRoot, 'buf.yaml')),
+    configDigest,
+    sourceFiles(contract, modulePath),
     digest(join(root, contractRoot, 'buf.lock')),
   ]);
 }

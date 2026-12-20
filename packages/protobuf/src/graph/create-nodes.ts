@@ -8,7 +8,11 @@ import {
 import { lstatSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { escapeOutputPath } from '../config/nx-output';
-import { parseProtobufPluginOptions } from '../config/plugin';
+import {
+  assertContractTargets,
+  parseProtobufPluginOptions,
+  type PackageProject,
+} from '../config/plugin';
 import { readBufWorkspace } from '../config/workspace';
 import { safePath } from '../executors/contract';
 import { checkProjectName } from '../generators/locations';
@@ -40,13 +44,7 @@ export const createNodesV2: CreateNodesV2 = [
           ? readJsonFile(safePath(workspaceRoot, projectFile))
           : {};
         const manifest = packageFile
-          ? readJsonFile<{
-              name?: string;
-              scripts?: Record<string, string>;
-              nx?: Partial<ProjectConfiguration> & {
-                includedScripts?: string[];
-              };
-            }>(safePath(workspaceRoot, packageFile))
+          ? readJsonFile<PackageProject>(safePath(workspaceRoot, packageFile))
           : {};
         const declared = project.metadata?.protobuf;
         const packaged = manifest.nx?.metadata?.protobuf;
@@ -190,7 +188,7 @@ export const createNodesV2: CreateNodesV2 = [
           ].map((file) => '{workspaceRoot}/' + file),
           { externalDependencies: [plugin, '@bufbuild/buf'] },
           {
-            runtime: `node -e "const p=require('node:path');const r=p.dirname(require.resolve('${plugin}/package.json'));process.stdout.write(require(p.join(r,'dist/tools/cache-identity.js')).bufCacheIdentity(process.cwd(),Buffer.from('${Buffer.from(root).toString('base64')}','base64').toString('utf8')))"`,
+            runtime: `node --no-warnings -e "const p=require('node:path');const r=p.dirname(require.resolve('${plugin}/package.json'));process.stdout.write(require(p.join(r,'dist/tools/cache-identity.js')).bufCacheIdentity(process.cwd(),Buffer.from('${Buffer.from(root).toString('base64')}','base64').toString('utf8')))"`,
           },
           { env: 'NODE_OPTIONS' },
           { env: 'NODE_PATH' },
@@ -229,28 +227,7 @@ export const createNodesV2: CreateNodesV2 = [
             outputs: ['{workspaceRoot}/' + escapeOutputPath(outputPath)],
           },
         };
-        for (const [target, inferred] of Object.entries(targets)) {
-          const scripts =
-            manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
-          const entries = [
-            project.targets?.[target],
-            manifest.nx?.targets?.[target],
-          ];
-          if (
-            entries.some(
-              (entry) =>
-                entry?.command ||
-                (entry?.executor && entry.executor !== inferred.executor),
-            ) ||
-            (scripts.includes(target) &&
-              Object.hasOwn(manifest.scripts ?? {}, target) &&
-              !manifest.nx?.targets?.[target])
-          ) {
-            throw new Error(
-              `${source}: rename Protobuf target "${target}" with the plugin TargetName option to preserve the existing target.`,
-            );
-          }
-        }
+        assertContractTargets(project, manifest, options, source);
         return [
           [
             source,

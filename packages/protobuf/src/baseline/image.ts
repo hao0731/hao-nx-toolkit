@@ -59,6 +59,8 @@ function policy(text: string, label: string) {
   const modules = Array.isArray(yaml.modules) ? yaml.modules[0] : undefined;
   return stable({
     breaking: yaml.breaking ?? { use: ['FILE'] },
+    lint: yaml.lint ?? { use: ['STANDARD'] },
+    moduleLint: modules?.lint,
     moduleBreaking: modules?.breaking,
     includes: modules?.includes,
     excludes: modules?.excludes,
@@ -84,7 +86,7 @@ export function checkPolicy(
     severity: 'error',
     location: report.project + '/buf.yaml',
     message:
-      'Breaking rules or module include/exclude settings changed. Review the policy independently before accepting compatibility.',
+      'Buf lint, breaking, or module include/exclude settings changed. Review the policy independently before accepting compatibility.',
   });
   return false;
 }

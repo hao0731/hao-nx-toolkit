@@ -522,6 +522,18 @@ message Detail { string value = 1; }
             }),
           ]),
         });
+        for (const [replacement, rule] of [
+          ['string renamed = 1;', /FIELD_SAME_NAME/],
+          ['reserved 1; reserved "value";', /FIELD_NO_DELETE/],
+        ] as const) {
+          await writeFile(
+            importFile,
+            detail.replace('string value = 1;', replacement),
+          );
+          await expect(breaking('--against=' + baselineSha)).rejects.toThrow(
+            rule,
+          );
+        }
         await writeFile(importFile, detail);
         expect((await git('write-tree')).stdout).toBe(beforeIndex);
         expect((await git('rev-parse', 'HEAD')).stdout).toBe(baselineSha);
@@ -535,6 +547,37 @@ message Detail { string value = 1; }
             ...options,
           ]);
         await governanceTask();
+        const governedConfig = join(status, 'buf.yaml');
+        const governedRules = await readFile(governedConfig, 'utf8');
+        await writeFile(
+          governedConfig,
+          governedRules.replace('STANDARD', 'MINIMAL'),
+        );
+        try {
+          await expect(governanceTask()).rejects.toThrow(/BUF_POLICY_CHANGED/);
+        } finally {
+          await writeFile(governedConfig, governedRules);
+        }
+        const scanConfig = await readFile(nxJson, 'utf8');
+        const scoped = JSON.parse(scanConfig);
+        scoped.plugins[0].include = ['contracts/**'];
+        await writeFile(nxJson, JSON.stringify(scoped));
+        try {
+          await expect(governanceTask()).rejects.toThrow(
+            /PROTOBUF_SCOPE_CHANGED/,
+          );
+        } finally {
+          await writeFile(nxJson, scanConfig);
+        }
+        const nxIgnore = join(workspace, '.nxignore');
+        await writeFile(nxIgnore, '**/unrelated.proto\n');
+        try {
+          await expect(governanceTask()).rejects.toThrow(
+            /PROTOBUF_SCOPE_CHANGED/,
+          );
+        } finally {
+          await rm(nxIgnore);
+        }
         const retiredProject = JSON.parse(retiredConfig);
         await writeFile(
           retired,
@@ -957,6 +1000,55 @@ message Detail { string value = 1; }
           ignoredOutput,
         );
         await expect(access(join(workspace, ignoredOutput))).rejects.toThrow();
+        const clone = await mkdtemp(join(tmpdir(), 'protobuf-clean-consumer-'));
+        try {
+          await git(
+            'add',
+            '-f',
+            '--',
+            'package.json',
+            'package-lock.json',
+            'protobuf.tgz',
+            'nx.json',
+            'contracts/status api',
+            'consumer',
+            'libs/generated/protobuf/status-ephemeral',
+          );
+          await git(
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.test',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '-qm',
+            'Tracked consumer and generator configuration',
+          );
+          await git('clone', '--quiet', '--no-local', workspace, clone);
+          await expect(access(join(clone, ignoredOutput))).rejects.toThrow();
+          await expect(access(join(clone, '.nx'))).rejects.toThrow();
+          await expect(access(join(clone, 'dist'))).rejects.toThrow();
+          await run('npm', ['ci', '--no-audit', '--no-fund'], clone);
+          const cloneRequire = createRequire(join(clone, 'package.json'));
+          expect(cloneRequire('nx/package.json').version).toBe(nxVersion);
+          const result = await run(
+            process.execPath,
+            [
+              cloneRequire.resolve('nx/bin/nx.js'),
+              'run',
+              'consumer:build',
+              '--output-style=static',
+            ],
+            clone,
+          );
+          expect(result.stdout).toMatch(/Value\s+string/);
+          expect(await readFile(join(clone, ignoredOutput), 'utf8')).toMatch(
+            /Value\s+string/,
+          );
+        } finally {
+          await rm(clone, { recursive: true, force: true });
+        }
         const buildConsumer = () =>
           nx(['run', 'consumer:build', '--output-style=static']);
         expect((await buildConsumer()).stdout).toMatch(/Value\s+string/);
@@ -1218,7 +1310,33 @@ message Detail { string value = 1; }
             }),
           ]),
         );
+        const sourceIgnore = join(workspace, '.nxignore');
+        await writeFile(sourceIgnore, '**/detail.proto\n');
+        try {
+          await target('bundle');
+          expect((await target('bundle')).stdout).toMatch(
+            /proto-image[^\n]*cache/,
+          );
+          await writeFile(
+            importFile,
+            detail.replace('string value', 'int32 value'),
+          );
+          const changedImage = await target('bundle');
+          expect(changedImage.stdout).not.toMatch(/proto-image[^\n]*cache/);
+          expect(await readFile(image)).not.toEqual(originalImage);
+        } finally {
+          await writeFile(importFile, detail);
+          await rm(sourceIgnore);
+        }
+        await target('bundle');
         await rm(importFile);
+        const diagnose = () => generate('doctor');
+        const doctorBefore = await workspaceDigest(workspace);
+        const missingImport = await diagnose();
+        expect(missingImport.stdout + missingImport.stderr).toContain(
+          'imported file does not exist',
+        );
+        expect(await workspaceDigest(workspace)).toBe(doctorBefore);
         await expect(target('bundle')).rejects.toThrow(
           /imported file does not exist/,
         );
@@ -1237,6 +1355,23 @@ message Detail { string value = 1; }
         );
         await expect(target('bundle')).rejects.toThrow(/Missing .*buf[.]lock/);
         await expect(access(join(status, 'buf.lock'))).rejects.toThrow();
+        const missingLock = await diagnose();
+        expect(missingLock.stdout + missingLock.stderr).toMatch(
+          /Missing .*buf[.]lock/,
+        );
+
+        const manualOutput = join(generatedRoot, 'generated/manual.go');
+        await writeFile(manualOutput, 'package manual');
+        try {
+          const beforeDoctor = await workspaceDigest(workspace);
+          const outputConflict = await diagnose();
+          expect(outputConflict.stdout + outputConflict.stderr).toContain(
+            'manual.go',
+          );
+          expect(await workspaceDigest(workspace)).toBe(beforeDoctor);
+        } finally {
+          await rm(manualOutput);
+        }
 
         await writeFile(contractConfig, originalConfig);
         await target('lint');
@@ -1292,7 +1427,10 @@ message Detail { string value = 1; }
         const originalProject = {
           name: 'fixture',
           tags: ['team:platform'],
-          targets: { existing: { command: 'echo hello' } },
+          targets: {
+            existing: { command: 'echo hello' },
+            lint: { command: 'echo retained' },
+          },
           metadata: { owner: 'platform' },
         };
         await writeFile(projectFile, JSON.stringify(originalProject));
@@ -1315,6 +1453,22 @@ message Detail { string value = 1; }
         );
         const proto = 'syntax = "proto3"; package acme.v1; message Status {}';
         await writeFile(sourceFile, proto);
+        await writeFile(
+          projectFile,
+          JSON.stringify({
+            ...originalProject,
+            targets: {
+              ...originalProject.targets,
+              'proto-lint': { command: 'echo retained' },
+            },
+          }),
+        );
+        const conflict = await workspaceDigest(workspace);
+        await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+          /rename Protobuf target "proto-lint"/,
+        );
+        expect(await workspaceDigest(workspace)).toBe(conflict);
+        await writeFile(projectFile, JSON.stringify(originalProject));
         await generate('adopt', '--project=fixture');
         expect(JSON.parse(await readFile(projectFile, 'utf8'))).toEqual({
           ...originalProject,
@@ -1339,6 +1493,22 @@ message Detail { string value = 1; }
           private: true,
           nx: { tags: ['team:platform'], targets: originalProject.targets },
         };
+        await writeFile(
+          packageFile,
+          JSON.stringify({
+            ...packageConfig,
+            scripts: { 'proto-lint': 'echo retained' },
+          }),
+        );
+        const packageConflict = await workspaceDigest(workspace);
+        await expect(
+          generate(
+            'adopt',
+            '--name=native-package',
+            '--directory=native-package',
+          ),
+        ).rejects.toThrow(/rename Protobuf target "proto-lint"/);
+        expect(await workspaceDigest(workspace)).toBe(packageConflict);
         await writeFile(packageFile, JSON.stringify(packageConfig));
         await generate(
           'adopt',

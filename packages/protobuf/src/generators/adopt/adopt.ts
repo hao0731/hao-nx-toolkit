@@ -2,6 +2,7 @@ import {
   addProjectConfiguration,
   getProjects,
   readJson,
+  readNxJson,
   writeJson,
   type ProjectConfiguration,
   type Tree,
@@ -16,6 +17,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
+import {
+  assertContractTargets,
+  parseProtobufPluginOptions,
+  registrations,
+  scansManifest,
+  type PackageProject,
+} from '../../config/plugin';
 import { readBufWorkspace } from '../../config/workspace';
 import { resolveBuf } from '../../tools/buf';
 import {
@@ -26,7 +34,7 @@ import {
 } from '../locations';
 import type { AdoptOptions } from './schema';
 
-function validateSources(
+export function validateSources(
   tree: Tree,
   root: string,
   modulePath: string,
@@ -143,16 +151,28 @@ export default async function adoptGenerator(
     );
   const { modulePath, hasDependencies } = readBufWorkspace(source, configPath);
   projectAt(tree, name, root);
-  const usePackage = !tree.exists(projectFile) && tree.isFile(packageFile);
-  const manifest = usePackage ? readJson(tree, packageFile) : undefined;
+  const projectConfig: Partial<ProjectConfiguration> = tree.isFile(projectFile)
+    ? readJson<ProjectConfiguration>(tree, projectFile)
+    : {};
+  const manifest = tree.isFile(packageFile)
+    ? readJson<PackageProject>(tree, packageFile)
+    : {};
+  if (
+    projectConfig.metadata?.protobuf !== undefined &&
+    manifest.nx?.metadata?.protobuf !== undefined
+  ) {
+    throw new Error(`Declare metadata.protobuf only once at "${root}".`);
+  }
+  const usePackage =
+    tree.isFile(packageFile) &&
+    (!tree.exists(projectFile) ||
+      manifest.nx?.metadata?.protobuf !== undefined);
   const file = usePackage ? packageFile : projectFile;
   if (tree.exists(file) && !tree.isFile(file))
     throw new Error(`Cannot update "${file}" because it is a directory.`);
   const current: Partial<ProjectConfiguration> = usePackage
     ? (manifest.nx ?? {})
-    : tree.isFile(file)
-      ? readJson(tree, file)
-      : {};
+    : projectConfig;
   const declaredName = current.name ?? manifest?.name;
   if (declaredName !== undefined && declaredName !== name) {
     throw new Error(
@@ -162,6 +182,21 @@ export default async function adoptGenerator(
   const previous = current.metadata?.protobuf;
   if (previous !== undefined && previous?.config !== config) {
     throw new Error(`Conflicting metadata.protobuf in "${file}".`);
+  }
+  const pluginEntries = registrations(readNxJson(tree) ?? {});
+  for (const entry of pluginEntries.length
+    ? pluginEntries
+    : ['@hao-nx-toolkit/protobuf']) {
+    if (scansManifest(entry, file)) {
+      assertContractTargets(
+        projectConfig,
+        manifest,
+        parseProtobufPluginOptions(
+          typeof entry === 'string' ? undefined : entry.options,
+        ),
+        file,
+      );
+    }
   }
   validateSources(tree, root, modulePath, hasDependencies);
   if (previous?.config === config) return;

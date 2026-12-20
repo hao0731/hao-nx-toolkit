@@ -2,6 +2,11 @@ import { getProjects, logger, readJson, type Tree } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join, posix, resolve } from 'node:path';
+import { overlaps, readCodegenManifest } from '../../config/codegen';
+import { assertGeneratedOwnership } from '../../config/generated-files';
+import { readBufWorkspace } from '../../config/workspace';
+import { safePath } from '../../executors/contract';
+import { validateSources } from '../adopt/adopt';
 import { parseYamlConfig } from '../../config/yaml';
 import { readBufVersion } from '../../tools/buf';
 
@@ -91,12 +96,55 @@ export default function doctor(tree: Tree): void {
   report('Buf', () => readBufVersion(tree.root));
   report('Git', () => version(tree.root, 'git', ['--version']));
   const tools = new Set<string>();
-  for (const [name, project] of getProjects(tree)) {
+  const projects = getProjects(tree);
+  for (const [name, project] of projects) {
+    if (project.metadata?.protobuf !== undefined) {
+      report(name, () => {
+        if (project.metadata?.protobuf?.config !== 'buf.yaml') {
+          throw new Error('Set metadata.protobuf.config to "buf.yaml".');
+        }
+        const config = posix.join(project.root, 'buf.yaml');
+        safePath(tree.root, config);
+        const source = tree.read(config, 'utf8');
+        if (!source) throw new Error(`Missing ${config}.`);
+        const { modulePath, hasDependencies } = readBufWorkspace(
+          source,
+          config,
+        );
+        if (hasDependencies) {
+          const lock = posix.join(project.root, 'buf.lock');
+          safePath(tree.root, lock);
+          if (!tree.isFile(lock))
+            throw new Error(
+              `Missing ${lock}. Run buf dep update and review the lockfile.`,
+            );
+          return 'Buf v2 config and lock present. Run lint and bundle to check registry imports.';
+        }
+        validateSources(tree, project.root, modulePath, false);
+        return 'Buf v2 contract imports compile.';
+      });
+    }
     if (!tree.exists(posix.join(project.root, 'protobuf.codegen.json')))
       continue;
     report(name, () => {
       templateTools(tree, project.root).forEach((tool) => tools.add(tool));
-      return 'Buf v2 generation template uses local plugins.';
+      const manifest = posix.join(project.root, 'protobuf.codegen.json');
+      const source = tree.read(manifest, 'utf8');
+      const config = readCodegenManifest(source ?? '', manifest);
+      const outputPath = posix.join(project.root, config.output);
+      for (const [otherName, other] of projects) {
+        if (
+          otherName !== name &&
+          other.root !== '.' &&
+          overlaps(outputPath, other.root)
+        ) {
+          throw new Error(
+            `Protobuf output "${outputPath}" overlaps project root "${other.root}".`,
+          );
+        }
+      }
+      assertGeneratedOwnership(safePath(tree.root, outputPath));
+      return 'Buf v2 generation template uses local plugins and owns its output.';
     });
   }
   for (const tool of tools) {

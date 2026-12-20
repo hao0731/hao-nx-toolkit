@@ -62,5 +62,18 @@ export function validateBundles(
       }
     }
     images.set(path, label);
+    const comparisons = targets.filter(
+      ([, config]) => config.executor === '@hao-nx-toolkit/protobuf:breaking',
+    );
+    if (comparisons.length !== 1 || comparisons[0][1].cache !== false) {
+      throw new Error(
+        `${name} must retain its uncached Protobuf breaking target (breaking must be uncached).`,
+      );
+    }
+    if (!comparisons[0][1].dependsOn?.includes(target)) {
+      throw new Error(
+        `${name}:${comparisons[0][0]} breaking target must depend on "${target}".`,
+      );
+    }
   }
 }

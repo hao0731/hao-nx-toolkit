@@ -29,7 +29,7 @@ export function bundleOutput(
   }
   const path = relativePath(option, `${label} output`);
   if (
-    !path.endsWith('.binpb') ||
+    posix.basename(path) !== 'schema.binpb' ||
     target.outputs?.length !== 1 ||
     target.outputs[0] !== '{workspaceRoot}/' + escapeOutputPath(path)
   ) {

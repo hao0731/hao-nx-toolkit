@@ -1,3 +1,4 @@
+import { writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import adopt from './adopt';
 
@@ -18,3 +19,35 @@ it('rejects a legacy or multi-module workspace before modifying the project', as
     expect(tree.listChanges()).toEqual(changes);
   }
 });
+
+it.each(['project.json', 'package.json'])(
+  'rejects an existing target before adopting %s',
+  async (manifest) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        {
+          plugin: '@hao-nx-toolkit/protobuf',
+          options: { lintTargetName: 'proto-lint' },
+        },
+      ],
+    });
+    tree.write('specs/buf.yaml', 'version: v2\n');
+    const definition = {
+      name: 'specs',
+      targets: { 'proto-lint': { command: 'echo existing' } },
+    };
+    writeJson(
+      tree,
+      'specs/' + manifest,
+      manifest === 'project.json'
+        ? definition
+        : { name: 'specs', nx: definition },
+    );
+    const changes = tree.listChanges();
+    await expect(
+      adopt(tree, { name: 'specs', directory: 'specs' }),
+    ).rejects.toThrow(/rename Protobuf target "proto-lint"/);
+    expect(tree.listChanges()).toEqual(changes);
+  },
+);

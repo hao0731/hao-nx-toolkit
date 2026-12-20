@@ -7,6 +7,7 @@ import {
   createBundleInput,
 } from '../devkit';
 import { createDependencies, createNodesV2 } from '../index';
+import { bufCacheIdentity } from '../tools/cache-identity';
 
 it('infers lint and a renamed image task only on the registered contract', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-graph-'));
@@ -73,6 +74,19 @@ it('links the codegen manifest only to an explicitly adopted Protobuf contract',
         generatedMode: 'committed',
       }),
     );
+    writeFileSync(
+      join(workspaceRoot, 'gen/buf.gen.yaml'),
+      'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+    );
+    writeFileSync(
+      join(workspaceRoot, 'gen/project.json'),
+      JSON.stringify({ name: 'stubs' }),
+    );
+    const [[, inferred]] = await createNodesV2[1](
+      ['gen/project.json'],
+      {},
+      { workspaceRoot, nxJsonConfiguration: {} },
+    );
     const marker = { file: 'gen/protobuf.codegen.json', hash: 'manifest' };
     const context = {
       workspaceRoot,
@@ -82,8 +96,9 @@ it('links the codegen manifest only to an explicitly adopted Protobuf contract',
           name: 'api',
           root: 'api',
           metadata: { protobuf: { config: 'buf.yaml' } },
+          targets: { bundle: { executor: '@hao-nx-toolkit/protobuf:bundle' } },
         },
-        stubs: { name: 'stubs', root: 'gen' },
+        stubs: { ...inferred.projects?.gen, name: 'stubs', root: 'gen' },
       },
       externalNodes: {},
       fileMap: { projectFileMap: { stubs: [marker] }, nonProjectFiles: [] },
@@ -168,4 +183,126 @@ it('rejects an image inside any project root before a cached bundle could restor
       },
     ),
   ).toThrow(/output.*overlaps project root/i);
+});
+
+it.each([
+  [
+    'dist/images/api/orders.binpb',
+    { cache: false, dependsOn: ['bundle'] },
+    /retain the inferred Protobuf image/,
+  ],
+  [
+    'dist/images/api/schema.binpb',
+    { cache: true, dependsOn: ['bundle'] },
+    /breaking.*uncached/,
+  ],
+  [
+    'dist/images/api/schema.binpb',
+    { cache: false, dependsOn: [] },
+    /breaking.*depend/,
+  ],
+])(
+  'rejects unsafe image and breaking overrides for %s',
+  (outputPath, breaking, diagnostic) => {
+    expect(() =>
+      createDependencies(
+        {},
+        {
+          workspaceRoot: tmpdir(),
+          nxJsonConfiguration: {},
+          projects: {
+            api: {
+              root: 'contracts/api',
+              metadata: {
+                protobuf: { config: 'buf.yaml' },
+                protobufModule: '.',
+              },
+              targets: {
+                lint: { executor: '@hao-nx-toolkit/protobuf:lint' },
+                bundle: {
+                  executor: '@hao-nx-toolkit/protobuf:bundle',
+                  options: { outputPath },
+                  outputs: ['{workspaceRoot}/' + outputPath],
+                  dependsOn: ['lint'],
+                },
+                breaking: {
+                  executor: '@hao-nx-toolkit/protobuf:breaking',
+                  ...breaking,
+                },
+              },
+            },
+          },
+          externalNodes: {},
+          fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+          filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
+        },
+      ),
+    ).toThrow(diagnostic);
+  },
+);
+
+it('identifies Buf source bytes even when Nx ignores the imported proto', () => {
+  const root = mkdtempSync(join(tmpdir(), 'protobuf-cache-'));
+  try {
+    mkdirSync(join(root, 'contract/proto'), { recursive: true });
+    writeFileSync(
+      join(root, 'contract/buf.yaml'),
+      'version: v2\nmodules: [{path: proto}]\n',
+    );
+    writeFileSync(join(root, '.nxignore'), '**/detail.proto\n');
+    const file = join(root, 'contract/proto/detail.proto');
+    writeFileSync(
+      file,
+      'syntax = "proto3"; message Detail { string value = 1; }',
+    );
+    const before = bufCacheIdentity(root, 'contract');
+    writeFileSync(
+      file,
+      'syntax = "proto3"; message Detail { int32 value = 1; }',
+    );
+    expect(bufCacheIdentity(root, 'contract')).not.toBe(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('ignores valid and invalid codegen manifests outside plugin inference', () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-excluded-'));
+  try {
+    const projects = {
+      api: { root: 'api', metadata: { protobuf: { config: 'buf.yaml' } } },
+      valid: { root: 'valid' },
+      invalid: { root: 'invalid' },
+    };
+    const projectFileMap = {
+      valid: [{ file: 'valid/protobuf.codegen.json', hash: 'valid' }],
+      invalid: [{ file: 'invalid/protobuf.codegen.json', hash: 'invalid' }],
+    };
+    for (const [name, contract] of [
+      ['valid', 'api'],
+      ['invalid', 'missing'],
+    ]) {
+      mkdirSync(join(workspaceRoot, name));
+      writeFileSync(
+        join(workspaceRoot, name, 'protobuf.codegen.json'),
+        JSON.stringify({ contract }),
+      );
+    }
+    const files = { projectFileMap, nonProjectFiles: [] };
+    expect(
+      createDependencies(
+        {},
+        {
+          workspaceRoot,
+          nxJsonConfiguration: {},
+          projects,
+          externalNodes: {},
+          fileMap: files,
+          filesToProcess: files,
+        },
+      ),
+    ).toEqual([]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
 });

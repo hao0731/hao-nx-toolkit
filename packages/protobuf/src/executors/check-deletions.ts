@@ -3,6 +3,7 @@ import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveGitSnapshot, tryGitRevision } from '../baseline/git';
 import {
+  changedInventoryScope,
   compareInventories,
   currentInventory,
   historicalInventory,
@@ -39,6 +40,17 @@ export default async function checkDeletions(
     report.baseline = snapshot.sha;
     const historical = historicalInventory(snapshot);
     const current = currentInventory(context.projectGraph);
+    const scope = changedInventoryScope(snapshot, context.root);
+    if (scope) {
+      report.status = 'review-required';
+      report.findings.push({
+        ruleId: 'PROTOBUF_SCOPE_CHANGED',
+        severity: 'error',
+        location: scope,
+        message:
+          'Protobuf scan or ignore settings changed. Review the inventory scope independently.',
+      });
+    }
     const { renamedFrom, missing } = compareInventories(
       historical,
       current,
