@@ -25,7 +25,8 @@
     "!**/*.tsbuildinfo",
     "executors.json",
     "generators.json",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "nx": {
     "name": "protobuf",

@@ -1,6 +1,13 @@
 # AsyncAPI for Nx
 
-Register the plugin with `nx add @hao-nx-toolkit/asyncapi`. For an existing installation, run `nx generate @hao-nx-toolkit/asyncapi:init`.
+The plugin supports stable Nx versions in the peer range `^23.2.0 || ^24.0.0`. To try the current source build, install a locally packed archive in an existing Nx workspace and initialize it.
+
+```sh
+npm install --save-dev /absolute/path/to/asyncapi.tgz
+npm exec -- nx generate @hao-nx-toolkit/asyncapi:init
+```
+
+Use the workspace package manager for installation and Nx commands. Registry-based installation uses `nx add @hao-nx-toolkit/asyncapi` after publication.
 
 ## Initialization and tool diagnostics
 

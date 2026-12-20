@@ -2,16 +2,18 @@
 
 ## Current fixed release group
 
-The group includes `golang`, `project-boundary`, `openapi`, and `openapi-go`. Nx builds all four in the pre-version command. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
+The group includes `golang`, `project-boundary`, `openapi`, `openapi-go`, `asyncapi`, and `protobuf`. Nx builds all six in the pre-version command. AsyncAPI and Protobuf can each be installed from a local tarball and share the workspace with the OpenAPI plugins. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
 
 ```sh
 pnpm nx release version --printConfig=all
-pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go
+pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go,asyncapi,protobuf
 pnpm --dir packages/openapi pack --pack-destination /absolute/path/to/artifacts
 pnpm --dir packages/openapi-go pack --pack-destination /absolute/path/to/artifacts
+pnpm --dir packages/asyncapi pack --pack-destination /absolute/path/to/artifacts
+pnpm --dir packages/protobuf pack --pack-destination /absolute/path/to/artifacts
 ```
 
-Inspect both OpenAPI archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. Core also exposes `./devkit`. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
+Inspect the contract tooling archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
 
 ## 0.3.0 release
 

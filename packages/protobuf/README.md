@@ -1,6 +1,13 @@
 # Protobuf for Nx
 
-Register the plugin with `nx add @hao-nx-toolkit/protobuf`. For an existing installation, run `nx generate @hao-nx-toolkit/protobuf:init`.
+The plugin supports stable Nx versions in the peer range `^23.2.0 || ^24.0.0`. To try the current source build, install a locally packed archive in an existing Nx workspace and initialize it.
+
+```sh
+npm install --save-dev /absolute/path/to/protobuf.tgz
+npm exec -- nx generate @hao-nx-toolkit/protobuf:init
+```
+
+Use the workspace package manager for installation and Nx commands. Registry-based installation uses `nx add @hao-nx-toolkit/protobuf` after publication.
 
 Initialization pins the workspace development dependency `@bufbuild/buf` to `1.76.0`. Run `nx generate @hao-nx-toolkit/protobuf:doctor` to check the installed Buf executable, Git, and tools required by configured generation templates. Java gRPC plugin version verification uses the pinned distribution because it has no version command.
 
