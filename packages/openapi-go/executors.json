@@ -1,3 +1,9 @@
 {
-  "executors": {}
+  "executors": {
+    "codegen": {
+      "implementation": "./dist/executors/codegen/codegen",
+      "schema": "./dist/executors/codegen/schema.json",
+      "description": "Generate Go code from a bundled OpenAPI contract."
+    }
+  }
 }

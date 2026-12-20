@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Generate Go code from an OpenAPI contract",
+  "description": "Run oapi-codegen using the generated project's manifest, native settings, and Core bundle.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "binary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to an oapi-codegen executable, absolute or relative to the workspace. The default uses PATH."
+    },
+    "goTool": {
+      "type": "object",
+      "description": "Use the pinned oapi-codegen tool declared in a Go module instead of a standalone executable.",
+      "additionalProperties": false,
+      "properties": {
+        "moduleDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Workspace-relative module directory. Defaults to the generated project root. Use '.' for a module at the workspace root."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "command": "nx run auth-server-go:codegen",
+      "description": "Generate with oapi-codegen on PATH."
+    },
+    {
+      "command": "nx run auth-server-go:codegen --binary=./tools/oapi-codegen",
+      "description": "Generate with a fixed executable."
+    }
+  ]
+}

@@ -1,0 +1,233 @@
+import { lstatSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import {
+  normalizeRelativePath,
+  resolveWorkspacePath,
+} from '@hao-nx-toolkit/openapi/devkit';
+import { parse } from 'yaml';
+
+export interface GeneratedProjectManifest {
+  contract: string;
+  config: string;
+  outputDirectory: string;
+  generatedMode: 'committed' | 'ephemeral';
+}
+
+function object(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function isWithin(path: string, directory: string): boolean {
+  const child = path.toLowerCase();
+  const base = directory.toLowerCase();
+  return base === '.' || child === base || child.startsWith(base + '/');
+}
+
+export function assertNoOutputSymlinks(
+  workspaceRoot: string,
+  path: string,
+): void {
+  assertNoSymlinks(workspaceRoot, path, 'Go output');
+}
+
+function assertNoSymlinks(
+  workspaceRoot: string,
+  path: string,
+  label: string,
+): void {
+  let current = workspaceRoot;
+  for (const folder of path.split('/')) {
+    current = join(current, folder);
+    if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(
+        `${label} "${path}" traverses symbolic link "${current}". Choose a dedicated output path.`,
+      );
+    }
+  }
+}
+
+export function assertOutputOwnership(
+  workspaceRoot: string,
+  projectName: string,
+  outputDirectory: string,
+  projects: Iterable<{ name: string; root: string }>,
+): void {
+  for (const { name, root } of projects) {
+    if (name === projectName) continue;
+    const overlaps = () =>
+      new Error(
+        `Go output "${outputDirectory}" overlaps project "${name}" at "${root}". Choose a separate output directory.`,
+      );
+    if (isWithin(root, outputDirectory)) throw overlaps();
+    if (!isWithin(outputDirectory, root)) continue;
+    const marker = posix.join(root, 'openapi-go.json');
+    if (!lstatSync(join(workspaceRoot, marker), { throwIfNoEntry: false }))
+      continue;
+    const settings = object(
+      JSON.parse(
+        readFileSync(
+          resolveWorkspacePath(workspaceRoot, marker, marker),
+          'utf8',
+        ),
+      ),
+      marker,
+    );
+    const owned = posix.join(
+      root,
+      normalizeRelativePath(
+        settings.outputDirectory,
+        `${marker} outputDirectory`,
+      ),
+    );
+    if (isWithin(outputDirectory, owned)) throw overlaps();
+  }
+}
+
+export function readGeneratedProject(
+  workspaceRoot: string,
+  projectRoot: string,
+) {
+  const projectDirectory =
+    projectRoot === '.'
+      ? workspaceRoot
+      : resolveWorkspacePath(
+          workspaceRoot,
+          projectRoot,
+          'Generated project root',
+        );
+  const manifestFile = posix.join(projectRoot, 'openapi-go.json');
+  const manifestLabel = `"${manifestFile}"`;
+  const raw = object(
+    JSON.parse(
+      readFileSync(
+        resolveWorkspacePath(
+          projectDirectory,
+          'openapi-go.json',
+          manifestLabel,
+        ),
+        'utf8',
+      ),
+    ),
+    manifestLabel,
+  );
+  const { contract, generatedMode } = raw;
+  if (typeof contract !== 'string' || !contract.trim()) {
+    throw new Error(
+      `${manifestLabel} requires a nonblank contract project name.`,
+    );
+  }
+  if (generatedMode !== 'committed' && generatedMode !== 'ephemeral') {
+    throw new Error(
+      `${manifestLabel} generatedMode must be committed or ephemeral.`,
+    );
+  }
+  const manifest: GeneratedProjectManifest = {
+    contract,
+    generatedMode,
+    config: normalizeRelativePath(raw.config, `${manifestLabel} config`),
+    outputDirectory: normalizeRelativePath(
+      raw.outputDirectory,
+      `${manifestLabel} outputDirectory`,
+    ),
+  };
+  const config = posix.join(projectRoot, manifest.config);
+  const outputDirectory = posix.join(projectRoot, manifest.outputDirectory);
+  if (
+    outputDirectory
+      .split('/')
+      .some((part) => /^\.(?:git|openapi-go-.*)$|^node_modules$/i.test(part)) ||
+    [
+      'project.json',
+      'package.json',
+      '.gitignore',
+      'openapi-go.json',
+      manifest.config,
+    ].some((file) => isWithin(file, manifest.outputDirectory))
+  ) {
+    throw new Error(
+      `"${manifestFile}" outputDirectory overlaps project configuration or a reserved directory. Choose a dedicated output path.`,
+    );
+  }
+  const nativeConfig = object(
+    parse(
+      readFileSync(
+        resolveWorkspacePath(projectDirectory, manifest.config, `"${config}"`),
+        'utf8',
+      ),
+    ),
+    `"${config}"`,
+  );
+  const output = normalizeRelativePath(
+    nativeConfig.output,
+    `"${config}" output`,
+  );
+  if (
+    !output.startsWith(manifest.outputDirectory + '/') ||
+    !output.endsWith('.go')
+  ) {
+    throw new Error(
+      `"${config}" output must be a .go file inside "${manifest.outputDirectory}".`,
+    );
+  }
+  const outputOptions =
+    nativeConfig['output-options'] === undefined
+      ? {}
+      : object(nativeConfig['output-options'], `"${config}" output-options`);
+  if (outputOptions.overlay !== undefined) {
+    throw new Error(
+      `"${config}" cannot apply an overlay to the contract bundle. Apply the overlay before bundling to keep a single generation source.`,
+    );
+  }
+  const remoteRefs = nativeConfig['allow-remote-refs-from'];
+  if (
+    remoteRefs !== undefined &&
+    (!Array.isArray(remoteRefs) || remoteRefs.length > 0)
+  ) {
+    throw new Error(
+      `"${config}" cannot allow remote references. Generate from a self-contained contract bundle.`,
+    );
+  }
+  const templateFiles: string[] = [];
+  if (outputOptions['user-templates'] !== undefined) {
+    const templates = object(
+      outputOptions['user-templates'],
+      `"${config}" user-templates`,
+    );
+    const resolved = Object.entries(templates).map(([name, value]) => {
+      const label = `"${config}" template "${name}"`;
+      if (typeof value === 'string' && value.includes('\n'))
+        return [name, value];
+      const local = normalizeRelativePath(value, `${label} local path`);
+      if (isWithin(local, manifest.outputDirectory)) {
+        throw new Error(
+          `${label} must be a local file outside the Go output directory.`,
+        );
+      }
+      const absolute = resolveWorkspacePath(projectDirectory, local, label);
+      assertNoSymlinks(projectDirectory, local, label);
+      if (!lstatSync(absolute, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(
+          `${label} does not exist as a local file at "${local}".`,
+        );
+      }
+      templateFiles.push(posix.join(projectRoot, local));
+      return [name, absolute];
+    });
+    nativeConfig['output-options'] = {
+      ...outputOptions,
+      'user-templates': Object.fromEntries(resolved),
+    };
+  }
+  return {
+    manifest,
+    config,
+    outputDirectory,
+    outputFile: posix.join(projectRoot, output),
+    projectDirectory,
+    nativeConfig,
+    templateFiles,
+  };
+}
