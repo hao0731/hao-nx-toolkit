@@ -16,6 +16,7 @@ import {
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
 import { parse, stringify } from 'yaml';
+import { planConnection } from './connect/connect';
 
 const keywords = new Set(
   'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(
@@ -30,6 +31,7 @@ export interface GeneratedProjectOptions {
   package?: string;
   tags?: string;
   outputDirectory?: string;
+  consumer?: string;
   generatedMode?: 'committed' | 'ephemeral';
 }
 
@@ -140,6 +142,15 @@ export async function scaffoldGeneratedProject(
     ...generation,
     output: `${outputDirectory}/${role}.gen.go`,
   };
+  const connect = async () => {
+    if (options.consumer === undefined) return undefined;
+    const graph = await createProjectGraphAsync();
+    return planConnection(tree, graph, options.consumer, {
+      name,
+      outputFile: posix.join(root, native.output),
+      contract: options.contract,
+    });
+  };
   const tags = [
     ...new Set([
       'type:generated',
@@ -177,6 +188,8 @@ export async function scaffoldGeneratedProject(
     assertMatchingFile(tree, configPath, native, (tree, path) =>
       parse(tree.read(path, 'utf-8') ?? ''),
     );
+    const applyConnection = await connect();
+    applyConnection?.();
     return;
   }
 
@@ -203,9 +216,11 @@ export async function scaffoldGeneratedProject(
     );
   }
 
+  const applyConnection = await connect();
   addProjectConfiguration(tree, name, { root, projectType: 'library', tags });
   writeJson(tree, manifestPath, manifest);
   tree.write(configPath, stringify(native));
+  applyConnection?.();
 }
 
 function atOrBelow(path: string, directory: string): boolean {

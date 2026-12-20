@@ -19,6 +19,11 @@
       "factory": "./dist/generators/models/models",
       "schema": "./dist/generators/models/schema.json",
       "description": "Scaffold a Go models project from an OpenAPI contract."
+    },
+    "connect": {
+      "factory": "./dist/generators/connect/connect",
+      "schema": "./dist/generators/connect/schema.json",
+      "description": "Connect a consumer's targets to an OpenAPI Go generated project."
     }
   }
 }

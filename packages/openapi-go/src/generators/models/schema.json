@@ -35,6 +35,10 @@
       "enum": ["committed", "ephemeral"],
       "default": "committed",
       "description": "Whether generated Go output is committed or regenerated as needed."
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Optional Nx consumer project whose build and test targets should use this generated Go output."
     }
   },
   "description": "Scaffold a Go package with models for all schemas in an OpenAPI contract."
