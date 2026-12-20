@@ -453,7 +453,111 @@ message Detail { string value = 1; }
         ]);
         const codegen = () =>
           nx(['run', 'status-go:codegen', '--output-style=static']);
-        await codegen();
+        if (process.env.TOOLKIT_E2E_JAVA_GRPC === '1') {
+          await generate(
+            'codegen',
+            '--contract=status-api',
+            '--name=status-java',
+            '--preset=java-grpc',
+          );
+          const both = await nx([
+            'run-many',
+            '-t',
+            'codegen',
+            '-p',
+            'status-go,status-java',
+            '--output-style=static',
+          ]);
+          expect(
+            both.stdout.match(/> nx run status-api:proto-image\b/g),
+          ).toHaveLength(1);
+          const java = join(
+            workspace,
+            'libs/generated/protobuf/status-java/generated',
+          );
+          const messages = join(java, 'messages/com/example/status/v1');
+          const grpc = join(java, 'grpc/com/example/status/v1');
+          expect(
+            await readFile(join(messages, 'GetStatusResponse.java'), 'utf8'),
+          ).toContain('class GetStatusResponse');
+          expect(
+            await readFile(join(grpc, 'StatusServiceGrpc.java'), 'utf8'),
+          ).toContain('class StatusServiceGrpc');
+          const pom = join(repository, 'tools/contracts-smoke/runtime/pom.xml');
+          const classpath = join(workspace, 'java-classpath.txt');
+          await run('mvn', [
+            '-B',
+            '-f',
+            pom,
+            'org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath',
+            '-Dmdep.outputFile=' + classpath,
+          ]);
+          const classes = join(workspace, 'java-classes');
+          await mkdir(classes);
+          const sources = await Promise.all(
+            [messages, grpc].map(async (dir) =>
+              (await readdir(dir))
+                .filter((file) => file.endsWith('.java'))
+                .map((file) => join(dir, file)),
+            ),
+          );
+          await run('javac', [
+            '-cp',
+            (await readFile(classpath, 'utf8')).trim(),
+            '-d',
+            classes,
+            ...sources.flat(),
+          ]);
+          expect(await readFile(image)).toEqual(originalImage);
+        } else {
+          await codegen();
+        }
+        // CodeGeneratorResponse with one hello.txt file whose content is ok.
+        const customTool = join(workspace, 'emit-text.cjs');
+        await writeFile(
+          customTool,
+          "process.stdin.resume(); process.stdin.on('end', () => " +
+            "process.stdout.write(Buffer.from('7a0f0a0968656c6c6f2e7478747a026f6b', 'hex')));",
+        );
+        const customConfig = join(workspace, 'custom.buf.gen.yaml');
+        await writeFile(
+          customConfig,
+          JSON.stringify({
+            version: 'v2',
+            clean: true,
+            plugins: [{ local: ['node', customTool], out: 'generated' }],
+          }),
+        );
+        await generate(
+          'codegen',
+          '--contract=status-api',
+          '--name=status-custom',
+          '--preset=custom',
+          '--template=custom.buf.gen.yaml',
+        );
+        const customProject = join(
+          workspace,
+          'libs/generated/protobuf/status-custom',
+        );
+        const runCustom = () =>
+          nx(['run', 'status-custom:codegen', '--output-style=static']);
+        await runCustom();
+        const customOutput = join(customProject, 'generated/hello.txt');
+        expect(await readFile(customOutput, 'utf8')).toBe('ok');
+        await runCustom();
+        const targetInfo = await nx([
+          'show',
+          'project',
+          'status-custom',
+          '--json',
+        ]);
+        expect(JSON.parse(targetInfo.stdout).targets.codegen.cache).toBe(false);
+        await writeFile(customOutput, 'hand-edited');
+        await expect(runCustom()).rejects.toThrow(/unmanaged file/);
+        expect(await readFile(customOutput, 'utf8')).toBe('hand-edited');
+        await writeFile(customOutput, 'ok');
+        expect(await readFile(source, 'utf8')).toBe(importing);
+        expect(await readFile(image)).toEqual(originalImage);
         const stubs = join(generatedRoot, 'generated/corp/status/v1');
         expect(await readFile(join(stubs, 'api.pb.go'), 'utf8')).toContain(
           'type GetStatusResponse struct',

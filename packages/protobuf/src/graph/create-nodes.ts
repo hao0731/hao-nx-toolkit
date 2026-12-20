@@ -107,7 +107,7 @@ export const createNodesV2: CreateNodesV2 = [
                     targets: {
                       [target]: {
                         executor: plugin + ':codegen',
-                        cache: true,
+                        cache: settings.cache,
                         inputs,
                         outputs: [
                           '{workspaceRoot}/' +

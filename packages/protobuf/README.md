@@ -61,3 +61,41 @@ Set `go_package` in each source proto to its actual Go import path. For a root m
 The generator creates `protobuf.codegen.json` and `buf.gen.yaml`. Change the project path with `--directory` and its dedicated output subdirectory with `--outputDirectory`. Use `--generatedMode=ephemeral` to ignore the dedicated output directory in Git. Set `codegenTargetName` in the plugin options to rename the inferred target.
 
 The target uses the contract's Buf image and the local plugins listed in the native template. Template `out` values must stay inside the dedicated output and template `inputs` are rejected. The executor checks the selected tools' versions, generates in an isolated directory, and replaces the output only after success. Keep `.protobuf-generated.json` alongside the generated source. Put handwritten files outside the generated directory.
+
+## Generate Java gRPC code
+
+Install protoc 35.1 and protoc-gen-grpc-java 1.81.0 from their pinned
+distributions and put both executables on `PATH`. The Java gRPC
+generator has no version flag. Run `doctor` to locate it and confirm
+its distribution version separately.
+
+```sh
+nx generate @hao-nx-toolkit/protobuf:codegen --contract=status-api --name=status-java --preset=java-grpc
+nx run status-java:codegen
+```
+
+Point the Java build at both generated source roots, `generated/messages`
+and `generated/grpc`. Set `java_package` in the contract to control the Java
+package. The installed-package suite compiles these roots with JDK 21 and the
+pinned protobuf-java and gRPC runtime versions when `TOOLKIT_E2E_JAVA_GRPC=1`.
+
+## Use a custom local Buf template
+
+```sh
+nx generate @hao-nx-toolkit/protobuf:codegen --contract=status-api --name=status-custom --preset=custom --template=tools/status.buf.gen.yaml
+nx run status-custom:codegen
+```
+
+The generator copies the workspace-relative template into the new project's
+`buf.gen.yaml`. Edit that copy to change generation. Use Buf v2 and local tools
+on `PATH`, with a single command name or an array containing the name followed
+by arguments. The supported built-in is `protoc_builtin: java`. The plugin
+uses the selected contract image and rejects a template `inputs` override.
+Place each `out` under the dedicated output directory. A template's
+`clean: true` only applies within the temporary generation directory.
+
+Custom executables run with the same access as the caller. Use trusted tools
+and arguments. Nx skips the codegen cache for configurations with an unpinned
+executable or local command arguments. Those outputs are recorded with file
+digests. If an output has been edited, the task preserves it and asks you to
+move it outside the generated output before trying again.

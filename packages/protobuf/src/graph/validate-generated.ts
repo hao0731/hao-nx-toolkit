@@ -33,6 +33,7 @@ export function validateCodegenTarget(
   )?.[0];
   if (
     target.length !== 1 ||
+    (!settings.cache && target[0].cache !== false) ||
     !bundle ||
     target[0].outputs?.length !== 1 ||
     target[0].outputs[0] !==

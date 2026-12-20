@@ -2,7 +2,8 @@ export interface CodegenOptions {
   contract: string;
   name: string;
   directory?: string;
-  preset: 'go-grpc';
+  preset: 'go-grpc' | 'java-grpc' | 'custom';
+  template?: string;
   outputDirectory?: string;
   generatedMode?: 'committed' | 'ephemeral';
 }

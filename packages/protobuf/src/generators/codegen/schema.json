@@ -13,8 +13,12 @@
     },
     "preset": {
       "type": "string",
-      "enum": ["go-grpc"],
+      "enum": ["go-grpc", "java-grpc", "custom"],
       "description": "Local Buf generation preset."
+    },
+    "template": {
+      "type": "string",
+      "description": "Workspace-relative Buf v2 file required for the custom preset."
     },
     "outputDirectory": {
       "type": "string",

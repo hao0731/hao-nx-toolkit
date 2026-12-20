@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { codegenManifest, readCodegenManifest } from '../config/codegen';
 import { assertGeneratedOwnership } from '../config/generated-files';
-import { readLocalTemplate } from '../config/template';
+import {
+  generatorTool,
+  isPinnedGenerator,
+  readLocalTemplate,
+} from '../config/template';
 import { safePath } from '../executors/contract';
 import { bufCacheIdentity } from './cache-identity';
 import { findLocalGenerator } from './local-generators';
@@ -16,11 +20,17 @@ export function loadCodegen(workspace: string, root: string) {
   const templateSource = readFileSync(templatePath, 'utf8');
   const outputPath = posix.join(root, settings.output);
   const output = safePath(workspace, outputPath);
+  const template = readLocalTemplate(
+    templateSource,
+    templatePath,
+    settings.output,
+  );
   return {
     ...settings,
     source,
     templateSource,
-    template: readLocalTemplate(templateSource, templatePath, settings.output),
+    template,
+    cache: template.plugins.every(isPinnedGenerator),
     output,
     outputPath,
   };
@@ -34,7 +44,7 @@ export function codegenIdentity(workspace: string, root: string) {
   hash.update(settings.source);
   hash.update(settings.templateSource);
   for (const plugin of settings.template.plugins) {
-    const executable = findLocalGenerator(workspace, plugin.local);
+    const executable = findLocalGenerator(workspace, generatorTool(plugin));
     hash.update(executable);
     hash.update(readFileSync(executable));
   }

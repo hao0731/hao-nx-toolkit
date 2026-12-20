@@ -8,7 +8,12 @@ export function findLocalGenerator(workspace: string, program: string): string {
   for (const entry of (process.env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)) {
-    const path = resolve(workspace, entry, program + (windows ? '.exe' : ''));
+    const path = resolve(
+      workspace,
+      entry,
+      program +
+        (windows && !program.toLowerCase().endsWith('.exe') ? '.exe' : ''),
+    );
     try {
       accessSync(path, windows ? constants.F_OK : constants.X_OK);
       if (statSync(path).isFile()) return realpathSync(path);
@@ -22,21 +27,25 @@ export function findLocalGenerator(workspace: string, program: string): string {
 }
 
 export function checkLocalGenerator(
-  program: keyof typeof goPlugins,
+  program: string,
   executable: string,
   cwd: string,
 ) {
+  // grpc-java exposes the protoc plugin protocol only. Hash the selected
+  // executable in codegenIdentity and use the pinned distribution.
+  if (program !== 'protoc' && !Object.hasOwn(goPlugins, program)) return;
   const output = execFileSync(executable, ['--version'], {
     cwd,
     encoding: 'utf8',
     timeout: 10_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
-  const version = goPlugins[program];
-  if (
-    output !== `${program} v${version}` &&
-    output !== `${program} ${version}`
-  ) {
+  const version =
+    program === 'protoc'
+      ? '35.1'
+      : goPlugins[program as keyof typeof goPlugins];
+  const banner = program === 'protoc' ? 'libprotoc' : program;
+  if (output !== `${banner} v${version}` && output !== `${banner} ${version}`) {
     throw new Error(
       `Expected ${program} ${version}, but "${executable}" reported "${output}".`,
     );

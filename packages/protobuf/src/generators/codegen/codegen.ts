@@ -1,5 +1,6 @@
 import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
 import { stringify } from 'yaml';
+import { readLocalTemplate } from '../../config/template';
 import { readCodegenManifest } from '../../config/codegen';
 import {
   checkLocation,
@@ -13,7 +14,11 @@ export default function codegen(tree: Tree, options: CodegenOptions): void {
   const { name, contract, preset, generatedMode = 'committed' } = options;
   checkProjectName(name);
   checkProjectName(contract);
-  if (preset !== 'go-grpc') throw new Error('Select the go-grpc preset.');
+  if (preset !== 'go-grpc' && preset !== 'java-grpc' && preset !== 'custom')
+    throw new Error('Select the go-grpc, java-grpc or custom preset.');
+  if (options.template !== undefined && preset !== 'custom') {
+    throw new Error('Use --template with the custom preset.');
+  }
   const projects = getProjects(tree);
   if (projects.get(contract)?.metadata?.protobuf?.config !== 'buf.yaml') {
     throw new Error(`"${contract}" must be a Protobuf contract project.`);
@@ -38,16 +43,32 @@ export default function codegen(tree: Tree, options: CodegenOptions): void {
   };
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
   readCodegenManifest(manifestText, 'protobuf.codegen.json');
+  const templateText =
+    preset === 'custom'
+      ? readCustomTemplate(tree, options.template, outputDirectory)
+      : stringify({
+          version: 'v2',
+          plugins:
+            preset === 'java-grpc'
+              ? [
+                  {
+                    protoc_builtin: 'java',
+                    out: outputDirectory + '/messages',
+                  },
+                  {
+                    local: 'protoc-gen-grpc-java',
+                    out: outputDirectory + '/grpc',
+                  },
+                ]
+              : ['protoc-gen-go', 'protoc-gen-go-grpc'].map((local) => ({
+                  local,
+                  out: outputDirectory,
+                  opt: 'paths=source_relative',
+                })),
+        });
   const files = {
     [`${root}/protobuf.codegen.json`]: manifestText,
-    [`${root}/buf.gen.yaml`]: stringify({
-      version: 'v2',
-      plugins: ['protoc-gen-go', 'protoc-gen-go-grpc'].map((local) => ({
-        local,
-        out: outputDirectory,
-        opt: 'paths=source_relative',
-      })),
-    }),
+    [`${root}/buf.gen.yaml`]: templateText,
     ...(generatedMode === 'ephemeral'
       ? {
           [`${root}/.gitignore`]:
@@ -93,4 +114,20 @@ export default function codegen(tree: Tree, options: CodegenOptions): void {
   }
   addProjectConfiguration(tree, name, { root, projectType: 'library' });
   for (const [path, data] of Object.entries(files)) tree.write(path, data);
+}
+
+function readCustomTemplate(
+  tree: Tree,
+  option: string | undefined,
+  output: string,
+): string {
+  if (option === undefined) {
+    throw new Error('Supply a workspace-relative Buf v2 file via --template.');
+  }
+  const file = relativePath(option, '--template');
+  checkLocation(tree, file);
+  if (!tree.isFile(file)) throw new Error(`Missing Buf template "${file}".`);
+  const source = tree.read(file, 'utf8') ?? '';
+  readLocalTemplate(source, file, output);
+  return source;
 }

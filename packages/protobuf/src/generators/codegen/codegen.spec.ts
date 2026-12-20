@@ -1,0 +1,76 @@
+import { addProjectConfiguration } from '@nx/devkit';
+import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { parse } from 'yaml';
+import codegen from './codegen';
+
+function workspace() {
+  const tree = createTreeWithEmptyWorkspace();
+  addProjectConfiguration(tree, 'status', {
+    root: 'contracts/status',
+    metadata: { protobuf: { config: 'buf.yaml' } },
+  });
+  return tree;
+}
+
+it('scaffolds separate Java message and gRPC sources', () => {
+  const tree = workspace();
+  codegen(tree, { name: 'java', contract: 'status', preset: 'java-grpc' });
+  const template = tree.read(
+    'libs/generated/protobuf/java/buf.gen.yaml',
+    'utf8',
+  );
+  expect(parse(template ?? '')).toEqual({
+    version: 'v2',
+    plugins: [
+      { protoc_builtin: 'java', out: 'generated/messages' },
+      { local: 'protoc-gen-grpc-java', out: 'generated/grpc' },
+    ],
+  });
+});
+
+it('scaffolds a custom project from a workspace-local Buf v2 template', () => {
+  const tree = workspace();
+  const template =
+    'version: v2\nclean: true\nplugins:\n  - local: [node, /opt/tools/generate.cjs]\n    out: generated/custom\n';
+  tree.write('custom.yaml', template);
+  codegen(tree, {
+    name: 'custom',
+    contract: 'status',
+    preset: 'custom',
+    template: 'custom.yaml',
+  });
+  expect(tree.read('libs/generated/protobuf/custom/buf.gen.yaml', 'utf8')).toBe(
+    template,
+  );
+});
+
+it.each([
+  [
+    'version: v2\ninputs: [{ directory: . }]\nplugins: [{local: node, out: generated}]',
+    /no inputs override/,
+  ],
+  [
+    'version: v2\nplugins: [{remote: buf.build/company/plugin, out: generated}]',
+    /requires local tools/,
+  ],
+  [
+    'version: v2\nplugins: [{local: node, out: ../contracts/status}]',
+    /relative path inside the workspace/,
+  ],
+])(
+  'refuses an unsafe custom template without changing the tree',
+  (template, diagnostic) => {
+    const tree = workspace();
+    tree.write('custom.yaml', template);
+    const before = tree.listChanges();
+    expect(() =>
+      codegen(tree, {
+        name: 'custom',
+        contract: 'status',
+        preset: 'custom',
+        template: 'custom.yaml',
+      }),
+    ).toThrow(diagnostic);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

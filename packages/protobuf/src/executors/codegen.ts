@@ -10,9 +10,11 @@ import { dirname, join } from 'node:path';
 import {
   assertGeneratedOwnership,
   generatedFiles,
-  isGoGenerated,
+  generatedFileDigest,
+  isProtobufGenerated,
   ownershipFile,
 } from '../config/generated-files';
+import { generatorTool } from '../config/template';
 import { resolveProtobufContract } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
 import {
@@ -35,9 +37,12 @@ export default async function codegen(
   const output = settings.output;
   assertGeneratedOwnership(output);
   const plugins = settings.template.plugins.map((plugin) => {
-    const local = findLocalGenerator(root, plugin.local);
-    checkLocalGenerator(plugin.local, local, root);
-    return { ...plugin, local };
+    const tool = generatorTool(plugin);
+    const executable = findLocalGenerator(root, tool);
+    checkLocalGenerator(tool, executable, root);
+    if ('protoc_builtin' in plugin)
+      return { ...plugin, protoc_path: executable };
+    return { ...plugin, local: [executable, ...plugin.local.slice(1)] };
   });
   mkdirSync(dirname(output), { recursive: true });
   const staging = output + '.protobuf-staging';
@@ -66,15 +71,30 @@ export default async function codegen(
     const files = generatedFiles(candidate);
     if (
       !files.length ||
-      files.some((file) => !isGoGenerated(candidate, file))
+      (settings.cache &&
+        files.some((file) => !isProtobufGenerated(candidate, file)))
     ) {
       throw new Error(
-        'Expected Go Protobuf generated files from the local plugins.',
+        'Expected Protobuf generated source files from the local plugins.',
       );
     }
     writeFileSync(
       join(candidate, ownershipFile),
-      JSON.stringify({ files }, null, 2) + '\n',
+      JSON.stringify(
+        settings.cache
+          ? { files }
+          : {
+              files,
+              opaqueDigests: Object.fromEntries(
+                files.map((file) => [
+                  file,
+                  generatedFileDigest(candidate, file),
+                ]),
+              ),
+            },
+        null,
+        2,
+      ) + '\n',
       { flag: 'wx' },
     );
     assertGeneratedOwnership(output);
