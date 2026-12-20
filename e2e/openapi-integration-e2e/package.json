@@ -1,0 +1,36 @@
+{
+  "name": "openapi-integration-e2e",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "projectType": "application",
+    "sourceRoot": "e2e/openapi-integration-e2e/src",
+    "implicitDependencies": [
+      "openapi-go"
+    ],
+    "targets": {
+      "e2e": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "dependsOn": [
+          "^build"
+        ],
+        "options": {
+          "command": "vitest",
+          "cwd": "e2e/openapi-integration-e2e"
+        }
+      },
+      "test": {
+        "cache": false,
+        "dependsOn": [
+          "^build"
+        ]
+      }
+    },
+    "tags": [
+      "lang:golang",
+      "role:testing"
+    ]
+  },
+  "type": "module"
+}

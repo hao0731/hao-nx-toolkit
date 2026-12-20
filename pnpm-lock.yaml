@@ -96,6 +96,8 @@ importers:
 
   e2e/golang-e2e: {}
 
+  e2e/openapi-integration-e2e: {}
+
   e2e/project-boundary-e2e: {}
 
   packages/golang:

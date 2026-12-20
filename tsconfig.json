@@ -20,6 +20,9 @@
     },
     {
       "path": "./packages/openapi-go"
+    },
+    {
+      "path": "./e2e/openapi-integration-e2e"
     }
   ],
   "compilerOptions": {}
