@@ -100,6 +100,23 @@ executable or local command arguments. Those outputs are recorded with file
 digests. If an output has been edited, the task preserves it and asks you to
 move it outside the generated output before trying again.
 
+## Connect a consumer build
+
+```sh
+nx generate @hao-nx-toolkit/protobuf:connect --consumer=inventory-service --generated=status-go --targets=build,test
+nx run inventory-service:build
+```
+
+Connect adds the generated project and its codegen prerequisite to the selected existing tasks. It adds the generated directory to their cache inputs, including files ignored by Git. To connect both default tasks when scaffolding, pass `--consumer=inventory-service` to `codegen`. The generator preserves existing project configuration and target settings. Set the Go import path or Java source roots in the consumer's build configuration.
+
+## Check committed generated source
+
+```sh
+nx run status-go:check-generated
+```
+
+The uncached check regenerates from the inferred bundle in a temporary directory. It reports missing, modified, and extra files without editing the generated directory or Git index. Review the reported differences and run codegen to update committed output. The `checkGeneratedTargetName` plugin option renames the task. Ephemeral projects only infer codegen.
+
 ## Compatibility and contract inventory
 
 `breaking` uses the current contract's compiled Buf image. It runs the configured bundle target first and performs an uncached comparison.

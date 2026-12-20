@@ -77,6 +77,24 @@ export const createNodesV2: CreateNodesV2 = [
               `Rename Protobuf target "${target}" to preserve the existing target at "${root}".`,
             );
           }
+          const drift = options.checkGeneratedTargetName;
+          if (
+            settings.generatedMode === 'committed' &&
+            (project.targets?.[drift] ||
+              manifest.nx?.targets?.[drift] ||
+              manifest.scripts?.[drift])
+          ) {
+            throw new Error(
+              `Rename Protobuf target "${drift}" to preserve the existing target at "${root}".`,
+            );
+          }
+          const prerequisites: TargetConfiguration['dependsOn'] = [
+            {
+              projects: [settings.contract],
+              target: options.bundleTargetName,
+              params: 'ignore',
+            },
+          ];
           const inputs: NonNullable<TargetConfiguration['inputs']> = [
             '{projectRoot}/' + codegenManifest,
             '{projectRoot}/project.json',
@@ -113,14 +131,18 @@ export const createNodesV2: CreateNodesV2 = [
                           '{workspaceRoot}/' +
                             escapeOutputPath(settings.outputPath),
                         ],
-                        dependsOn: [
-                          {
-                            projects: [settings.contract],
-                            target: options.bundleTargetName,
-                            params: 'ignore',
-                          },
-                        ],
+                        dependsOn: prerequisites,
                       },
+                      ...(settings.generatedMode === 'committed'
+                        ? {
+                            [drift]: {
+                              executor: plugin + ':check-generated',
+                              cache: false,
+                              outputs: [],
+                              dependsOn: prerequisites,
+                            },
+                          }
+                        : {}),
                     },
                   },
                 },

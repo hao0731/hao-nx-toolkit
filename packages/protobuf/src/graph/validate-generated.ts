@@ -2,7 +2,6 @@ import type { ProjectConfiguration } from '@nx/devkit';
 import { posix } from 'node:path';
 import { overlaps } from '../config/codegen';
 import { escapeOutputPath } from '../config/nx-output';
-import { assertGeneratedOwnership } from '../config/generated-files';
 import { protobufBundleExecutor } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
 
@@ -76,5 +75,4 @@ export function validateCodegenTarget(
       );
     }
   }
-  assertGeneratedOwnership(settings.output);
 }

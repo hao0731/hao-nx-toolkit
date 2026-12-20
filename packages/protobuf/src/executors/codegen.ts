@@ -1,11 +1,13 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext, TargetConfiguration } from '@nx/devkit';
 import {
   mkdirSync,
+  mkdtempSync,
   renameSync,
   rmSync,
   lstatSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   assertGeneratedOwnership,
@@ -27,6 +29,17 @@ export default async function codegen(
   _options: object,
   context: ExecutorContext,
 ) {
+  return generate(context, false);
+}
+
+export async function checkGenerated(
+  _options: object,
+  context: ExecutorContext,
+) {
+  return generate(context, true);
+}
+
+function generate(context: ExecutorContext, checkOnly: boolean) {
   const { root, projectName, projectGraph } = context;
   const project = projectName && projectGraph?.nodes[projectName]?.data;
   if (!project || !projectGraph)
@@ -35,7 +48,10 @@ export default async function codegen(
   const contract = resolveProtobufContract(projectGraph, settings.contract);
   const image = safePath(root, contract.bundle.output);
   const output = settings.output;
-  assertGeneratedOwnership(output);
+  if (checkOnly && settings.generatedMode !== 'committed') {
+    throw new Error('check-generated requires committed Protobuf output.');
+  }
+  if (!checkOnly) assertGeneratedOwnership(output);
   const plugins = settings.template.plugins.map((plugin) => {
     const tool = generatorTool(plugin);
     const executable = findLocalGenerator(root, tool);
@@ -44,17 +60,9 @@ export default async function codegen(
       return { ...plugin, protoc_path: executable };
     return { ...plugin, local: [executable, ...plugin.local.slice(1)] };
   });
-  mkdirSync(dirname(output), { recursive: true });
-  const staging = output + '.protobuf-staging';
-  try {
-    mkdirSync(staging, { mode: 0o700 });
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
-    throw new Error(
-      `Generation already holds "${staging}". Check for a running generation before removing stale staging files.`,
-      { cause },
-    );
-  }
+  const staging = checkOnly
+    ? mkdtempSync(join(tmpdir(), 'protobuf-drift-'))
+    : acquireStaging(output);
   const previous = join(staging, 'previous');
   let preserveStaging = false;
   try {
@@ -97,6 +105,15 @@ export default async function codegen(
       ) + '\n',
       { flag: 'wx' },
     );
+    if (checkOnly) {
+      compareOutput(
+        candidate,
+        output,
+        projectName ?? '',
+        project.targets ?? {},
+      );
+      return { success: true };
+    }
     assertGeneratedOwnership(output);
     const exists = lstatSync(output, { throwIfNoEntry: false }) !== undefined;
     if (exists) renameSync(output, previous);
@@ -113,5 +130,53 @@ export default async function codegen(
     return { success: true };
   } finally {
     if (!preserveStaging) rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function acquireStaging(output: string) {
+  mkdirSync(dirname(output), { recursive: true });
+  const staging = output + '.protobuf-staging';
+  try {
+    mkdirSync(staging, { mode: 0o700 });
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+    throw new Error(
+      `Generation already holds "${staging}". Check for a running generation before removing stale staging files.`,
+      { cause },
+    );
+  }
+  return staging;
+}
+
+function compareOutput(
+  candidate: string,
+  output: string,
+  project: string,
+  targets: Record<string, TargetConfiguration>,
+) {
+  const expected = new Set(generatedFiles(candidate));
+  const actual = new Set(generatedFiles(output));
+  const differences = [
+    ...[...expected].flatMap((file) =>
+      !actual.has(file)
+        ? [`missing: ${file}`]
+        : generatedFileDigest(candidate, file) !==
+            generatedFileDigest(output, file)
+          ? [`modified: ${file}`]
+          : [],
+    ),
+    ...[...actual]
+      .filter((file) => !expected.has(file))
+      .map((file) => `extra: ${file}`),
+  ];
+  if (differences.length) {
+    const target =
+      Object.entries(targets).find(
+        ([, configuration]) =>
+          configuration.executor === '@hao-nx-toolkit/protobuf:codegen',
+      )?.[0] ?? 'codegen';
+    throw new Error(
+      `Protobuf generated output differs:\n${differences.join('\n')}\nReview the differences, move or remove unowned files, then run nx run ${project}:${target}.`,
+    );
   }
 }

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "consumer": {
+      "type": "string",
+      "description": "Existing Nx consumer project name."
+    },
+    "generated": {
+      "type": "string",
+      "description": "Nx project with inferred Protobuf code generation."
+    },
+    "targets": {
+      "type": "string",
+      "default": "build,test",
+      "description": "Comma-separated existing consumer targets."
+    }
+  },
+  "required": ["consumer", "generated"],
+  "additionalProperties": false
+}

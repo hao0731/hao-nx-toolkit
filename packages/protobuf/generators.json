@@ -24,6 +24,11 @@
       "factory": "./dist/generators/codegen/codegen",
       "schema": "./dist/generators/codegen/schema.json",
       "description": "Scaffold a Protobuf generated project with local Buf plugins."
+    },
+    "connect": {
+      "factory": "./dist/generators/connect/connect",
+      "schema": "./dist/generators/connect/schema.json",
+      "description": "Connect a consumer target to generated Protobuf source."
     }
   }
 }

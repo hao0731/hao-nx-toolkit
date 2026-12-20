@@ -326,6 +326,7 @@ it.each(['tarball', 'nx add'])(
                 options: {
                   lintTargetName: 'proto-lint',
                   bundleTargetName: 'proto-image',
+                  checkGeneratedTargetName: 'proto-drift',
                   bundleDirectory: 'dist/proto images',
                 },
               },
@@ -843,6 +844,177 @@ message Detail { string value = 1; }
         );
         expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
 
+        const drift = () =>
+          nx(['run', 'status-go:proto-drift', '--output-style=static']);
+        await drift();
+        const generatedMessage = join(stubs, 'api.pb.go');
+        const generatedBytes = await readFile(generatedMessage);
+        await writeFile(
+          generatedMessage,
+          Buffer.concat([generatedBytes, Buffer.from('// edited')]),
+        );
+        const dirtyOutput = await workspaceDigest(generatedOutput);
+        const gitIndex = (await run('git', ['ls-files', '-s'])).stdout;
+        await expect(drift()).rejects.toThrow(/modified.*api[.]pb[.]go/i);
+        expect(await workspaceDigest(generatedOutput)).toBe(dirtyOutput);
+        expect((await run('git', ['ls-files', '-s'])).stdout).toBe(gitIndex);
+        await rm(generatedMessage);
+        await expect(drift()).rejects.toThrow(/missing.*api[.]pb[.]go/i);
+        await writeFile(generatedMessage, generatedBytes);
+        const unexpected = join(stubs, 'extra.txt');
+        await writeFile(unexpected, 'preserve');
+        await expect(drift()).rejects.toThrow(/extra.*extra[.]txt/i);
+        expect(await readFile(unexpected, 'utf8')).toBe('preserve');
+        await rm(unexpected);
+        await writeFile(source, canonical);
+        await rm(importFile);
+        try {
+          await expect(drift()).rejects.toThrow(/extra.*detail[.]pb[.]go/i);
+        } finally {
+          await writeFile(source, importing);
+          await writeFile(importFile, detail);
+        }
+        await drift();
+
+        const consumerRoot = join(workspace, 'consumer');
+        await mkdir(consumerRoot);
+        const consumerFile = join(consumerRoot, 'project.json');
+        const consumer = {
+          name: 'consumer',
+          targets: {
+            build: {
+              executor: 'nx:run-commands',
+              options: { command: 'node consumer/read-generated.cjs' },
+            },
+          },
+        };
+        await writeFile(consumerFile, JSON.stringify(consumer));
+        await writeFile(
+          join(consumerRoot, 'read-generated.cjs'),
+          'process.stdout.write(require("node:fs").readFileSync("libs/generated/protobuf/status-ephemeral/generated/corp/status/v1/detail.pb.go", "utf8"));',
+        );
+        const consumerDefaults = await readFile(nxJson, 'utf8');
+        const withBuildDefaults = JSON.parse(consumerDefaults);
+        withBuildDefaults.targetDefaults = {
+          build: { cache: true, inputs: ['default', { env: 'P08_CONSUMER' }] },
+        };
+        await writeFile(nxJson, JSON.stringify(withBuildDefaults));
+        await generate(
+          'codegen',
+          '--contract=status-api',
+          '--name=status-ephemeral',
+          '--preset=go-grpc',
+          '--generatedMode=ephemeral',
+        );
+        const ephemeralRoot = join(
+          workspace,
+          'libs/generated/protobuf/status-ephemeral',
+        );
+        const ephemeralProject = JSON.parse(
+          (await nx(['show', 'project', 'status-ephemeral', '--json'])).stdout,
+        );
+        expect(ephemeralProject.targets).not.toHaveProperty('proto-drift');
+        expect(await readFile(join(ephemeralRoot, '.gitignore'), 'utf8')).toBe(
+          '/generated/\n',
+        );
+        const connect = (...args: string[]) =>
+          generate(
+            'connect',
+            '--consumer=consumer',
+            '--generated=status-ephemeral',
+            ...args,
+          );
+        await connect('--targets=build', '--dry-run');
+        expect(JSON.parse(await readFile(consumerFile, 'utf8'))).toEqual(
+          consumer,
+        );
+        await expect(connect('--targets=build,missing')).rejects.toThrow(
+          /missing/,
+        );
+        expect(JSON.parse(await readFile(consumerFile, 'utf8'))).toEqual(
+          consumer,
+        );
+        await connect('--targets=build');
+        const connected = await readFile(consumerFile, 'utf8');
+        await connect('--targets=build');
+        expect(await readFile(consumerFile, 'utf8')).toBe(connected);
+        const resolvedConsumer = JSON.parse(
+          (await nx(['show', 'project', 'consumer', '--json'])).stdout,
+        );
+        expect(resolvedConsumer.targets.build).toMatchObject(
+          consumer.targets.build,
+        );
+        expect(resolvedConsumer.targets.build.inputs).toContainEqual({
+          env: 'P08_CONSUMER',
+        });
+        expect(resolvedConsumer.implicitDependencies).toContain(
+          'status-ephemeral',
+        );
+        const ignoredOutput =
+          'libs/generated/protobuf/status-ephemeral/generated/corp/status/v1/detail.pb.go';
+        expect((await git('check-ignore', ignoredOutput)).stdout).toBe(
+          ignoredOutput,
+        );
+        await expect(access(join(workspace, ignoredOutput))).rejects.toThrow();
+        const buildConsumer = () =>
+          nx(['run', 'consumer:build', '--output-style=static']);
+        expect((await buildConsumer()).stdout).toMatch(/Value\s+string/);
+        expect((await buildConsumer()).stdout).toMatch(
+          /consumer:build[^\n]*cache/,
+        );
+        await writeFile(
+          importFile,
+          detail.replace('string value', 'int32 value'),
+        );
+        try {
+          const changed = await buildConsumer();
+          expect(changed.stdout).toMatch(/Value\s+int32/);
+          expect(changed.stdout).not.toMatch(/consumer:build[^\n]*cache/);
+        } finally {
+          await writeFile(importFile, detail);
+          await writeFile(nxJson, consumerDefaults);
+        }
+
+        const consumerWithTest = JSON.parse(
+          await readFile(consumerFile, 'utf8'),
+        );
+        consumerWithTest.targets.test = consumer.targets.build;
+        await writeFile(consumerFile, JSON.stringify(consumerWithTest));
+        await expect(
+          generate(
+            'codegen',
+            '--contract=status-api',
+            '--name=missing-consumer-output',
+            '--preset=go-grpc',
+            '--consumer=missing-consumer',
+          ),
+        ).rejects.toThrow(/missing-consumer/);
+        await expect(
+          access(
+            join(workspace, 'libs/generated/protobuf/missing-consumer-output'),
+          ),
+        ).rejects.toThrow();
+        const scaffoldConnected = () =>
+          generate(
+            'codegen',
+            '--contract=status-api',
+            '--name=status-linked',
+            '--preset=go-grpc',
+            '--consumer=consumer',
+          );
+        await scaffoldConnected();
+        const linked = (await nx(['show', 'project', 'consumer', '--json']))
+          .stdout;
+        expect(JSON.parse(linked).targets.test.dependsOn).toContainEqual({
+          projects: ['status-linked'],
+          target: 'codegen',
+          params: 'ignore',
+        });
+        await scaffoldConnected();
+        expect(
+          (await nx(['show', 'project', 'consumer', '--json'])).stdout,
+        ).toBe(linked);
+
         const handWritten = join(stubs, 'notes.txt');
         await writeFile(handWritten, 'keep me');
         await expect(codegen()).rejects.toThrow(/unmanaged file/);
@@ -904,6 +1076,106 @@ message Detail { string value = 1; }
           '.',
         ]);
         expect(rpc.stdout).toContain('--- PASS: TestGeneratedStatusRPC');
+
+        const inventoryExample = join(repository, 'examples/protobuf-only');
+        await generate('contract', '--name=inventory-rpc');
+        const inventoryProto = join(
+          workspace,
+          'contracts/protobuf/inventory-rpc/proto',
+        );
+        await rm(inventoryProto, { recursive: true });
+        await mkdir(join(inventoryProto, 'shop/inventory/v1'), {
+          recursive: true,
+        });
+        await writeFile(
+          join(inventoryProto, 'shop/inventory/v1/inventory.proto'),
+          await readFile(join(inventoryExample, 'inventory.proto')),
+        );
+        const rpcRuntime = join(workspace, 'inventory-runtime');
+        const rpcGoRoot =
+          'inventory-runtime/libs/generated/protobuf/inventory-rpc-go';
+        await generate(
+          'codegen',
+          '--contract=inventory-rpc',
+          '--name=inventory-rpc-go',
+          '--preset=go-grpc',
+          '--directory=' + rpcGoRoot,
+        );
+        for (const name of ['go.mod', 'go.sum', 'inventory_test.go']) {
+          await writeFile(
+            join(rpcRuntime, name),
+            await readFile(join(inventoryExample, name)),
+          );
+        }
+        if (process.env.TOOLKIT_E2E_JAVA_GRPC === '1') {
+          await generate(
+            'codegen',
+            '--contract=inventory-rpc',
+            '--name=inventory-rpc-java',
+            '--preset=java-grpc',
+          );
+          await nx([
+            'run-many',
+            '-t',
+            'codegen',
+            '-p',
+            'inventory-rpc-go,inventory-rpc-java',
+            '--output-style=static',
+          ]);
+          const classpath = (
+            await readFile(join(workspace, 'java-classpath.txt'), 'utf8')
+          ).trim();
+          const classes = join(rpcRuntime, 'java-classes');
+          const javaRoot = join(
+            workspace,
+            'libs/generated/protobuf/inventory-rpc-java/generated',
+          );
+          const javaSources = await Promise.all(
+            ['messages', 'grpc'].map(async (part) => {
+              const dir = join(javaRoot, part, 'com/example/shop/inventory/v1');
+              return (await readdir(dir))
+                .filter((file) => file.endsWith('.java'))
+                .map((file) => join(dir, file));
+            }),
+          );
+          await mkdir(classes);
+          await run('javac', [
+            '-cp',
+            classpath,
+            '-d',
+            classes,
+            ...javaSources.flat(),
+            join(inventoryExample, 'InventoryClient.java'),
+          ]);
+          env.INVENTORY_JAVA_CLASSPATH = classes + delimiter + classpath;
+        } else {
+          await nx([
+            'run',
+            'inventory-rpc-go:codegen',
+            '--output-style=static',
+          ]);
+        }
+        const inventoryRpc = await run(
+          'go',
+          ['test', '-mod=readonly', '-count=1', '-v', '.'],
+          rpcRuntime,
+        );
+        for (const language of env.INVENTORY_JAVA_CLASSPATH
+          ? ['Go', 'Java']
+          : ['Go']) {
+          for (const scenario of [
+            'EC01',
+            'EC01-other-id',
+            'EC02',
+            'EC03',
+            'EC03-negative',
+          ]) {
+            expect(inventoryRpc.stdout).toContain(
+              `--- PASS: TestGeneratedInventoryRPC/${language}/${scenario} (`,
+            );
+          }
+        }
+        delete env.INVENTORY_JAVA_CLASSPATH;
 
         const nestedProject = join(generatedRoot, 'generated/nested');
         await mkdir(nestedProject);
@@ -1089,5 +1361,5 @@ message Detail { string value = 1; }
       await rm(workspace, { recursive: true, force: true });
     }
   },
-  240_000,
+  360_000,
 );

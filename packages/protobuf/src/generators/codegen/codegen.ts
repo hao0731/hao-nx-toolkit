@@ -1,7 +1,16 @@
-import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  createProjectGraphAsync,
+  getProjects,
+  readNxJson,
+  type Tree,
+} from '@nx/devkit';
 import { stringify } from 'yaml';
 import { readLocalTemplate } from '../../config/template';
 import { readCodegenManifest } from '../../config/codegen';
+import { parseProtobufPluginOptions } from '../../config/plugin';
+import { protobufPlugin } from '../../devkit';
+import connect, { planConnection } from '../connect/connect';
 import {
   checkLocation,
   checkProjectName,
@@ -10,7 +19,7 @@ import {
 } from '../locations';
 import type { CodegenOptions } from './schema';
 
-export default function codegen(tree: Tree, options: CodegenOptions): void {
+export default function codegen(tree: Tree, options: CodegenOptions) {
   const { name, contract, preset, generatedMode = 'committed' } = options;
   checkProjectName(name);
   checkProjectName(contract);
@@ -89,8 +98,12 @@ export default function codegen(tree: Tree, options: CodegenOptions): void {
     Object.entries(files).every(
       ([path, data]) => tree.isFile(path) && tree.read(path, 'utf8') === data,
     )
-  )
+  ) {
+    if (options.consumer !== undefined) {
+      return connect(tree, { consumer: options.consumer, generated: name });
+    }
     return;
+  }
   if (
     existing ||
     [...configPaths, outputPath].some(
@@ -112,8 +125,25 @@ export default function codegen(tree: Tree, options: CodegenOptions): void {
       );
     }
   }
-  addProjectConfiguration(tree, name, { root, projectType: 'library' });
-  for (const [path, data] of Object.entries(files)) tree.write(path, data);
+  const scaffold = () => {
+    addProjectConfiguration(tree, name, { root, projectType: 'library' });
+    for (const [path, data] of Object.entries(files)) tree.write(path, data);
+  };
+  const { consumer } = options;
+  if (consumer === undefined) return scaffold();
+  const target = inferCodegenName(tree);
+  return createProjectGraphAsync().then((graph) => {
+    const apply = planConnection(
+      tree,
+      graph,
+      { consumer, generated: name },
+      target,
+      outputPath,
+      contract,
+    );
+    scaffold();
+    apply();
+  });
 }
 
 function readCustomTemplate(
@@ -130,4 +160,24 @@ function readCustomTemplate(
   const source = tree.read(file, 'utf8') ?? '';
   readLocalTemplate(source, file, output);
   return source;
+}
+
+function inferCodegenName(tree: Tree) {
+  const registrations = (readNxJson(tree)?.plugins ?? []).filter(
+    (entry) =>
+      (typeof entry === 'string' ? entry : entry.plugin) === protobufPlugin,
+  );
+  const [registration] = registrations;
+  if (
+    registrations.length !== 1 ||
+    (typeof registration === 'object' &&
+      (registration.include || registration.exclude))
+  ) {
+    throw new Error(
+      'Cannot resolve a single Protobuf registration for the new project. Scaffold it first, then run connect with the inferred project.',
+    );
+  }
+  return parseProtobufPluginOptions(
+    typeof registration === 'object' ? registration.options : undefined,
+  ).codegenTargetName;
 }

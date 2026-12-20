@@ -6,7 +6,10 @@
       "type": "string",
       "description": "Nx Protobuf contract project name."
     },
-    "name": { "type": "string", "description": "Nx generated project name." },
+    "name": {
+      "type": "string",
+      "description": "Nx generated project name."
+    },
     "directory": {
       "type": "string",
       "description": "Workspace-relative directory for the generated project."
@@ -30,6 +33,10 @@
       "enum": ["committed", "ephemeral"],
       "default": "committed",
       "description": "Whether to track the generated output in Git."
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Connect an existing consumer’s build and test targets to the generated project."
     }
   },
   "required": ["contract", "name", "preset"],

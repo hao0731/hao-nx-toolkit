@@ -34,6 +34,11 @@
       "implementation": "./dist/executors/check-deletions",
       "schema": "./dist/executors/check-deletions.schema.json",
       "description": "Reject disappearing Protobuf contracts and compare explicitly renamed contracts."
+    },
+    "check-generated": {
+      "implementation": "./dist/executors/codegen#checkGenerated",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Compare generated source in staging with the committed output."
     }
   }
 }
