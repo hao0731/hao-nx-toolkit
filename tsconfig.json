@@ -14,6 +14,12 @@
     },
     {
       "path": "./e2e/golang-e2e"
+    },
+    {
+      "path": "./packages/openapi"
+    },
+    {
+      "path": "./packages/openapi-go"
     }
   ],
   "compilerOptions": {}

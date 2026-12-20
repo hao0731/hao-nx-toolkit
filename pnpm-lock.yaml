@@ -111,6 +111,56 @@ importers:
         specifier: 24.0.0
         version: 24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23))
 
+  packages/openapi:
+    dependencies:
+      '@nx/devkit':
+        specifier: 24.0.0
+        version: 24.0.0(nx@24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23)))
+      minimatch:
+        specifier: 10.2.6
+        version: 10.2.6
+      semver:
+        specifier: 7.8.5
+        version: 7.8.5
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
+    devDependencies:
+      '@types/semver':
+        specifier: 7.7.1
+        version: 7.7.1
+      nx:
+        specifier: 24.0.0
+        version: 24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23))
+
+  packages/openapi-go:
+    dependencies:
+      '@nx/devkit':
+        specifier: 24.0.0
+        version: 24.0.0(nx@24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23)))
+      semver:
+        specifier: 7.8.5
+        version: 7.8.5
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
+    devDependencies:
+      '@hao-nx-toolkit/openapi':
+        specifier: workspace:^
+        version: link:../openapi
+      '@types/semver':
+        specifier: 7.7.1
+        version: 7.7.1
+      nx:
+        specifier: 24.0.0
+        version: 24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23))
+
   packages/project-boundary:
     dependencies:
       '@nx/devkit':
@@ -1799,6 +1849,9 @@ packages:
 
   '@types/responselike@1.0.0':
     resolution: {integrity: sha512-85Y2BjiufFzaMIlvJDvTTB8Fxl2xfLo4HgmHzVBz08w4wDePCTjYw66PdrolO0kzli3yam/YCgRufyo1DdQVTA==}
+
+  '@types/semver@7.7.1':
+    resolution: {integrity: sha512-FmgJfu+MOcQ370SD0ev7EI8TlCAfKYU+B4m5T3yXc1CiRN94g/SZPtsCkk506aUDtlMnFZvasDwHHUcZUEaYuA==}
 
   '@types/stack-utils@2.0.3':
     resolution: {integrity: sha512-9aEbYZ3TbYMznPdcdr3SmIrLXwC/AKZXQeCf9Pgao5CKb8CyHuEX5jzWPTkvregvhRJHcpRO6BFoGW9ycaOkYw==}
@@ -6810,6 +6863,8 @@ snapshots:
   '@types/responselike@1.0.0':
     dependencies:
       '@types/node': 24.13.3
+
+  '@types/semver@7.7.1': {}
 
   '@types/stack-utils@2.0.3': {}
 

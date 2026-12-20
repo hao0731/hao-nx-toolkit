@@ -1,0 +1,101 @@
+{
+  "name": "@hao-nx-toolkit/openapi-go",
+  "version": "0.3.1",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!**/*.tsbuildinfo",
+    "executors.json",
+    "generators.json",
+    "LICENSE"
+  ],
+  "nx": {
+    "name": "openapi-go",
+    "targets": {
+      "build": {
+        "executor": "@nx/js:tsc",
+        "outputs": [
+          "{options.outputPath}"
+        ],
+        "options": {
+          "outputPath": "packages/openapi-go/dist",
+          "main": "packages/openapi-go/src/index.ts",
+          "tsConfig": "packages/openapi-go/tsconfig.lib.json",
+          "rootDir": "packages/openapi-go/src",
+          "generatePackageJson": false,
+          "assets": [
+            {
+              "input": "./packages/openapi-go/src",
+              "glob": "**/!(*.ts)",
+              "output": "."
+            },
+            {
+              "input": "./packages/openapi-go/src",
+              "glob": "**/*.d.ts",
+              "output": "."
+            }
+          ]
+        }
+      }
+    },
+    "tags": [
+      "lang:golang",
+      "role:production"
+    ]
+  },
+  "dependencies": {
+    "@nx/devkit": "24.0.0",
+    "semver": "7.8.5",
+    "tslib": "^2.3.0",
+    "yaml": "2.9.0"
+  },
+  "executors": "./executors.json",
+  "generators": "./generators.json",
+  "devDependencies": {
+    "@hao-nx-toolkit/openapi": "workspace:^",
+    "@types/semver": "7.7.1",
+    "nx": "24.0.0"
+  },
+  "peerDependencies": {
+    "@hao-nx-toolkit/openapi": "workspace:^",
+    "nx": "^23.2.0 || ^24.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@hao-nx-toolkit/openapi": {
+      "optional": true
+    }
+  },
+  "description": "Go server, client, and models generation from OpenAPI contracts in Nx.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hao0731/hao-nx-toolkit.git",
+    "directory": "packages/openapi-go"
+  },
+  "homepage": "https://github.com/hao0731/hao-nx-toolkit/tree/main/packages/openapi-go#readme",
+  "bugs": {
+    "url": "https://github.com/hao0731/hao-nx-toolkit/issues"
+  },
+  "keywords": [
+    "nx",
+    "nx-plugin",
+    "openapi",
+    "go"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
