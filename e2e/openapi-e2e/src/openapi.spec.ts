@@ -698,6 +698,109 @@ it(
 );
 
 it(
+  'validates missing, ignored and undeclared adoption inputs before writing',
+  async () => {
+    const root = 'legacy/preflight';
+    const projectFile = `${root}/project.json`;
+    const file = `${root}/openapi.yaml`;
+    const configFile = `${root}/redocly.yaml`;
+    const shared = 'legacy/shared';
+    const sharedFile = `${shared}/token.yaml`;
+    const ignoreFile = join(workspace, '.nxignore');
+    const ignore = existsSync(ignoreFile)
+      ? readFileSync(ignoreFile)
+      : undefined;
+    const initialGraph = JSON.parse(
+      await nxSuccess('show', 'projects', '--json'),
+    ).sort();
+    const name = 'legacy-preflight';
+    const args = [
+      nx,
+      'generate',
+      `${core}:adopt`,
+      `--name=${name}`,
+      `--directory=${root}`,
+      '--entry=openapi.yaml',
+      '--no-interactive',
+    ];
+    const withReference = (reference: string) =>
+      JSON.stringify({
+        openapi: '3.0.3',
+        info: { title: 'Legacy API', version: '1.0.0' },
+        paths: {},
+        components: { schemas: { Token: { $ref: reference } } },
+      });
+    async function reject(expected: RegExp, contents: string) {
+      const before = JSON.parse(
+        await nxSuccess('show', 'projects', '--json'),
+      ).sort();
+      const blocked = await run(workspace, runtime, process.execPath, args);
+      expect(blocked.code, blocked.message).toBe(1);
+      expect(blocked.message).toMatch(expected);
+      expect(readFileSync(join(workspace, file), 'utf8')).toBe(contents);
+      expect(existsSync(join(workspace, projectFile))).toBe(false);
+      expect(existsSync(join(workspace, configFile))).toBe(false);
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')).sort(),
+      ).toEqual(before);
+    }
+
+    try {
+      const missing = withReference('./missing.yaml');
+      write(workspace, file, missing);
+      await reject(/legacy\/preflight\/missing.yaml.*existing file/, missing);
+
+      const ignored = withReference('./ignored.yaml');
+      write(workspace, file, ignored);
+      write(workspace, `${root}/ignored.yaml`, 'type: string\n');
+      write(
+        workspace,
+        '.nxignore',
+        `${ignore?.toString() ?? ''}\n/${root}/ignored.yaml\n`,
+      );
+      await reject(
+        /legacy\/preflight\/ignored.yaml.*cannot be tracked by Nx/,
+        ignored,
+      );
+
+      const linked = withReference('../shared/token.yaml');
+      write(workspace, file, linked);
+      json(workspace, `${shared}/project.json`, { name: 'legacy-shared' });
+      write(workspace, sharedFile, 'type: string\n');
+      await reject(
+        /legacy\/shared\/token.yaml.*implicitDependencies.*legacy-shared/,
+        linked,
+      );
+
+      json(workspace, projectFile, {
+        name,
+        implicitDependencies: ['legacy-shared'],
+      });
+      const adopted = await run(workspace, runtime, process.execPath, args);
+      expect(adopted.code, adopted.message).toBe(0);
+      expect(readFileSync(join(workspace, file), 'utf8')).toBe(linked);
+      expect(existsSync(join(workspace, configFile))).toBe(true);
+      expect(read(workspace, projectFile)).toMatchObject({
+        implicitDependencies: ['legacy-shared'],
+        metadata: { openapi: { entry: 'openapi.yaml' } },
+      });
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')),
+      ).toContain(name);
+    } finally {
+      rmSync(join(workspace, root), { recursive: true, force: true });
+      rmSync(join(workspace, shared), { recursive: true, force: true });
+      if (ignore) write(workspace, '.nxignore', ignore);
+      else rmSync(ignoreFile, { force: true });
+    }
+    expect(
+      JSON.parse(await nxSuccess('show', 'projects', '--json')).sort(),
+    ).toEqual(initialGraph);
+  },
+  timeout,
+);
+
+it(
   'detects deletion independently and tracks preserved identity across a move and explicit rename',
   async () => {
     const check = 'openapi-governance:check-deletions';

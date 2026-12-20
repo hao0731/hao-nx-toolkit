@@ -1,6 +1,5 @@
-import type { CreateDependencies, ProjectConfiguration } from '@nx/devkit';
-import { realpathSync, statSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import type { CreateDependencies } from '@nx/devkit';
+import { realpathSync } from 'node:fs';
 import { parseOpenApiContractMetadata, resolveWorkspacePath } from '../config';
 import { readOpenApiPluginOptions } from '../devkit';
 import {
@@ -8,8 +7,13 @@ import {
   rejectBundleSourceOverlap,
   rejectDeclaredBundleInputOverlap,
 } from '../config/bundle-output';
-import { visitContractSources } from '../config/contract-sources';
+import {
+  checkSourceOwner,
+  checkTrackedSourcePath,
+  visitContractSources,
+} from '../config/contract-sources';
 import { sourceInputs } from './create-nodes';
+import { requireCoreTaskOrder } from '../config/task-order';
 
 const lintExecutor = '@hao-nx-toolkit/openapi:lint';
 const bundleExecutor = '@hao-nx-toolkit/openapi:bundle';
@@ -19,39 +23,6 @@ const managedExecutors = new Set([
   bundleExecutor,
   breakingExecutor,
 ]);
-function requirePrerequisite(
-  project: ProjectConfiguration,
-  name: string,
-  target: string,
-  prerequisite: string,
-): void {
-  const directlyDependsOn = project.targets?.[target]?.dependsOn?.some(
-    (dependency) => {
-      if (typeof dependency === 'string') {
-        return (
-          dependency === prerequisite ||
-          dependency === `${name}:${prerequisite}`
-        );
-      }
-      if (dependency.target !== prerequisite || dependency.dependencies)
-        return false;
-      const projects = dependency.projects;
-      return (
-        projects === undefined ||
-        projects === name ||
-        (Array.isArray(projects) &&
-          projects.includes(name) &&
-          !projects.some((project) => project.startsWith('!')))
-      );
-    },
-  );
-  if (!directlyDependsOn || project.targets?.[prerequisite]?.continuous) {
-    throw new Error(
-      `${project.root}: ${name}:${target} must depend directly on ${name}:${prerequisite} and wait for it to finish. Remove the dependsOn override or add "${prerequisite}" as a same-project dependency and keep the prerequisite non-continuous.`,
-    );
-  }
-}
-
 export const createDependencies: CreateDependencies = (_, context) => {
   const { fileMap, projects, workspaceRoot, nxJsonConfiguration } = context;
   const coreConfigured = nxJsonConfiguration.plugins?.some(
@@ -98,18 +69,7 @@ export const createDependencies: CreateDependencies = (_, context) => {
           );
         }
       }
-      requirePrerequisite(
-        project,
-        name,
-        options.bundleTargetName,
-        options.lintTargetName,
-      );
-      requirePrerequisite(
-        project,
-        name,
-        options.breakingTargetName,
-        options.bundleTargetName,
-      );
+      requireCoreTaskOrder(project, name, options);
     }
     const openapi = parseOpenApiContractMetadata(
       project.metadata.openapi,
@@ -170,27 +130,8 @@ export const createDependencies: CreateDependencies = (_, context) => {
     function checkFile(file: string, source: string, kind: string): string {
       const path = resolveWorkspacePath(workspaceRoot, file, `${source} input`);
       rejectBundleSourceOverlap(outputLocations, file, path, kind);
-      const owner = owners.get(file);
-      if (owner === undefined) {
-        throw new Error(
-          `${source}: OpenAPI input "${file}" cannot be tracked by Nx. Use an existing file assigned to an Nx project and check .gitignore and .nxignore.`,
-        );
-      }
-      if (!allowedProjects.has(owner)) {
-        throw new Error(
-          `${source}: OpenAPI input "${file}" belongs to "${owner}". Set implicitDependencies of project "${name}" to include "${owner}".`,
-        );
-      }
-      if (
-        !statSync(path).isFile() ||
-        relative(canonicalWorkspace, realpathSync(path))
-          .split(sep)
-          .join('/') !== file
-      ) {
-        throw new Error(
-          `${source}: OpenAPI input "${file}" must be a regular file addressed by its tracked path.`,
-        );
-      }
+      checkSourceOwner(file, source, owners.get(file), name, allowedProjects);
+      checkTrackedSourcePath(file, source, path, canonicalWorkspace);
       return path;
     }
   }

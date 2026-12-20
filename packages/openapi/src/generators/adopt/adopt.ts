@@ -21,6 +21,8 @@ import { readOpenApiPluginOptions } from '../../devkit';
 import { validateContractBundle } from '../preflight';
 import type { AdoptGeneratorSchema } from './schema';
 
+const defaultConfig = 'extends:\n  - recommended\n';
+
 function checkPath(tree: Tree, path: string) {
   if (!existsSync(tree.root)) return;
   resolveWorkspacePath(tree.root, path, path);
@@ -183,14 +185,23 @@ export default async function adoptGenerator(
     ...config.metadata,
     openapi: { ...authored, entry, redoclyConfig },
   };
-  validateContractBundle(
+  const plannedSources = new Map<string, string>();
+  if (!tree.isFile(configFile)) plannedSources.set(configFile, defaultConfig);
+  await validateContractBundle(
     tree,
     nxOptions,
     projects,
     graph,
     name,
-    { root, targets: existing?.targets ?? config.targets, metadata },
-    [file],
+    {
+      root,
+      targets: existing?.targets ?? config.targets,
+      implicitDependencies:
+        existing?.implicitDependencies ?? config.implicitDependencies,
+      metadata,
+    },
+    [file, ...plannedSources.keys()],
+    { plannedSources },
   );
   if (!existing && !tree.isFile(file)) {
     addProjectConfiguration(tree, name, {
@@ -207,6 +218,5 @@ export default async function adoptGenerator(
     };
     writeJson(tree, file, usePackage ? { ...manifest, nx: next } : next);
   }
-  if (!tree.isFile(configFile))
-    tree.write(configFile, 'extends:\n  - recommended\n');
+  for (const [path, contents] of plannedSources) tree.write(path, contents);
 }

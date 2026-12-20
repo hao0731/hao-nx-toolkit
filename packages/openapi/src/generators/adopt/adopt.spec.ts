@@ -143,3 +143,92 @@ it('preserves a referenced specification that would overlap the adopted bundle',
   );
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('rejects a missing referenced source before writing adoption files', async () => {
+  const tree = fixture();
+  tree.write(
+    `${directory}/${entry}`,
+    specification +
+      'components: { schemas: { Token: { $ref: "./missing.yaml" } } }\n',
+  );
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /swagger.yml.*missing.yaml.*existing file/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('requires a declared project dependency for a reachable shared source', async () => {
+  const tree = fixture();
+  const project = `${directory}/project.json`;
+  writeJson(tree, project, { name });
+  writeJson(tree, 'services/shared/project.json', { name: 'shared' });
+  tree.write('services/shared/token.yaml', 'type: string\n');
+  tree.write(
+    `${directory}/${entry}`,
+    specification +
+      'components: { schemas: { Token: { $ref: "../../shared/token.yaml" } } }\n',
+  );
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /services\/shared\/token.yaml.*implicitDependencies.*shared/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+
+  writeJson(tree, project, { name, implicitDependencies: ['shared'] });
+  await adopt(tree, opts);
+  expect(readJson(tree, project)).toMatchObject({
+    implicitDependencies: ['shared'],
+    metadata: { openapi: { entry, redoclyConfig: 'redocly.yaml' } },
+  });
+});
+
+it('rejects a prospective bundle within an existing target output before adoption writes', async () => {
+  const tree = fixture();
+  writeJson(tree, 'nx.json', {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/openapi',
+        options: {
+          bundleDirectory: 'libs/client',
+          bundleTargetName: 'assemble',
+        },
+      },
+    ],
+  });
+  vi.mocked(createProjectGraphAsync).mockResolvedValue({
+    nodes: {
+      client: {
+        name: 'client',
+        type: 'lib',
+        data: {
+          root: 'libs/client',
+          targets: { produce: { outputs: [`{projectRoot}/${name}/**/*`] } },
+        },
+      },
+    },
+    dependencies: {},
+  });
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /libs\/client\/auth-api\/openapi.yaml.*client:produce.*bundleDirectory/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('rejects adoption when an authored bundle target removes its required lint dependency', async () => {
+  const tree = fixture();
+  writeJson(tree, `${directory}/project.json`, {
+    name,
+    targets: { bundle: { dependsOn: [] } },
+  });
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, opts)).rejects.toThrow(
+    /auth-api:bundle must depend directly on auth-api:verify-api.*dependsOn/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

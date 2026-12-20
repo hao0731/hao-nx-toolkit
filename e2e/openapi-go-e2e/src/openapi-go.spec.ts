@@ -508,6 +508,105 @@ it(
 );
 
 it(
+  'protects existing Go outputs when a contract is subsequently created or adopted',
+  async () => {
+    const directory = 'libs/reverse preflight [Go]';
+    const owns = 'claimed-client';
+    const name = 'generated';
+    const generatorRoot = 'contracts/reverse-preflight';
+    const adoptedRoot = 'contracts/legacy-reverse';
+    const spec = `${adoptedRoot}/legacy.yaml`;
+    const document =
+      'openapi: 3.0.3\ninfo: { title: Legacy, version: 1.0.0 }\npaths: {}\n';
+    const original = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(original.toString());
+    const coreRegistration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === core,
+    );
+    expect(coreRegistration).toBeDefined();
+    coreRegistration.options.bundleDirectory = directory;
+    write('nx.json', JSON.stringify(configuration));
+    write(spec, document);
+    try {
+      await runNx([
+        'generate',
+        `${adapter}:client`,
+        '--contract=auth-api',
+        `--name=${owns}`,
+        `--directory=${directory}`,
+        `--outputDirectory=${name}`,
+        '--no-interactive',
+      ]);
+      const before = JSON.parse(
+        (await runNx(['show', 'projects', '--json'])).stdout,
+      ).sort();
+      expect(before).toContain(owns);
+      const generated = snapshot(directory);
+      const legacy = snapshot(adoptedRoot);
+      expect(existsSync(join(workspace, directory, name))).toBe(false);
+      for (const [generator, root, flags] of [
+        ['contract', generatorRoot, []],
+        ['adopt', adoptedRoot, ['--entry=legacy.yaml']],
+      ] as const) {
+        const rejected = await runNx(
+          [
+            'generate',
+            `${core}:${generator}`,
+            `--name=${name}`,
+            `--directory=${root}`,
+            ...flags,
+            '--no-interactive',
+          ],
+          1,
+        );
+        expect(rejected.all).toContain(`${directory}/${name}/openapi.yaml`);
+        expect(rejected.all).toContain(`${owns}:generate-go`);
+        expect(rejected.all).toContain('Choose a separate bundleDirectory');
+      }
+      const reservedRoot = `${directory}/${name}/contracts`;
+      const reserved = await runNx(
+        [
+          'generate',
+          `${core}:contract`,
+          '--name=otherwise-safe',
+          `--directory=${reservedRoot}`,
+          '--no-interactive',
+        ],
+        1,
+      );
+      expect(reserved.all).toContain(reservedRoot);
+      expect(reserved.all).toContain(`${owns}:generate-go`);
+      expect(existsSync(join(workspace, directory, name))).toBe(false);
+      expect(existsSync(join(workspace, generatorRoot))).toBe(false);
+      expect(snapshot(adoptedRoot)).toEqual(legacy);
+      expect(snapshot(directory)).toEqual(generated);
+      expect(
+        JSON.parse((await runNx(['show', 'projects', '--json'])).stdout).sort(),
+      ).toEqual(before);
+
+      const neighbor = 'generated-next';
+      await runNx([
+        'generate',
+        `${core}:contract`,
+        `--name=${neighbor}`,
+        `--directory=${directory}/neighbors`,
+        '--no-interactive',
+      ]);
+      expect(
+        JSON.parse((await runNx(['show', 'projects', '--json'])).stdout).sort(),
+      ).toEqual([...before, neighbor].sort());
+      expect(snapshot(directory)).toMatchObject(generated);
+    } finally {
+      write('nx.json', original);
+      for (const root of [directory, generatorRoot, adoptedRoot]) {
+        rmSync(join(workspace, root), { recursive: true, force: true });
+      }
+    }
+  },
+  timeout,
+);
+
+it(
   'rejects a project configuration file at the parent of an unbuilt bundle',
   async () => {
     await runNx([

@@ -245,7 +245,7 @@ export default async function contractGenerator(
     tags,
     metadata: { openapi: { entry, redoclyConfig } },
   };
-  validateContractBundle(
+  await validateContractBundle(
     tree,
     parseOpenApiPluginOptions(
       typeof registration === 'object' ? registration.options : undefined,
@@ -255,7 +255,7 @@ export default async function contractGenerator(
     name,
     project,
     [...files.keys(), `${root}/project.json`],
-    true,
+    { proposedSourcesAreKnown: true },
   );
   addProjectConfiguration(tree, name, project);
 

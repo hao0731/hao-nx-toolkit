@@ -6,6 +6,7 @@ import { resolveOpenApiContract } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import { additionalInputFilesets } from './contract-sources';
 import { resolveWorkspacePath } from './paths';
+import { declaredOutputLocation } from './nx-output';
 
 function canonicalLocation(path: string): string {
   try {
@@ -110,6 +111,50 @@ export function rejectDeclaredBundleInputOverlap(
         throw new Error(
           `${bundle.task} bundle output "${bundle.output}" overlaps ${source} metadata.openapi.additionalInputs fileset "${fileset}". Choose a separate bundleDirectory in nx.json or relocate the input.`,
         );
+      }
+    }
+  }
+}
+
+export function rejectExistingOutputOverlap(
+  workspaceRoot: string,
+  projects: ReadonlyMap<string, ProjectConfiguration>,
+  bundle: BundleLocation,
+  projectRoot: string,
+  proposedFiles: Iterable<string>,
+): void {
+  const root = canonicalLocation(join(workspaceRoot, projectRoot));
+  const proposed = [bundle.output, ...proposedFiles].map((file) => ({
+    file,
+    path: canonicalLocation(join(workspaceRoot, file)),
+  }));
+  for (const [name, project] of projects) {
+    for (const [target, config] of Object.entries(project.targets ?? {})) {
+      if (config.executor === openApiBundleExecutor || !config.outputs?.length)
+        continue;
+      // Exclusion globs can carve holes out of an otherwise complete output.
+      if (config.outputs.some((output) => output.startsWith('!'))) continue;
+      for (const declaration of config.outputs) {
+        const output = declaredOutputLocation(
+          declaration,
+          project.root,
+          config,
+        );
+        if (!output) continue;
+        const path = canonicalLocation(join(workspaceRoot, output));
+        const conflict = proposed.find((candidate) =>
+          pathsOverlap(candidate.path, path),
+        );
+        const rootInOutput =
+          root.toLowerCase() === path.toLowerCase() ||
+          root.toLowerCase().startsWith(path.toLowerCase() + sep);
+        if (conflict || rootInOutput) {
+          const label =
+            conflict?.file === bundle.output ? 'bundle output' : 'project path';
+          throw new Error(
+            `${bundle.task} ${label} "${conflict?.file ?? projectRoot}" overlaps Nx output "${output}" from "${name}:${target}". Choose a separate bundleDirectory in nx.json or a separate --directory.`,
+          );
+        }
       }
     }
   }

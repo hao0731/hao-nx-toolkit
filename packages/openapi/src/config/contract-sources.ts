@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { posix, relative, sep } from 'node:path';
 import { parse } from 'yaml';
 import { references } from '../baseline/references';
 import type { ResolvedOpenApiContractMetadata } from './metadata';
@@ -87,6 +87,42 @@ export function additionalInputFilesets(
       }),
     ),
   ];
+}
+
+export function checkSourceOwner(
+  file: string,
+  source: string,
+  owner: string | undefined,
+  projectName: string,
+  allowedProjects: ReadonlySet<string>,
+): void {
+  if (owner === undefined) {
+    throw new Error(
+      `${source}: OpenAPI input "${file}" cannot be tracked by Nx. Use an existing file assigned to an Nx project and check .gitignore and .nxignore.`,
+    );
+  }
+  if (!allowedProjects.has(owner)) {
+    throw new Error(
+      `${source}: OpenAPI input "${file}" belongs to "${owner}". Set implicitDependencies of project "${projectName}" to include "${owner}".`,
+    );
+  }
+}
+
+export function checkTrackedSourcePath(
+  file: string,
+  source: string,
+  path: string,
+  canonicalWorkspace: string,
+): void {
+  if (
+    !statSync(path).isFile() ||
+    relative(canonicalWorkspace, realpathSync(path)).split(sep).join('/') !==
+      file
+  ) {
+    throw new Error(
+      `${source}: OpenAPI input "${file}" must be a regular file addressed by its tracked path.`,
+    );
+  }
 }
 
 export function visitContractSources(
