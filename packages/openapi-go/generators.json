@@ -9,6 +9,16 @@
       "factory": "./dist/generators/server/server",
       "schema": "./dist/generators/server/schema.json",
       "description": "Scaffold an HTTP server project from an OpenAPI contract."
+    },
+    "client": {
+      "factory": "./dist/generators/client/client",
+      "schema": "./dist/generators/client/schema.json",
+      "description": "Scaffold an HTTP client project from an OpenAPI contract."
+    },
+    "models": {
+      "factory": "./dist/generators/models/models",
+      "schema": "./dist/generators/models/schema.json",
+      "description": "Scaffold a Go models project from an OpenAPI contract."
     }
   }
 }

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiGoClient",
+  "title": "Generate an OpenAPI Go HTTP client project",
+  "type": "object",
+  "required": ["contract"],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "description": "Name of the Nx OpenAPI contract project."
+    },
+    "name": {
+      "type": "string",
+      "description": "Nx project name. Defaults to <contract>-client-go."
+    },
+    "directory": {
+      "type": "string",
+      "description": "Workspace-relative project directory. Defaults to libs/generated/go/<name>."
+    },
+    "package": {
+      "type": "string",
+      "description": "Go package name. Defaults to the generated project name normalized to a Go identifier."
+    },
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx project tags."
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated",
+      "description": "Project-relative directory for generated Go output."
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed",
+      "description": "Whether generated Go output is committed or regenerated as needed."
+    }
+  },
+  "description": "Scaffold an independently generated Go HTTP client from an OpenAPI contract."
+}

@@ -60,9 +60,11 @@ export default async function serverGenerator(
     options,
     'server',
     {
-      models,
-      [framework === 'std-http' ? 'std-http-server' : 'chi-server']: true,
-      'strict-server': strict,
+      generate: {
+        models,
+        [framework === 'std-http' ? 'std-http-server' : 'chi-server']: true,
+        'strict-server': strict,
+      },
     },
     models ? undefined : (entry) => validateWithoutModels(tree, entry, strict),
   );

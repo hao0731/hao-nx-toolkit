@@ -67,7 +67,10 @@ export async function scaffoldGeneratedProject(
   tree: Tree,
   options: GeneratedProjectOptions,
   role: 'server' | 'client' | 'models',
-  generate: Record<string, boolean>,
+  generation: {
+    generate: Record<string, boolean>;
+    'output-options'?: { 'skip-prune': boolean };
+  },
   validateContract?: (entry: string) => void,
 ): Promise<void> {
   const entry = await readContractEntry(tree, options.contract);
@@ -134,7 +137,7 @@ export async function scaffoldGeneratedProject(
   };
   const native = {
     package: packageName,
-    generate,
+    ...generation,
     output: `${outputDirectory}/${role}.gen.go`,
   };
   const tags = [
