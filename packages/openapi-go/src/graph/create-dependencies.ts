@@ -1,0 +1,197 @@
+import {
+  DependencyType,
+  validateDependency,
+  type CreateDependencies,
+  type ProjectGraph,
+  type TargetConfiguration,
+  type TargetDependencyConfig,
+} from '@nx/devkit';
+import { posix } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readOpenApiGoPluginOptions } from '../config/plugin';
+import {
+  checkGeneratedExecutor,
+  codegenExecutor,
+  codegenInputs,
+} from './create-nodes';
+import { getCoreDevkit, getGeneratedProjectConfig } from './load';
+
+export const createDependencies: CreateDependencies = async (
+  _options,
+  context,
+) => {
+  const { projects, workspaceRoot, fileMap, filesToProcess } = context;
+  const dependencies = [];
+  const generated = Object.entries(projects).flatMap(([source, project]) => {
+    const marker = posix.join(project.root, 'openapi-go.json');
+    return existsSync(posix.join(workspaceRoot, marker))
+      ? [{ source, project, marker }]
+      : [];
+  });
+  if (!generated.length) return [];
+  const { codegenTargetName, checkGeneratedTargetName } =
+    readOpenApiGoPluginOptions(context.nxJsonConfiguration);
+  const { resolveOpenApiContract, createBundleDependency, createBundleInput } =
+    getCoreDevkit();
+  const {
+    assertOutputOwnership,
+    assertNoOutputSymlinks,
+    readGeneratedProject,
+  } = await getGeneratedProjectConfig();
+  const projectRoots = Object.entries(projects).map(([name, { root }]) => ({
+    name,
+    root,
+  }));
+
+  const graph: ProjectGraph = {
+    nodes: Object.fromEntries(
+      Object.entries(projects).map(([name, data]) => [
+        name,
+        { name, type: 'lib', data },
+      ]),
+    ),
+    dependencies: {},
+  };
+  for (const { source, project, marker } of generated) {
+    const settings = readGeneratedProject(workspaceRoot, project.root);
+    const tracked = new Set(
+      (fileMap.projectFileMap[source] ?? []).map(({ file }) => file),
+    );
+    for (const file of [marker, settings.config, ...settings.templateFiles]) {
+      if (!tracked.has(file)) {
+        throw new Error(
+          `"${file}" is missing from the Nx file map for "${source}". Track it in the generated project and remove rules that ignore it.`,
+        );
+      }
+    }
+    const target = settings.manifest.contract;
+    let contract;
+    try {
+      contract = resolveOpenApiContract(graph, target);
+    } catch (cause) {
+      throw new Error(
+        `"${marker}" contract "${target}" cannot be linked. ${(cause as Error).message}`,
+        { cause },
+      );
+    }
+    if (source === target) {
+      throw new Error(`"${marker}" must point to a separate contract project.`);
+    }
+    assertOutputOwnership(
+      workspaceRoot,
+      source,
+      settings.outputDirectory,
+      projectRoots,
+    );
+    assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
+    const bundleOutput = contract.bundle.output.toLowerCase();
+    const outputDirectory = settings.outputDirectory.toLowerCase();
+    if (
+      bundleOutput === outputDirectory ||
+      bundleOutput.startsWith(outputDirectory + '/')
+    ) {
+      throw new Error(
+        `"${marker}" outputDirectory overlaps the contract bundle "${contract.bundle.output}". Choose a separate directory.`,
+      );
+    }
+
+    const bundleDependency = createBundleDependency(contract);
+    const codegen = requireBundleTarget(
+      project.targets?.[codegenTargetName],
+      codegenExecutor,
+      bundleDependency,
+      `${source}:${codegenTargetName}`,
+    );
+    const output = codegen.outputs?.[0];
+    if (
+      codegen.outputs?.length !== 1 ||
+      (output !== `{projectRoot}/${settings.manifest.outputDirectory}` &&
+        output !== `{workspaceRoot}/${settings.outputDirectory}`)
+    ) {
+      throw new Error(
+        `${source}:${codegenTargetName} outputs must retain the directory from "${marker}". Remove the outputs override.`,
+      );
+    }
+    if (codegen.cache) {
+      const inputs = new Set(
+        codegen.inputs?.map((input) => JSON.stringify(input)),
+      );
+      const hasExclusions = codegen.inputs?.some((input) =>
+        typeof input === 'string'
+          ? input.startsWith('!')
+          : 'fileset' in input && input.fileset.startsWith('!'),
+      );
+      const required = codegenInputs(
+        project.root,
+        settings,
+        createBundleInput(contract),
+      );
+      if (
+        hasExclusions ||
+        required.some((input) => !inputs.has(JSON.stringify(input)))
+      ) {
+        throw new Error(
+          `${source}:${codegenTargetName} inputs must retain the inferred bundle, source and tool inputs. Remove the inputs override or set cache to false.`,
+        );
+      }
+    }
+    if (settings.manifest.generatedMode === 'committed') {
+      const drift = requireBundleTarget(
+        project.targets?.[checkGeneratedTargetName],
+        checkGeneratedExecutor,
+        bundleDependency,
+        `${source}:${checkGeneratedTargetName}`,
+      );
+      if (drift.cache !== false || drift.outputs?.length !== 0) {
+        throw new Error(
+          `${source}:${checkGeneratedTargetName} must remain uncached with no outputs. Remove the cache or outputs overrides.`,
+        );
+      }
+    }
+
+    if (
+      (filesToProcess.projectFileMap[source] ?? []).some(
+        ({ file }) => file === marker,
+      )
+    ) {
+      const dependency = {
+        source,
+        target,
+        type: DependencyType.static as const,
+        sourceFile: marker,
+      };
+      validateDependency(dependency, context);
+      dependencies.push(dependency);
+    }
+  }
+  return dependencies;
+};
+
+function requireBundleTarget(
+  config: TargetConfiguration | undefined,
+  executor: string,
+  dependency: TargetDependencyConfig,
+  id: string,
+): TargetConfiguration {
+  if (config?.executor !== executor) {
+    throw new Error(
+      `${id} must use ${executor}. Remove the conflicting target or rename the OpenAPI Go target in nx.json.`,
+    );
+  }
+  const [actual] = config.dependsOn ?? [];
+  if (
+    config.dependsOn?.length !== 1 ||
+    !actual ||
+    typeof actual === 'string' ||
+    actual.target !== dependency.target ||
+    !Array.isArray(actual.projects) ||
+    actual.projects.length !== 1 ||
+    actual.projects[0] !== (dependency.projects as string[])[0] ||
+    actual.params !== 'ignore'
+  ) {
+    throw new Error(
+      `${id} must depend directly on the contract bundle. Remove the dependsOn override.`,
+    );
+  }
+  return config;
+}

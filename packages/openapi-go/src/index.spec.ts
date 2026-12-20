@@ -1,5 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
-import { createNodesV2 } from './index';
+import { createNodesV2, createDependencies } from './index';
 
 describe('openapi-go', () => {
   it('does not infer a project without matching configuration', async () => {
@@ -13,4 +17,244 @@ describe('openapi-go', () => {
       ),
     ).resolves.toEqual([]);
   });
+});
+
+const core = {
+  plugin: '@hao-nx-toolkit/openapi',
+  options: { bundleTargetName: 'assemble', bundleDirectory: 'out/contracts' },
+};
+const manifest = 'libs/client/openapi-go.json';
+const projectRoot = 'libs/client';
+
+function fixture(generatedMode = 'ephemeral') {
+  const root = mkdtempSync(join(tmpdir(), 'openapi-go-graph-'));
+  mkdirSync(join(root, projectRoot), { recursive: true });
+  writeFileSync(
+    join(root, manifest),
+    JSON.stringify({
+      contract: 'auth-api',
+      config: 'oapi-codegen.yaml',
+      outputDirectory: 'generated',
+      generatedMode,
+    }),
+  );
+  writeFileSync(
+    join(root, projectRoot, 'oapi-codegen.yaml'),
+    'package: client\noutput: generated/client.gen.go\n',
+  );
+  return root;
+}
+
+async function infer(root: string, options?: Record<string, string>) {
+  const [, inferProjects] = createNodesV2;
+  return inferProjects([manifest], options, {
+    workspaceRoot: root,
+    nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi-go', core] },
+  });
+}
+
+it('infers a Go generation target from the manifest and custom Core bundle settings', async () => {
+  const root = fixture();
+  try {
+    expect(await infer(root)).toEqual([
+      [
+        manifest,
+        {
+          projects: {
+            [projectRoot]: {
+              targets: {
+                codegen: expect.objectContaining({
+                  executor: '@hao-nx-toolkit/openapi-go:codegen',
+                  cache: true,
+                  dependsOn: [
+                    {
+                      projects: ['auth-api'],
+                      target: 'assemble',
+                      params: 'ignore',
+                    },
+                  ],
+                  outputs: ['{projectRoot}/generated'],
+                  inputs: expect.arrayContaining([
+                    '{projectRoot}/openapi-go.json',
+                    '{projectRoot}/oapi-codegen.yaml',
+                    { dependentTasksOutputFiles: '**/openapi.yaml' },
+                  ]),
+                }),
+              },
+            },
+          },
+        },
+      ],
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('infers an uncached drift check only for committed output and honors renamed targets', async () => {
+  const root = fixture('committed');
+  try {
+    const options = {
+      codegenTargetName: 'generate-go',
+      checkGeneratedTargetName: 'verify-go',
+    };
+    const [[, { projects }]] = await infer(root, options);
+    const targets = projects?.[projectRoot].targets;
+    expect(Object.keys(targets ?? {}).sort()).toEqual([
+      'generate-go',
+      'verify-go',
+    ]);
+    expect(targets?.['verify-go']).toMatchObject({
+      executor: '@hao-nx-toolkit/openapi-go:check-generated',
+      cache: false,
+      outputs: [],
+      dependsOn: [
+        { projects: ['auth-api'], target: 'assemble', params: 'ignore' },
+      ],
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+async function dependencyContext(root: string) {
+  const [[, { projects }]] = await infer(root);
+  const fileMap = {
+    projectFileMap: {
+      'auth-api': [],
+      client: [
+        { file: manifest, hash: 'fixture-manifest' },
+        { file: 'libs/client/oapi-codegen.yaml', hash: 'fixture-config' },
+      ],
+    },
+    nonProjectFiles: [],
+  };
+  return {
+    workspaceRoot: root,
+    nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi-go', core] },
+    projects: {
+      client: { ...projects?.[projectRoot], root: projectRoot },
+      'auth-api': {
+        root: 'contracts/auth',
+        metadata: { openapi: { entry: 'openapi.yaml' } },
+        targets: {
+          assemble: {
+            executor: '@hao-nx-toolkit/openapi:bundle',
+            outputs: ['{workspaceRoot}/out/contracts/auth-api/openapi.yaml'],
+          },
+        },
+      },
+    },
+    fileMap,
+    filesToProcess: fileMap,
+    externalNodes: {},
+  };
+}
+it('attaches the manifest dependency to the generated project for affected selection', async () => {
+  const root = fixture();
+  try {
+    expect(
+      await createDependencies(undefined, await dependencyContext(root)),
+    ).toEqual([
+      {
+        source: 'client',
+        sourceFile: manifest,
+        target: 'auth-api',
+        type: 'static',
+      },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects native configuration that exists but is ignored by Nx', async () => {
+  const root = fixture();
+  try {
+    const context = await dependencyContext(root);
+    context.fileMap.projectFileMap.client.pop();
+    await expect(createDependencies(undefined, context)).rejects.toThrow(
+      /oapi-codegen\.yaml.*Nx.*ignore/i,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('hashes an explicitly configured template outside the conventional templates directory', async () => {
+  const root = fixture();
+  try {
+    writeFileSync(
+      join(root, projectRoot, 'custom template.tmpl'),
+      '// generated',
+    );
+    writeFileSync(
+      join(root, projectRoot, 'oapi-codegen.yaml'),
+      [
+        'package: client',
+        'output: generated/client.gen.go',
+        'output-options:',
+        '  user-templates:',
+        '    imports.tmpl: custom template.tmpl',
+      ].join('\n'),
+    );
+    const [[, { projects }]] = await infer(root);
+    const target = projects?.[projectRoot].targets?.codegen;
+    expect(target?.inputs).toContain('{projectRoot}/custom template.tmpl');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects an authored target with a different executor and names the conflicting option', async () => {
+  const root = fixture('committed');
+  try {
+    writeFileSync(
+      join(root, projectRoot, 'project.json'),
+      JSON.stringify({
+        name: 'generated-client',
+        targets: { 'generate-go': { command: 'go generate ./...' } },
+      }),
+    );
+    await expect(
+      infer(root, { codegenTargetName: 'generate-go' }),
+    ).rejects.toThrow(
+      /libs\/client\/project\.json.*generated-client.*generate-go.*codegenTargetName/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects an inputs override that would omit the bundle from the codegen cache key', async () => {
+  const root = fixture();
+  try {
+    const context = await dependencyContext(root);
+    const codegen = context.projects.client.targets?.codegen;
+    if (!codegen) throw new Error('Expected a codegen target');
+    codegen.inputs = ['{projectRoot}/openapi-go.json'];
+    await expect(createDependencies(undefined, context)).rejects.toThrow(
+      /client:codegen.*inputs.*bundle/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('validates a stale contract name even when Nx reuses the manifest file edge', async () => {
+  const root = fixture();
+  try {
+    const context = await dependencyContext(root);
+    context.filesToProcess = {
+      projectFileMap: { 'auth-api': [], client: [] },
+      nonProjectFiles: [],
+    };
+    expect(await createDependencies(undefined, context)).toEqual([]);
+    delete (context.projects as Record<string, unknown>)['auth-api'];
+    await expect(createDependencies(undefined, context)).rejects.toThrow(
+      /openapi-go\.json.*auth-api.*does not exist/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

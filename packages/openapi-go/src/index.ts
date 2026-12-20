@@ -1,3 +1,2 @@
-import type { CreateNodesV2 } from '@nx/devkit';
-
-export const createNodesV2: CreateNodesV2 = ['**/openapi-go.json', () => []];
+export { createNodesV2 } from './graph/create-nodes';
+export { createDependencies } from './graph/create-dependencies';
