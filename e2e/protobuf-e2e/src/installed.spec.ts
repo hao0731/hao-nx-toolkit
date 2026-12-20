@@ -286,22 +286,86 @@ it.each(['tarball', 'nx add'])(
             [join(workspace, 'node_modules/@bufbuild/buf/bin/buf'), ...args],
             status,
           );
-        const projectPath = join(status, 'project.json');
-        const project = JSON.parse(await readFile(projectPath, 'utf8'));
+        const nxConfig = JSON.parse(await readFile(nxJson, 'utf8'));
         await writeFile(
-          projectPath,
+          nxJson,
           JSON.stringify({
-            ...project,
-            targets: {
-              lint: { executor: packageName + ':lint' },
-              'format-check': { executor: packageName + ':format-check' },
-              format: { executor: packageName + ':format' },
-              bundle: { executor: packageName + ':bundle' },
-            },
+            ...nxConfig,
+            plugins: [
+              {
+                plugin: packageName,
+                options: {
+                  lintTargetName: 'proto-lint',
+                  bundleTargetName: 'proto-image',
+                  bundleDirectory: 'dist/proto images',
+                },
+              },
+            ],
           }),
         );
         const target = (name: string) =>
-          nx(['run', 'status-api:' + name, '--output-style=static']);
+          nx([
+            'run',
+            'status-api:' +
+              ({ lint: 'proto-lint', bundle: 'proto-image' }[name] ?? name),
+            '--output-style=static',
+          ]);
+        const { stdout: descriptions } = await nx([
+          'show',
+          'project',
+          'status-api',
+          '--json',
+        ]);
+        const {
+          resolveProtobufContract,
+          createBundleDependency,
+          createBundleInput,
+        } = local(packageName + '/devkit');
+        const descriptor = resolveProtobufContract(
+          {
+            nodes: { 'status-api': { data: JSON.parse(descriptions) } },
+            dependencies: {},
+          },
+          'status-api',
+        );
+        expect(descriptor).toEqual({
+          name: 'status-api',
+          protocol: 'protobuf',
+          root: 'contracts/status api',
+          module: 'contracts/status api/proto',
+          bundle: {
+            target: 'proto-image',
+            output: 'dist/proto images/status-api/schema.binpb',
+          },
+        });
+        expect(createBundleDependency(descriptor)).toEqual({
+          projects: ['status-api'],
+          target: 'proto-image',
+          params: 'ignore',
+        });
+        expect(createBundleInput(descriptor)).toEqual({
+          dependentTasksOutputFiles: '**/schema.binpb',
+        });
+        await writeFile(
+          join(workspace, 'consumer.cts'),
+          `
+          import { resolveProtobufContract, createBundleDependency, createBundleInput, type ProtobufContractDescriptor } from '@hao-nx-toolkit/protobuf/devkit';
+          declare const graph: Parameters<typeof resolveProtobufContract>[0];
+          const contract: ProtobufContractDescriptor = resolveProtobufContract(graph, 'status-api');
+          const protocol: 'protobuf' = contract.protocol;
+          createBundleDependency(contract);
+          createBundleInput(contract);
+        `,
+        );
+        await run(process.execPath, [
+          join(repository, 'node_modules/typescript/bin/tsc'),
+          '--noEmit',
+          '--skipLibCheck',
+          '--strict',
+          '--module',
+          'NodeNext',
+          'consumer.cts',
+        ]);
         await target('lint');
         const invalid = join(status, 'proto/corp/status/v1/diagnostic.proto');
         await writeFile(
@@ -344,9 +408,15 @@ message Detail { string value = 1; }
         await target('bundle');
         const image = join(
           workspace,
-          'dist/contracts/protobuf/status-api/schema.binpb',
+          'dist/proto images/status-api/schema.binpb',
         );
         const originalImage = await readFile(image);
+        await rm(image);
+        const restored = await target('bundle');
+        expect(restored.stdout).toMatch(
+          /proto-image[^\n]*\[(?:local|remote) cache\]/,
+        );
+        expect(await readFile(image)).toEqual(originalImage);
         const inspected = join(workspace, 'inspect.json');
         await buf('build', image, '--output', inspected);
         const { file } = JSON.parse(await readFile(inspected, 'utf8'));
@@ -389,6 +459,34 @@ message Detail { string value = 1; }
         await expect(access(join(status, 'buf.lock'))).rejects.toThrow();
 
         await writeFile(contractConfig, originalConfig);
+        await target('lint');
+        await writeFile(join(workspace, '.nxignore'), '**/buf.lock\n');
+        const lockfile = join(status, 'buf.lock');
+        await writeFile(lockfile, 'version: v2\ndeps: []\n');
+        await target('lint');
+        const repeated = await target('lint');
+        expect(repeated.stdout).toMatch(/proto-lint[^\n]*cache/);
+        await writeFile(
+          lockfile,
+          '# Review updated the lockfile\nversion: v2\ndeps: []\n',
+        );
+        const changedLock = await target('lint');
+        expect(changedLock.stdout).not.toMatch(/proto-lint[^\n]*cache/);
+        await rm(lockfile);
+        await target('lint');
+        const launcher = join(workspace, 'node_modules/@bufbuild/buf/bin/buf');
+        const originalLauncher = await readFile(launcher);
+        await writeFile(
+          launcher,
+          'throw new Error("Changed tool executable");',
+        );
+        try {
+          await expect(target('lint')).rejects.toThrow(
+            /Changed tool executable/,
+          );
+        } finally {
+          await writeFile(launcher, originalLauncher);
+        }
         const bufManifest = local.resolve('@bufbuild/buf/package.json');
         const pinnedManifest = await readFile(bufManifest, 'utf8');
         await writeFile(

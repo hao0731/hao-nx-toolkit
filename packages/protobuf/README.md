@@ -25,3 +25,22 @@ Adopt accepts a project directory containing `buf.yaml` and one module. It check
 The `lint` executor applies the contract's Buf lint rules. Run `format-check` to report formatting differences with a failing exit code. Run `format` to write Buf's canonical formatting to the source files.
 
 The `bundle` executor builds a binary Buf image with imports and source locations. Its default output is `dist/contracts/protobuf/<projectName>/schema.binpb`. Set `outputPath` in the target's options to use another workspace-relative `.binpb` file outside project roots. If Buf fails to build, the previous image remains available. A contract with dependencies needs an existing `buf.lock`. Update that lockfile explicitly with `buf dep update` from the contract root and review it before retrying.
+
+## Inferred Protobuf tasks
+
+An adopted contract with `metadata.protobuf.config: "buf.yaml"` receives
+`lint`, `format-check`, `format`, and `bundle` targets. Bundle runs lint
+and writes `dist/contracts/protobuf/<project>/schema.binpb`. Only `format`
+updates source files.
+
+Set `lintTargetName`, `formatCheckTargetName`, `formatTargetName`,
+`bundleTargetName`, or `bundleDirectory` in the plugin's `nx.json` options.
+Set `include` or `exclude` on the plugin registration to control which
+project configurations Nx passes to the plugin. Keep the inferred image
+output and bundle dependency when extending targets. The cached tasks
+track the Buf configuration, lockfile, and installed tool contents.
+
+Consumers can import `resolveProtobufContract`, `createBundleDependency`,
+and `createBundleInput` from `@hao-nx-toolkit/protobuf/devkit`. Pass the
+resolved Nx project graph to discover the active bundle target and its
+workspace-relative image path.

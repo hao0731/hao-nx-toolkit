@@ -1,0 +1,66 @@
+import type { ProjectConfiguration } from '@nx/devkit';
+import { posix } from 'node:path';
+import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
+import { safePath } from '../executors/contract';
+
+export function validateBundles(
+  workspaceRoot: string,
+  projects: Record<string, ProjectConfiguration>,
+) {
+  const roots = Object.values(projects).map(({ root }) =>
+    posix.normalize(root).replace(/\/$/, ''),
+  );
+  const images = new Map<string, string>();
+  for (const [name, project] of Object.entries(projects)) {
+    if (
+      project.metadata?.protobuf?.config !== 'buf.yaml' ||
+      typeof project.metadata.protobufModule !== 'string'
+    )
+      continue;
+    const targets = Object.entries(project.targets ?? {});
+    const bundles = targets.filter(
+      ([, target]) => target.executor === protobufBundleExecutor,
+    );
+    const lints = targets.filter(
+      ([, target]) => target.executor === '@hao-nx-toolkit/protobuf:lint',
+    );
+    if (bundles.length !== 1 || lints.length !== 1)
+      throw new Error(
+        `${name} must retain its inferred Protobuf bundle and lint tasks. Check target overrides and plugin target names.`,
+      );
+    const [[target, bundle]] = bundles;
+    const [[lint]] = lints;
+    const label = `${name}:${target}`;
+    if (!bundle.dependsOn?.some((dependency) => dependency === lint)) {
+      throw new Error(
+        `${label} must depend on "${lint}". Remove the dependsOn override.`,
+      );
+    }
+    const path = bundleOutput(bundle, label);
+    safePath(workspaceRoot, path);
+    for (const root of roots) {
+      if (
+        root !== '.' &&
+        (path === root ||
+          path.startsWith(root + '/') ||
+          root.startsWith(path + '/'))
+      ) {
+        throw new Error(
+          `${label} output "${path}" overlaps project root "${root}". Set bundleDirectory outside existing projects.`,
+        );
+      }
+    }
+    for (const [other, owner] of images) {
+      if (
+        other === path ||
+        path.startsWith(other + '/') ||
+        other.startsWith(path + '/')
+      ) {
+        throw new Error(
+          `${label} output "${path}" overlaps the image from "${owner}".`,
+        );
+      }
+    }
+    images.set(path, label);
+  }
+}

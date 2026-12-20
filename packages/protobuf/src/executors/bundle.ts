@@ -1,6 +1,7 @@
 import type { ExecutorContext } from '@nx/devkit';
 import { lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
+import { bundleOutput } from '../devkit/contract';
 import { relativePath } from '../generators/locations';
 import { contractContext, runBuf, safePath } from './contract';
 
@@ -15,6 +16,17 @@ export default async function bundle(
     options.outputPath ?? `dist/contracts/protobuf/${name}/schema.binpb`,
     'Bundle output',
   );
+  const project = context.projectGraph?.nodes[name]?.data;
+  const target = context.targetName && project?.targets?.[context.targetName];
+  if (
+    typeof project?.metadata?.protobufModule === 'string' &&
+    target &&
+    relative !== bundleOutput(target, `${name}:${context.targetName}`)
+  ) {
+    throw new Error(
+      'Set bundleDirectory in nx.json to change the inferred Protobuf image output.',
+    );
+  }
   if (
     !relative.endsWith('.binpb') ||
     relative

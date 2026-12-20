@@ -10,7 +10,7 @@ import {
   writeJson,
   type Tree,
 } from '@nx/devkit';
-import { protobufPlugin } from '../../devkit';
+import { parseProtobufPluginOptions, protobufPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
 import type { InitGeneratorSchema } from './schema';
 
@@ -51,18 +51,8 @@ export default async function initGenerator(
     (value) => typeof value !== 'string' && value.plugin === protobufPlugin,
   );
   const pluginOptions = typeof entry === 'object' ? entry.options : undefined;
-  const target =
-    (pluginOptions &&
-    typeof pluginOptions === 'object' &&
-    'checkDeletionsTargetName' in pluginOptions
-      ? pluginOptions.checkDeletionsTargetName
-      : undefined) ?? 'check-deletions';
-  if (
-    typeof target !== 'string' ||
-    !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(target)
-  ) {
-    throw new Error('Invalid Protobuf checkDeletionsTargetName.');
-  }
+  const { checkDeletionsTargetName: target } =
+    parseProtobufPluginOptions(pluginOptions);
   const createGovernance = options.governance && governanceNeeded(tree, target);
   const pkg = readJson(tree, 'package.json');
   const buf = '@bufbuild/buf';
