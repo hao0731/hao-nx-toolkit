@@ -194,6 +194,8 @@ it.each(['registry', 'tarball'])(
       expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual(
         plugins.map((name) => ({ plugin: scope + name })),
       );
+      if (installation === 'tarball')
+        await verifyContracts(workspace, nx, local);
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toEqual(
         expect.arrayContaining(['fixture', 'asyncapi-governance']),
@@ -270,4 +272,150 @@ async function withRegistry(
     server.closeAllConnections();
     await closed;
   }
+}
+
+async function verifyContracts(
+  workspace: string,
+  nx: (args: string[]) => PromiseLike<unknown>,
+  local: NodeJS.Require,
+): Promise<void> {
+  const generate = (generator: string, ...args: string[]) =>
+    nx([
+      'generate',
+      `@hao-nx-toolkit/asyncapi:${generator}`,
+      ...args,
+      '--no-interactive',
+    ]);
+  const { Parser } = local('@asyncapi/parser');
+  for (const format of ['yaml', 'json']) {
+    for (const layout of ['single', 'modular']) {
+      const name = `${layout}-${format}`;
+      const args = [
+        `--name=${name}`,
+        `--format=${format}`,
+        `--layout=${layout}`,
+      ];
+      const root = join(workspace, 'contracts', 'asyncapi', name);
+      const entry = `asyncapi.${format}`;
+      await generate('contract', ...args);
+      const project = JSON.parse(
+        await readFile(join(root, 'project.json'), 'utf8'),
+      );
+      expect(project.metadata.asyncapi).toEqual({
+        entry,
+        ruleset: '.spectral.yaml',
+      });
+      const source = join(root, entry);
+      const parsed = await new Parser().parse(await readFile(source, 'utf8'), {
+        source,
+      });
+      expect(parsed.document, JSON.stringify(parsed.diagnostics)).toBeDefined();
+      if (layout === 'modular')
+        await access(join(root, 'schemas', `status.${format}`));
+      const before = await readFile(join(root, 'project.json'), 'utf8');
+      await generate('contract', ...args);
+      expect(await readFile(join(root, 'project.json'), 'utf8')).toBe(before);
+    }
+  }
+
+  const inherited = join(workspace, 'fixture');
+  const originalProject = {
+    name: 'fixture',
+    tags: ['scope:shared', 'role:production'],
+    targets: { verify: { command: 'echo keep' } },
+    metadata: { owner: 'shipping' },
+  };
+  await writeFile(
+    join(inherited, 'project.json'),
+    JSON.stringify(originalProject),
+  );
+  const modularRoot = join(workspace, 'contracts/asyncapi/modular-json');
+  const modular = JSON.parse(
+    await readFile(join(modularRoot, 'asyncapi.json'), 'utf8'),
+  );
+  modular.channels.statusChanged.messages.StatusChanged.payload.$ref =
+    '../contracts/asyncapi/modular-json/schemas/status.json';
+  const modularSource = JSON.stringify(modular);
+  await writeFile(join(inherited, 'spec.json'), modularSource);
+  await generate('adopt', '--project=fixture', '--entry=spec.json');
+  expect(
+    JSON.parse(await readFile(join(inherited, 'project.json'), 'utf8')),
+  ).toEqual({
+    ...originalProject,
+    metadata: { ...originalProject.metadata, asyncapi: { entry: 'spec.json' } },
+  });
+  expect(await readFile(join(inherited, 'spec.json'), 'utf8')).toBe(
+    modularSource,
+  );
+
+  const valid = await readFile(
+    join(workspace, 'contracts/asyncapi/single-yaml/asyncapi.yaml'),
+    'utf8',
+  );
+  const packageFile = join(workspace, 'package.json');
+  await writeFile(
+    packageFile,
+    JSON.stringify({
+      ...JSON.parse(await readFile(packageFile, 'utf8')),
+      workspaces: ['services/*'],
+    }),
+  );
+  const legacy = join(workspace, 'services', 'legacy');
+  await mkdir(legacy, { recursive: true });
+  const manifest = {
+    name: 'legacy-events',
+    private: true,
+    scripts: { test: 'echo retained' },
+    nx: {
+      tags: ['scope:shared', 'role:production'],
+      metadata: { owner: 'shipping' },
+      targets: { verify: { command: 'echo retained' } },
+    },
+  };
+  await writeFile(join(legacy, 'package.json'), JSON.stringify(manifest));
+  const entry = join(legacy, 'events.yaml');
+  await writeFile(entry, valid);
+  await writeFile(
+    join(legacy, '.gitignore'),
+    '# Keep legacy rules\nlocal.yml\n',
+  );
+  const adopt = ['--project=legacy-events', '--entry=events.yaml'];
+  await generate('adopt', ...adopt, '--dry-run');
+  expect(
+    JSON.parse(await readFile(join(legacy, 'package.json'), 'utf8')),
+  ).toEqual(manifest);
+  await generate('adopt', ...adopt);
+  const configured = await readFile(join(legacy, 'package.json'), 'utf8');
+  expect(JSON.parse(configured)).toEqual({
+    ...manifest,
+    nx: {
+      ...manifest.nx,
+      metadata: { owner: 'shipping', asyncapi: { entry: 'events.yaml' } },
+    },
+  });
+  await expect(access(join(legacy, 'project.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+  expect(await readFile(entry, 'utf8')).toBe(valid);
+  expect(await readFile(join(legacy, '.gitignore'), 'utf8')).toBe(
+    '# Keep legacy rules\nlocal.yml\n',
+  );
+  await generate('adopt', ...adopt);
+  expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
+
+  await writeFile(entry, valid.replace('action: send', 'action: publish'));
+  await expect(generate('adopt', ...adopt)).rejects.toMatchObject({
+    stderr: expect.stringContaining('Invalid AsyncAPI contract'),
+  });
+  await expect(
+    generate('contract', '--name=legacy-events'),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining('already exists'),
+  });
+  await expect(
+    generate('contract', '--name=collision', '--directory=services/legacy'),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining('path is in use'),
+  });
+  expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
 }

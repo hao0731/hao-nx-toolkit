@@ -9,6 +9,16 @@
       "factory": "./dist/generators/doctor/doctor",
       "schema": "./dist/generators/doctor/schema.json",
       "description": "Report installed AsyncAPI tools and configuration."
+    },
+    "contract": {
+      "factory": "./dist/generators/contract/contract",
+      "schema": "./dist/generators/contract/schema.json",
+      "description": "Create an Nx project for a new AsyncAPI 3.0.0 contract."
+    },
+    "adopt": {
+      "factory": "./dist/generators/adopt/adopt",
+      "schema": "./dist/generators/adopt/schema.json",
+      "description": "Adopt an existing AsyncAPI 3.0.0 contract."
     }
   }
 }

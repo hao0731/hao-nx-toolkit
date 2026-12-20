@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Create an AsyncAPI contract project",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Nx project name, such as shipping-events.",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      }
+    },
+    "directory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative directory. Defaults to contracts/asyncapi/<name>."
+    },
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated tags. Defaults to scope:shared and role:production."
+    },
+    "layout": {
+      "type": "string",
+      "enum": ["single", "modular"],
+      "default": "single",
+      "description": "Use one file or put the payload schema in a separate local file."
+    },
+    "format": {
+      "type": "string",
+      "enum": ["yaml", "json"],
+      "default": "yaml",
+      "description": "AsyncAPI document format."
+    }
+  },
+  "required": ["name"],
+  "examples": [
+    {
+      "command": "nx generate @hao-nx-toolkit/asyncapi:contract --name=shipping-events --layout=modular",
+      "description": "Create a contract with a separate payload schema."
+    }
+  ]
+}

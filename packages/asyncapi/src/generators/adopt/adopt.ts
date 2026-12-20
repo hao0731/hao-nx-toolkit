@@ -1,0 +1,134 @@
+import {
+  addProjectConfiguration,
+  getProjects,
+  readJson,
+  writeJson,
+  type ProjectConfiguration,
+  type Tree,
+} from '@nx/devkit';
+import { posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { parseYamlConfig } from '../../config/yaml';
+import {
+  checkLocation,
+  projectName,
+  relativePath,
+  validateContractFilePath,
+} from '../paths';
+import { validateAdoption } from './preflight';
+
+export interface AdoptOptions {
+  name?: string;
+  project?: string;
+  directory?: string;
+  entry: string;
+  ruleset?: string;
+}
+
+export default async function adopt(tree: Tree, options: AdoptOptions) {
+  if (options.project && options.name && options.project !== options.name) {
+    throw new Error(
+      'Use either --project for an existing Nx project or --name with --directory.',
+    );
+  }
+  const name = projectName(options.project ?? options.name ?? '');
+  const projects = getProjects(tree);
+  const existing = projects.get(name);
+  if (options.project && !existing)
+    throw new Error(`Project "${name}" does not exist.`);
+  const root = relativePath(
+    options.directory ?? existing?.root ?? '',
+    'directory',
+  );
+  if (existing && existing.root !== root) {
+    throw new Error(`Project "${name}" already exists at "${existing.root}".`);
+  }
+  const occupant = [...projects].find(
+    ([key, project]) => key !== name && project.root === root,
+  );
+  if (occupant)
+    throw new Error(
+      `Directory "${root}" already contains project "${occupant[0]}".`,
+    );
+
+  const projectFile = posix.join(root, 'project.json');
+  const packageFile = posix.join(root, 'package.json');
+  for (const path of [projectFile, packageFile]) checkLocation(tree, path);
+  const manifest = tree.isFile(packageFile)
+    ? readJson(tree, packageFile)
+    : undefined;
+  const project: Partial<ProjectConfiguration> | undefined = tree.isFile(
+    projectFile,
+  )
+    ? readJson(tree, projectFile)
+    : undefined;
+  const packageMetadata = manifest?.nx?.metadata?.asyncapi;
+  if (
+    packageMetadata !== undefined &&
+    project?.metadata?.asyncapi !== undefined
+  ) {
+    throw new Error(
+      `Project "${name}" declares metadata.asyncapi in both project.json and package.json. Keep one declaration before adopting.`,
+    );
+  }
+  const usePackage =
+    !!manifest && (packageMetadata !== undefined || (!!existing && !project));
+  const file = usePackage ? packageFile : projectFile;
+  if (!tree.isFile(file) && tree.children(file).length)
+    throw new Error(`Configuration path "${file}" is a directory.`);
+  const config: Partial<ProjectConfiguration> = usePackage
+    ? (manifest.nx ?? {})
+    : (project ?? {});
+
+  const entry = validateContractFilePath(options.entry);
+  const previous = config.metadata?.asyncapi ?? existing?.metadata?.asyncapi;
+  const ruleset = options.ruleset ?? previous?.ruleset;
+  const settings = {
+    ...previous,
+    entry,
+    ...(ruleset === undefined
+      ? {}
+      : { ruleset: relativePath(ruleset, 'ruleset') }),
+  };
+  if (
+    previous &&
+    (previous.entry !== settings.entry || previous.ruleset !== settings.ruleset)
+  ) {
+    throw new Error(
+      `Project "${name}" already declares different metadata.asyncapi paths.`,
+    );
+  }
+
+  if (settings.ruleset) {
+    const rulesPath = posix.join(root, settings.ruleset);
+    checkLocation(tree, rulesPath);
+    if (
+      rulesPath === posix.join(root, entry) ||
+      rulesPath === projectFile ||
+      rulesPath === packageFile
+    ) {
+      throw new Error(
+        'Choose a ruleset separate from the entry and project manifests.',
+      );
+    }
+    const contents = tree.read(rulesPath, 'utf8');
+    if (contents === null)
+      throw new Error(`Ruleset "${rulesPath}" must be an existing local file.`);
+    parseYamlConfig(contents, rulesPath);
+  }
+  await validateAdoption(tree, posix.join(root, entry));
+
+  const metadata = { ...config.metadata, asyncapi: settings };
+  if (isDeepStrictEqual(config.metadata, metadata)) return;
+  if (!existing && !tree.isFile(file)) {
+    addProjectConfiguration(tree, name, {
+      root,
+      projectType: 'library',
+      tags: ['scope:shared', 'role:production'],
+      metadata,
+    });
+  } else {
+    const next = { ...config, metadata };
+    writeJson(tree, file, usePackage ? { ...manifest, nx: next } : next);
+  }
+}
