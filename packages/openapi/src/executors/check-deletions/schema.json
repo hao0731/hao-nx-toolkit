@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Check OpenAPI contract deletions",
+  "description": "Compare the current workspace contract inventory with an immutable Git baseline.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "against": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Git commit, branch, or ref. Defaults to the workspace breaking.against setting or origin/main."
+    },
+    "renames": {
+      "type": "object",
+      "description": "One-to-one mapping of baseline names to current names. Defaults to workspace breaking.renames.",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

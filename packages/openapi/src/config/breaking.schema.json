@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OpenAPI breaking options",
+  "type": "object",
+  "additionalProperties": false,
+  "not": {
+    "required": ["against", "baselineFile"]
+  },
+  "properties": {
+    "against": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
+    },
+    "baselineFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative path to a self-contained baseline bundle."
+    },
+    "baselineEntry": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative entry in the historical Git snapshot."
+    },
+    "failOn": {
+      "enum": ["error", "warning"],
+      "description": "Minimum failing severity. Defaults to error."
+    },
+    "format": {
+      "enum": ["text", "json"],
+      "description": "Comparison output format. Defaults to text."
+    },
+    "onMissingBaseline": {
+      "enum": ["fail", "skip-new"],
+      "description": "Behavior for a project absent from a valid historical inventory. Defaults to fail."
+    },
+    "reportFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative path to the comparison report."
+    },
+    "oasdiffBinary": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Executable path or name. Defaults to oasdiff on PATH."
+    },
+    "renames": {
+      "type": "object",
+      "description": "One-to-one mapping from old project names to different current project names.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    }
+  }
+}

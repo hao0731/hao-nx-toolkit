@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Bundle an OpenAPI contract",
+  "description": "Bundle the selected project's entry and configuration into one declared output.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "dereferenced": {
+      "type": "boolean",
+      "description": "Inline schema references instead of retaining internal references.",
+      "default": false
+    }
+  },
+  "examples": [
+    {
+      "command": "nx run shipping-api:bundle",
+      "description": "Bundle and retain internal schema references."
+    },
+    {
+      "command": "nx run shipping-api:bundle --dereferenced",
+      "description": "Bundle and inline schema references."
+    }
+  ]
+}

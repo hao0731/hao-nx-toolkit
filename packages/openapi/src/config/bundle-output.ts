@@ -1,0 +1,162 @@
+import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, posix, relative, sep } from 'node:path';
+import { minimatch } from 'minimatch';
+import { resolveOpenApiContract } from '../devkit';
+import { openApiBundleExecutor } from '../devkit/contract';
+import { additionalInputFilesets } from './contract-sources';
+import { assertBundleOutputPath, resolveWorkspacePath } from './paths';
+import { declaredOutputLocation } from './nx-output';
+
+function canonicalLocation(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) {
+      throw error;
+    }
+    return join(canonicalLocation(parent), basename(path));
+  }
+}
+
+function pathsOverlap(first: string, second: string): boolean {
+  // Account for case-insensitive filesystems.
+  const a = first.toLowerCase();
+  const b = second.toLowerCase();
+  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+}
+
+interface BundleLocation {
+  task: string;
+  output: string;
+  path: string;
+}
+
+export function bundleLocations(
+  workspaceRoot: string,
+  projects: Record<string, ProjectConfiguration>,
+): BundleLocation[] {
+  const graph: ProjectGraph = {
+    nodes: Object.fromEntries(
+      Object.entries(projects)
+        .filter(([, data]) =>
+          Object.values(data.targets ?? {}).some(
+            ({ executor }) => executor === openApiBundleExecutor,
+          ),
+        )
+        .map(([name, data]) => [name, { name, type: 'lib', data }]),
+    ),
+    dependencies: {},
+  };
+  const bundles: BundleLocation[] = [];
+  const workspaceExists = existsSync(workspaceRoot);
+  for (const name of Object.keys(graph.nodes)) {
+    const {
+      bundle: { target, output },
+    } = resolveOpenApiContract(graph, name);
+    const task = `${name}:${target}`;
+    assertBundleOutputPath(output, `${task} bundle output`);
+    // An Nx generator can receive a workspace tree with a virtual root.
+    const path = canonicalLocation(
+      workspaceExists
+        ? resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`)
+        : join(workspaceRoot, output),
+    );
+    const other = bundles.find((bundle) => pathsOverlap(bundle.path, path));
+    if (other) {
+      throw new Error(
+        `${other.task} bundle output "${other.output}" overlaps the bundle output for "${task}". Choose a separate bundleDirectory in nx.json or adjust the target output.`,
+      );
+    }
+    bundles.push({ task, output, path });
+  }
+  return bundles;
+}
+
+export function rejectBundleSourceOverlap(
+  bundles: BundleLocation[],
+  file: string,
+  path: string,
+  label: string,
+): void {
+  const location = canonicalLocation(path);
+  const collision = bundles.find(({ path }) => pathsOverlap(path, location));
+  if (collision) {
+    throw new Error(
+      `${collision.task} bundle output "${collision.output}" overlaps the ${label} OpenAPI input "${file}". Choose a separate bundleDirectory in nx.json or relocate the input.`,
+    );
+  }
+}
+
+export function rejectDeclaredBundleInputOverlap(
+  bundles: BundleLocation[],
+  workspaceRoot: string,
+  projectRoot: string,
+  additional: string[],
+  source: string,
+): void {
+  if (!additional.length) return;
+  const canonicalRoot = canonicalLocation(workspaceRoot);
+  for (const fileset of additionalInputFilesets(additional, source)) {
+    const workspacePattern = fileset.startsWith('{projectRoot}/')
+      ? posix.join(projectRoot, fileset.slice('{projectRoot}/'.length))
+      : fileset.slice('{workspaceRoot}/'.length);
+    const matches = (file: string) =>
+      minimatch(file, workspacePattern, { dot: true, nocase: true });
+    for (const bundle of bundles) {
+      const canonicalOutput = relative(canonicalRoot, bundle.path)
+        .split(sep)
+        .join('/');
+      if (matches(bundle.output) || matches(canonicalOutput)) {
+        throw new Error(
+          `${bundle.task} bundle output "${bundle.output}" overlaps ${source} metadata.openapi.additionalInputs fileset "${fileset}". Choose a separate bundleDirectory in nx.json or relocate the input.`,
+        );
+      }
+    }
+  }
+}
+
+export function rejectExistingOutputOverlap(
+  workspaceRoot: string,
+  projects: ReadonlyMap<string, ProjectConfiguration>,
+  bundle: BundleLocation,
+  projectRoot: string,
+  proposedFiles: Iterable<string>,
+): void {
+  const root = canonicalLocation(join(workspaceRoot, projectRoot));
+  const proposed = [bundle.output, ...proposedFiles].map((file) => ({
+    file,
+    path: canonicalLocation(join(workspaceRoot, file)),
+  }));
+  for (const [name, project] of projects) {
+    for (const [target, config] of Object.entries(project.targets ?? {})) {
+      if (config.executor === openApiBundleExecutor || !config.outputs?.length)
+        continue;
+      // Exclusion globs can carve holes out of an otherwise complete output.
+      if (config.outputs.some((output) => output.startsWith('!'))) continue;
+      for (const declaration of config.outputs) {
+        const output = declaredOutputLocation(
+          declaration,
+          project.root,
+          config,
+        );
+        if (!output) continue;
+        const path = canonicalLocation(join(workspaceRoot, output));
+        const conflict = proposed.find((candidate) =>
+          pathsOverlap(candidate.path, path),
+        );
+        const rootInOutput =
+          root.toLowerCase() === path.toLowerCase() ||
+          root.toLowerCase().startsWith(path.toLowerCase() + sep);
+        if (conflict || rootInOutput) {
+          const label =
+            conflict?.file === bundle.output ? 'bundle output' : 'project path';
+          throw new Error(
+            `${bundle.task} ${label} "${conflict?.file ?? projectRoot}" overlaps Nx output "${output}" from "${name}:${target}". Choose a separate bundleDirectory in nx.json or a separate --directory.`,
+          );
+        }
+      }
+    }
+  }
+}

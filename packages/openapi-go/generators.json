@@ -1,0 +1,34 @@
+{
+  "generators": {
+    "init": {
+      "factory": "./dist/generators/init/init",
+      "schema": "./dist/generators/init/schema.json",
+      "description": "Register the OpenAPI Go adapter in the Nx workspace."
+    },
+    "server": {
+      "factory": "./dist/generators/server/server",
+      "schema": "./dist/generators/server/schema.json",
+      "description": "Scaffold an HTTP server project from an OpenAPI contract."
+    },
+    "client": {
+      "factory": "./dist/generators/client/client",
+      "schema": "./dist/generators/client/schema.json",
+      "description": "Scaffold an HTTP client project from an OpenAPI contract."
+    },
+    "models": {
+      "factory": "./dist/generators/models/models",
+      "schema": "./dist/generators/models/schema.json",
+      "description": "Scaffold a Go models project from an OpenAPI contract."
+    },
+    "connect": {
+      "factory": "./dist/generators/connect/connect",
+      "schema": "./dist/generators/connect/schema.json",
+      "description": "Connect a consumer's targets to an OpenAPI Go generated project."
+    },
+    "doctor": {
+      "factory": "./dist/generators/doctor/doctor",
+      "schema": "./dist/generators/doctor/schema.json",
+      "description": "Diagnose Go tools, generated projects, and consumer dependencies."
+    }
+  }
+}

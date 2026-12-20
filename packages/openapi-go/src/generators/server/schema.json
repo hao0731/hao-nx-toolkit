@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiGoServer",
+  "title": "Generate an OpenAPI Go HTTP server project",
+  "type": "object",
+  "required": ["contract"],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "description": "Name of the Nx OpenAPI contract project."
+    },
+    "name": {
+      "type": "string",
+      "description": "Nx project name. Defaults to <contract>-server-go."
+    },
+    "directory": {
+      "type": "string",
+      "description": "Workspace-relative project directory. Defaults to libs/generated/go/<name>."
+    },
+    "package": {
+      "type": "string",
+      "description": "Go package name. Defaults to the generated project name normalized to a Go identifier."
+    },
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx project tags."
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated",
+      "description": "Project-relative directory for generated Go output."
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed",
+      "description": "Whether generated Go output is committed or regenerated as needed."
+    },
+    "framework": {
+      "type": "string",
+      "enum": ["chi", "std-http"],
+      "default": "chi",
+      "description": "HTTP server framework."
+    },
+    "strict": {
+      "type": "boolean",
+      "default": true,
+      "description": "Generate the Strict Server wrapper."
+    },
+    "models": {
+      "type": "boolean",
+      "default": true,
+      "description": "Generate Go models. Disable only for a non-strict server with an inline contract without references or parameters."
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Optional Nx consumer project whose build and test targets should use this generated Go output."
+    }
+  },
+  "description": "Scaffold an independently generated Go HTTP server from an OpenAPI contract."
+}

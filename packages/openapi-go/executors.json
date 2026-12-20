@@ -1,0 +1,15 @@
+{
+  "executors": {
+    "codegen": {
+      "implementation": "./dist/executors/codegen/codegen",
+      "hasher": "./dist/executors/codegen/hasher",
+      "schema": "./dist/executors/codegen/schema.json",
+      "description": "Generate Go code from a bundled OpenAPI contract."
+    },
+    "check-generated": {
+      "implementation": "./dist/executors/check-generated/check-generated",
+      "schema": "./dist/executors/check-generated/schema.json",
+      "description": "Check generated Go output against the current OpenAPI bundle."
+    }
+  }
+}

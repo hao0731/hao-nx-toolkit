@@ -1,0 +1,24 @@
+openapi-merge-request:
+  image: $OPENAPI_CI_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: '0'
+  script:
+    - |
+      set -eu
+      export NX_BASE="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?Missing MR base}"
+      export NX_HEAD="${CI_COMMIT_SHA:?Missing MR head}"
+      git cat-file -e "$NX_BASE^{commit}"
+      test "$(git rev-parse HEAD)" = "$NX_HEAD"
+      pnpm install --frozen-lockfile
+      pnpm nx run openapi-governance:check-deletions --against="$NX_BASE" --output-style=static
+      pnpm nx affected -t lint --output-style=static
+      pnpm nx affected -t breaking --against="$NX_BASE" --onMissingBaseline=skip-new \
+        --format=json '--reportFile=dist/openapi-reports/{projectName}.json' --output-style=static
+      pnpm nx affected -t check-generated --output-style=static
+      pnpm nx affected -t build test --output-style=static
+  artifacts:
+    when: always
+    paths:
+      - dist/openapi-reports/

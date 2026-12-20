@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Lint an OpenAPI contract",
+  "description": "Lint the selected project's entry and configuration with its workspace-installed Redocly CLI.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "type": "string",
+      "description": "Output format for Redocly lint. Defaults to codeframe.",
+      "enum": [
+        "stylish",
+        "codeframe",
+        "json",
+        "checkstyle",
+        "codeclimate",
+        "summary",
+        "markdown",
+        "github-actions",
+        "junit"
+      ],
+      "default": "codeframe"
+    }
+  }
+}

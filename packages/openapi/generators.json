@@ -1,0 +1,24 @@
+{
+  "generators": {
+    "init": {
+      "factory": "./dist/generators/init/init",
+      "schema": "./dist/generators/init/schema.json",
+      "description": "Register the OpenAPI plugin and the workspace Redocly dependency."
+    },
+    "contract": {
+      "factory": "./dist/generators/contract/contract",
+      "schema": "./dist/generators/contract/schema.json",
+      "description": "Create an Nx project for a new OpenAPI contract."
+    },
+    "adopt": {
+      "factory": "./dist/generators/adopt/adopt",
+      "schema": "./dist/generators/adopt/schema.json",
+      "description": "Adopt an existing OpenAPI specification as an Nx contract."
+    },
+    "doctor": {
+      "factory": "./dist/generators/doctor/doctor",
+      "schema": "./dist/generators/doctor/schema.json",
+      "description": "Diagnose the OpenAPI Core tools, project configuration, and baselines."
+    }
+  }
+}

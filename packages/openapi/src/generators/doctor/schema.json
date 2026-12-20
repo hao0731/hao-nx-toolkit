@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiDoctor",
+  "title": "Diagnose OpenAPI Core",
+  "description": "Report installed tools, resolved targets and configured baseline availability.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "examples": [
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:doctor",
+      "description": "Inspect the workspace and all registered contracts."
+    }
+  ]
+}

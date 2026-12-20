@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiInit",
+  "title": "Initialize OpenAPI in an Nx workspace",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "governance": {
+      "type": "boolean",
+      "description": "Create the openapi-governance project for checking contract deletions.",
+      "default": false
+    },
+    "skipFormat": {
+      "type": "boolean",
+      "description": "Skip formatting changed workspace files.",
+      "default": false
+    },
+    "skipInstall": {
+      "type": "boolean",
+      "description": "Update package.json without running the workspace package manager.",
+      "default": false
+    }
+  },
+  "examples": [
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:init",
+      "description": "Set up OpenAPI with Redocly."
+    },
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:init --governance",
+      "description": "Set up the contract deletion check."
+    },
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:init --skipInstall --skipFormat",
+      "description": "Write the configuration without installing dependencies or formatting files."
+    }
+  ],
+  "description": "Register the OpenAPI plugin and add Redocly to the workspace."
+}

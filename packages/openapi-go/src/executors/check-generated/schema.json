@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Check OpenAPI Go generated files",
+  "description": "Regenerate Go output into a temporary directory and compare it with the committed output.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "binary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to an oapi-codegen executable, absolute or relative to the workspace. The default uses PATH."
+    },
+    "goTool": {
+      "type": "object",
+      "description": "Use the pinned oapi-codegen tool declared in a Go module instead of a standalone executable.",
+      "additionalProperties": false,
+      "properties": {
+        "moduleDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Workspace-relative module directory. Defaults to the generated project root. Use '.' for a module at the workspace root."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "command": "nx run shipping-server-go:check-generated",
+      "description": "Report generated file differences."
+    }
+  ]
+}

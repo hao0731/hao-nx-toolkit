@@ -1,0 +1,24 @@
+{
+  "executors": {
+    "breaking": {
+      "implementation": "./dist/executors/breaking/breaking",
+      "schema": "./dist/executors/breaking/schema.json",
+      "description": "Check an OpenAPI bundle for breaking changes."
+    },
+    "lint": {
+      "implementation": "./dist/executors/lint/lint",
+      "schema": "./dist/executors/lint/schema.json",
+      "description": "Lint an OpenAPI contract with Redocly."
+    },
+    "bundle": {
+      "implementation": "./dist/executors/bundle/bundle",
+      "schema": "./dist/executors/bundle/schema.json",
+      "description": "Bundle an OpenAPI contract with Redocly."
+    },
+    "check-deletions": {
+      "implementation": "./dist/executors/check-deletions/check-deletions",
+      "schema": "./dist/executors/check-deletions/schema.json",
+      "description": "Check the workspace for OpenAPI contracts removed since a Git baseline."
+    }
+  }
+}

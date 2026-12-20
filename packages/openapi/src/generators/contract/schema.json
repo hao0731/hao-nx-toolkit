@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "OpenApiContract",
+  "title": "Create an OpenAPI contract project",
+  "description": "Scaffold an OpenAPI 3.0 contract and its Redocly configuration.",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Name of the Nx contract project.",
+      "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "directory": {
+      "type": "string",
+      "description": "Workspace-relative project root. Defaults to contracts/openapi/<name>.",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "description": "Title in the OpenAPI document. Defaults to the project name.",
+      "minLength": 1
+    },
+    "apiVersion": {
+      "type": "string",
+      "description": "Version in the OpenAPI info object.",
+      "default": "1.0.0",
+      "minLength": 1
+    },
+    "specVersion": {
+      "type": "string",
+      "description": "OpenAPI specification version. Must be in the 3.0 series.",
+      "default": "3.0.3",
+      "pattern": "^3\\.0\\.(?:0|[1-9][0-9]*)$"
+    },
+    "format": {
+      "type": "string",
+      "description": "Serialization for the entry and its fragments.",
+      "enum": ["yaml", "json"],
+      "default": "yaml"
+    },
+    "layout": {
+      "type": "string",
+      "description": "Use a single document or split the entry into referenced documents.",
+      "enum": ["modular", "single"],
+      "default": "modular"
+    },
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated tags to add to the contract project."
+    }
+  },
+  "examples": [
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:contract --name=shipping-api",
+      "description": "Create a modular YAML contract."
+    },
+    {
+      "command": "nx g @hao-nx-toolkit/openapi:contract --name=shipping-api --directory=contracts/shipping --title=\"Shipping API\" --layout=single --format=json --tags=scope:shipping",
+      "description": "Create a single JSON contract with a custom title, directory, and tag."
+    }
+  ]
+}

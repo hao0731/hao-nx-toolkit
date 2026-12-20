@@ -1,0 +1,101 @@
+{
+  "name": "@hao-nx-toolkit/openapi",
+  "version": "0.3.1",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./devkit": {
+      "@org/source": "./src/devkit/index.ts",
+      "types": "./dist/devkit/index.d.ts",
+      "import": "./dist/devkit/index.js",
+      "default": "./dist/devkit/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!**/*.tsbuildinfo",
+    "executors.json",
+    "generators.json",
+    "LICENSE"
+  ],
+  "nx": {
+    "name": "openapi",
+    "targets": {
+      "build": {
+        "executor": "@nx/js:tsc",
+        "outputs": [
+          "{options.outputPath}"
+        ],
+        "options": {
+          "outputPath": "packages/openapi/dist",
+          "main": "packages/openapi/src/index.ts",
+          "tsConfig": "packages/openapi/tsconfig.lib.json",
+          "rootDir": "packages/openapi/src",
+          "generatePackageJson": false,
+          "assets": [
+            {
+              "input": "./packages/openapi/src",
+              "glob": "**/!(*.ts)",
+              "output": "."
+            },
+            {
+              "input": "./packages/openapi/src",
+              "glob": "**/*.d.ts",
+              "output": "."
+            }
+          ]
+        }
+      }
+    },
+    "tags": [
+      "scope:shared",
+      "role:production"
+    ]
+  },
+  "dependencies": {
+    "@nx/devkit": "24.0.0",
+    "ignore": "7.0.12",
+    "minimatch": "10.2.6",
+    "semver": "7.8.5",
+    "tslib": "^2.3.0",
+    "yaml": "2.9.0"
+  },
+  "executors": "./executors.json",
+  "generators": "./generators.json",
+  "devDependencies": {
+    "@types/semver": "7.7.1",
+    "nx": "24.0.0"
+  },
+  "peerDependencies": {
+    "nx": "^23.2.0 || ^24.0.0"
+  },
+  "description": "OpenAPI contract management for Nx workspaces.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hao0731/hao-nx-toolkit.git",
+    "directory": "packages/openapi"
+  },
+  "homepage": "https://github.com/hao0731/hao-nx-toolkit/tree/main/packages/openapi#readme",
+  "bugs": {
+    "url": "https://github.com/hao0731/hao-nx-toolkit/issues"
+  },
+  "keywords": [
+    "nx",
+    "nx-plugin",
+    "openapi"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

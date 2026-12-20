@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Nx OpenAPI plugin options",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "lintTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "lint",
+      "description": "Name of the inferred lint target."
+    },
+    "bundleTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "bundle",
+      "description": "Name of the inferred bundle target."
+    },
+    "breakingTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "breaking",
+      "description": "Name of the inferred compatibility target."
+    },
+    "bundleDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "default": "dist/contracts",
+      "description": "Workspace-relative directory containing one bundle per contract. The normalized path cannot start with ! or contain parentheses."
+    },
+    "breaking": {
+      "$ref": "./breaking.schema.json"
+    },
+    "include": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "default": [],
+      "description": "Workspace-relative globs enabling convention-based discovery. An empty list disables discovery."
+    }
+  }
+}

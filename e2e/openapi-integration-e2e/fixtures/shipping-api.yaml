@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Shipping API
+  version: 1.0.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+servers:
+  - url: https://shipping.example.invalid
+security: []
+paths:
+  /shipping/quotes:
+    post:
+      summary: Get a shipping quote
+      operationId: quote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+      responses:
+        '200':
+          description: Shipping cost in US cents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShippingQuote'
+        '400':
+          description: Invalid postal code
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    QuoteRequest:
+      $ref: '../../../shared/quote-request.yaml'
+    ShippingQuote:
+      type: object
+      required: [priceCents]
+      properties:
+        priceCents:
+          type: integer
