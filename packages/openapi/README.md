@@ -1,3 +1,97 @@
-# OpenAPI
+# OpenAPI for Nx
 
-Manage OpenAPI contracts in Nx workspaces.
+Lint and bundle OpenAPI contracts, compare them against Git history or a release artifact, and detect removed contracts. The package supports OpenAPI 3.0.x in YAML and JSON. Core workflows need Node.js, Nx, Redocly, and oasdiff for comparisons. Git baselines also need Git. The Go adapter is a separate package.
+
+## Install and run
+
+The Nx peer range is `^23.2.0 || ^24.0.0` for stable releases. The compatibility workflow exercises installed packages on Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0. The toolchain used in that workflow is Node.js 24, pnpm 11.20.0, Redocly CLI 2.97.0, and oasdiff 1.46.0.
+
+```sh
+pnpm nx add @hao-nx-toolkit/openapi
+pnpm nx g @hao-nx-toolkit/openapi:contract --name=auth-api --title="Auth API"
+pnpm nx g @hao-nx-toolkit/openapi:doctor
+pnpm nx run auth-api:lint
+pnpm nx run auth-api:bundle
+```
+
+Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdiff`. Use the [Core-only example](../../examples/openapi-only/) to try a local tarball before publishing. After manual or tarball installation, run `pnpm nx g @hao-nx-toolkit/openapi:init`. That generator registers Core, installs Redocly CLI 2.97.0 by default, and retains an existing compatible stable Redocly 2.x declaration. It accepts `--skipInstall`, `--skipFormat`, and `--governance`, each false by default.
+
+`contract` requires `name` and accepts `directory` (default `contracts/openapi/<name>`), `title` (project name), `apiVersion` (`1.0.0`), `specVersion` (`3.0.3`), `format` (`yaml` or `json`), `layout` (`modular` or `single`), and comma-separated `tags`. The first listed format and layout are the defaults. The modular layout illustrates local references alongside the entry document. Use `adopt` for an existing document and its local Redocly configuration. The generator accepts optional `redoclyConfig` and otherwise reuses `redocly.yaml` or `redocly.yml` when present.
+
+```sh
+pnpm nx g @hao-nx-toolkit/openapi:adopt --name=auth-api \
+  --directory=services/auth/api --entry=swagger.yaml --redoclyConfig=redocly.yaml
+```
+
+## Project and workspace settings
+
+Core infers targets for projects with `metadata.openapi` in Nx project configuration. Set `entry` and optionally `redoclyConfig` (default `redocly.yaml`) as paths relative to the project. Add each project that owns a referenced schema to the contract's `implicitDependencies`. Keep referenced files and rule inputs visible to Nx. Remote references, missing files, and cross-project references without a declared dependency fail validation. Add positive `additionalInputs` filesets for custom JavaScript rule data when Nx cannot infer the input. For example, use `["{projectRoot}/rules/data/**/*.txt"]`. Disable caching for a customized lint or bundle target when its dynamic inputs cannot be enumerated.
+
+```json
+{
+  "metadata": {
+    "openapi": {
+      "entry": "openapi.yaml",
+      "redoclyConfig": "redocly.yaml",
+      "additionalInputs": ["rules/data/**/*.txt"]
+    }
+  },
+  "implicitDependencies": ["shared-schemas"]
+}
+```
+
+Register the plugin as an object in `nx.json` to customize target names, output location, breaking defaults, or discovery. The default names are `lint`, `bundle`, and `breaking`, with output under `dist/contracts/<name>/openapi.yaml`. Scoped and other nonportable names receive a unique filesystem-safe directory. Set `include` to workspace-relative globs to opt in to conventional `openapi.yaml`, `openapi.yml`, and `openapi.json` discovery. Omit `include` or use an empty array to discover only explicitly registered contracts.
+
+```json
+{
+  "plugins": [
+    {
+      "plugin": "@hao-nx-toolkit/openapi",
+      "options": {
+        "lintTargetName": "verify-spec",
+        "bundleTargetName": "assemble-spec",
+        "breakingTargetName": "compare-spec",
+        "bundleDirectory": "dist/api bundles",
+        "breaking": { "against": "origin/main", "failOn": "warning" }
+      }
+    }
+  ]
+}
+```
+
+The bundle target depends on lint. It retains internal references by default and supports `--dereferenced`. Lint's `--format` defaults to `codeframe` and accepts `stylish`, `codeframe`, `json`, `checkstyle`, `codeclimate`, `summary`, `markdown`, `github-actions`, and `junit`.
+
+## Compare with a baseline
+
+```sh
+pnpm nx run auth-api:breaking --against=origin/main
+pnpm nx run auth-api:breaking --baselineFile=artifacts/auth-api-v1.yaml \
+  --format=json --reportFile=dist/reports/auth-api.json
+```
+
+| Option              | Behavior                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `against`           | Git commit, branch, or ref. Defaults to `origin/main` when no source is configured.                                       |
+| `baselineFile`      | Workspace-relative path to a trusted, self-contained bundle, mutually exclusive with `against` at the same setting level. |
+| `baselineEntry`     | Workspace-relative path in the selected historical commit. Useful for older history that predates Core adoption.          |
+| `failOn`            | `error` by default or `warning` to fail at both warning and error severities.                                             |
+| `format`            | `text` by default or `json` for a machine-readable report.                                                                |
+| `onMissingBaseline` | `fail` by default or `skip-new` after checking a valid historical inventory.                                              |
+| `reportFile`        | Optional workspace-relative path. Use `{projectName}` in a shared path pattern to separate each contract's report.        |
+| `oasdiffBinary`     | Optional executable override. Defaults to `oasdiff` on PATH.                                                              |
+| `renames`           | Optional one-to-one object mapping historical project names to current project names.                                     |
+
+Breaking settings may come from `nx.json` plugin options, project `metadata.openapi.breaking`, or CLI options. CLI overrides project, project overrides workspace, and a source override replaces the previous source. `against` compares the old API to the current bundle. Nx's `--base` selects affected projects and does not configure that comparison.
+
+Git comparisons read a pinned commit and its reference tree. If Git history is shallow, fetch the comparison commit and history. Use a trusted `baselineFile` for historical Redocly configurations that require custom transformations. A `skip-new` result requires a valid historical inventory and no unexplained removals. Keep a contract project name stable across directory moves. For a deliberate rename, add a workspace mapping such as `"renames": { "auth-v1": "auth-api" }` under plugin `breaking` while the selected baseline still contains the old name. Breaking comparison still runs against the old contract. Remove mappings once the selected baseline contains the new name.
+
+## Governance and troubleshooting
+
+```sh
+pnpm nx g @hao-nx-toolkit/openapi:init --governance=true
+pnpm nx run openapi-governance:check-deletions --against=origin/main
+```
+
+Run the governance task independently of affected selection so it can detect projects absent from the current graph. It uses workspace `breaking.against` and `breaking.renames` by default and accepts overrides for both. See the [GitLab merge request example](../../examples/gitlab/).
+
+Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project auth-api --json` to inspect inferred targets and `pnpm nx run auth-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation. The public `@hao-nx-toolkit/openapi/devkit` entry exposes the typed contract descriptor and bundle task helpers for other Nx plugins.

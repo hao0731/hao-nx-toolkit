@@ -1,5 +1,18 @@
 # Releasing Hao Nx Toolkit
 
+## Current fixed release group
+
+The group includes `golang`, `project-boundary`, `openapi`, and `openapi-go`. Nx builds all four in the pre-version command. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
+
+```sh
+pnpm nx release version --printConfig=all
+pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go
+pnpm --dir packages/openapi pack --pack-destination /absolute/path/to/artifacts
+pnpm --dir packages/openapi-go pack --pack-destination /absolute/path/to/artifacts
+```
+
+Inspect both OpenAPI archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. Core also exposes `./devkit`. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
+
 ## 0.3.0 release
 
 Both packages were published to npm on **2026-10-23 (Asia/Taipei)** with `latest` set to `0.3.0`. The inspected tarballs from preparation commit `28a664b` match registry downloads byte for byte and by SHA-512 integrity. All four compatibility matrix versions passed installed-package E2E; public-registry smoke tests passed on Nx 23.2.0 and 24.0.0. See the [release notes](./releases/0.3.0.md), including dependency-audit limitations. Artifacts are retained in `tmp/releases/0.3.0/`. The commits and annotated `v0.3.0` tag have been pushed. The [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.3.0) is published as latest with both tarballs and `SHA256SUMS`. Do not republish this version.
@@ -18,7 +31,7 @@ Do not repeat version preparation or publication for `0.2.0`. For a future relea
 
 The first public release, `0.1.0`, was published to npm on **2026-10-17 (Asia/Taipei)**: [@hao-nx-toolkit/golang@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.1.0) and [@hao-nx-toolkit/project-boundary@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.1.0). Both packages have `latest` set to `0.1.0`. See the [release notes](./releases/0.1.0.md).
 
-**Do not rerun version preparation or publication for `0.1.0`.** The first-release commands below are a historical recipe. Both packages are fully published; a later release must use a new version. Only these two projects belong to Nx's fixed release group; the private repository root and E2E projects are excluded.
+**Do not rerun version preparation or publication for `0.1.0`.** The first-release commands below are a historical recipe. Both packages are fully published; a later release must use a new version. At that release, only those two projects belonged to Nx's fixed release group. The private repository root and E2E projects were excluded.
 
 The published artifacts were built from commit [`615a781`](https://github.com/hao0731/hao-nx-toolkit/commit/615a781bbae0092367822fd48108f03d63f93876). Registry downloads match the audited tarballs byte for byte. The annotated `v0.1.0` tag has been pushed and identifies main commit [`ac01c48`](https://github.com/hao0731/hao-nx-toolkit/commit/ac01c487981463d0a94aaf1c0da69a2441697019), which differs from the artifact build commit only in publication-status documentation. The public [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.1.0) is complete; its assets are the two verified package tarballs and `SHA256SUMS`.
 

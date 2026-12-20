@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: Auth API
+  version: 1.0.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+servers:
+  - url: https://auth.example.invalid
+security: []
+paths:
+  /tokens/exchange:
+    post:
+      summary: Exchange a token
+      operationId: exchange
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: The exchanged token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Invalid token
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+    TokenResponse:
+      type: object
+      required: [jwt]
+      properties:
+        jwt:
+          type: string
