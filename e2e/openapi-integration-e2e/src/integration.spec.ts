@@ -56,6 +56,12 @@ async function command(program: string, args: string[], cwd = workspace) {
 async function nx(...args: string[]) {
   return (await command(process.execPath, [nxEntry, ...args])).stdout;
 }
+function useFixtureWorkspace(root: string) {
+  workspace = root;
+  environment.NX_CACHE_DIRECTORY = join(root, '.nx', 'cache');
+  environment.NX_WORKSPACE_DATA_DIRECTORY = join(root, '.nx', 'workspace-data');
+}
+
 async function git(...args: string[]) {
   return (await command('git', args)).stdout.trim();
 }
@@ -158,8 +164,8 @@ beforeAll(async () => {
     `Installed-package compatibility: OpenAPI integration with Nx ${nxVersion}`,
   );
   temporary = mkdtempSync(join(tmpdir(), 'openapi-integration-'));
-  workspace = join(temporary, 'source');
-  mkdirSync(workspace);
+  const source = join(temporary, 'source');
+  mkdirSync(source);
   const npmrc = join(temporary, 'npmrc');
   writeFileSync(npmrc, 'registry=https://registry.npmjs.org/\n');
   environment = { ...process.env };
@@ -177,6 +183,7 @@ beforeAll(async () => {
     GOWORK: 'off',
     GOFLAGS: '-mod=readonly',
   });
+  useFixtureWorkspace(source);
   const executable =
     process.platform === 'win32' ? 'oapi-codegen.exe' : 'oapi-codegen';
   const path = environment.PATH ?? environment.Path ?? '';
@@ -306,7 +313,7 @@ beforeAll(async () => {
     ['clone', '--local', '--no-hardlinks', workspace, clone],
     temporary,
   );
-  workspace = clone;
+  useFixtureWorkspace(clone);
   await install(true);
 }, timeout);
 
@@ -323,7 +330,7 @@ it(
     expect(existsSync(join(workspace, clientFile))).toBe(false);
 
     const build = await nx('build', 'auth-service', '--output-style=static');
-    expect(build.match(/^> nx run \S+/gm)).toEqual([
+    expect(build.match(/^> nx run .+$/gm)).toEqual([
       '> nx run auth-api:verify-api',
       '> nx run auth-api:assemble',
       '> nx run auth-server:generate-go',
@@ -732,11 +739,70 @@ type {{.TypeName}} {{if .IsAlias}}={{end}} {{.Schema.TypeDecl}}
 );
 
 it(
+  'changes the registered Go task hash when the native configuration bytes change',
+  async () => {
+    const clientRoot = `${generated}/${client}`;
+    const path = `${clientRoot}/oapi-codegen.yaml`;
+    const configuration = readFileSync(join(workspace, path), 'utf8');
+
+    // Exercise the installed Nx CustomHasher contract with a fixed base hash
+    // to represent Nx returning an unchanged snapshot of the same inputs.
+    async function hash() {
+      const result = await command(process.execPath, [
+        '-e',
+        `const { dirname, resolve } = require('node:path');
+        const manifestPath = require.resolve(${JSON.stringify(adapter + '/package.json')});
+        const root = dirname(manifestPath);
+        const { executors } = require(resolve(root, require(manifestPath).executors));
+        const hasher = require(resolve(root, executors.codegen.hasher)).default;
+        const task = { id: 'auth-client:generate-go', target: { project: 'auth-client', target: 'generate-go' } };
+        const context = {
+          projectGraph: { nodes: { 'auth-client': { data: { root: process.argv[1] } } } },
+          taskGraph: {},
+          hasher: { hashTask: async () => ({ value: 'fixed-base-hash' }) }
+        };
+        hasher(task, context).then(({value}) => process.stdout.write(value), (error) => {
+          console.error(error);
+          process.exitCode = 1;
+        });`,
+        clientRoot,
+      ]);
+      return result.stdout;
+    }
+
+    try {
+      const original = await hash();
+      expect(await hash()).toBe(original);
+
+      write(
+        path,
+        configuration +
+          'output-options:\\n  response-type-suffix: HashCheck\\n',
+      );
+      expect(await hash()).not.toBe(original);
+    } finally {
+      write(path, configuration);
+    }
+  },
+  timeout,
+);
+
+it(
   'selects the Client and Sidecar when the Client config alone is edited',
   async () => {
     const path = `${generated}/${client}/oapi-codegen.yaml`;
     const configuration = readFileSync(join(workspace, path), 'utf8');
+    const output = join(
+      workspace,
+      generated,
+      client,
+      'generated/client.gen.go',
+    );
     await nx('build', 'auth-service', '--output-style=static');
+    await nx('build', 'sidecar', '--output-style=static');
+    expect(readFileSync(output, 'utf8')).toContain(
+      'type ExchangeResponse struct',
+    );
     try {
       write(
         path,
@@ -750,20 +816,20 @@ it(
         `--files=${path}`,
         '--output-style=static',
       );
-      expect(taskLine(build, `${client}:generate-go`)).toBe(
+      const contents = readFileSync(output, 'utf8');
+      expect(contents, build).toContain('type ExchangeApiResult struct');
+      expect(contents, build).not.toContain('type ExchangeResponse struct');
+      expect(taskLine(build, `${client}:generate-go`), build).toBe(
         `> nx run ${client}:generate-go`,
       );
-      expect(taskLine(build, 'sidecar:build')).toBe('> nx run sidecar:build');
+      expect(taskLine(build, 'sidecar:build'), build).toBe(
+        '> nx run sidecar:build',
+      );
       // The task-level selection in Nx 24 may include cached prerequisites from
       // the other consumer. Project selection and actual execution are separate checks.
       for (const task of [`${server}:generate-go`, 'auth-service:build']) {
         expect(build.split(/\r?\n/)).not.toContain(`> nx run ${task}`);
       }
-      const output = readFileSync(
-        join(workspace, generated, client, 'generated/client.gen.go'),
-        'utf8',
-      );
-      expect(output).toContain('type ExchangeApiResult struct');
     } finally {
       write(path, configuration);
     }
