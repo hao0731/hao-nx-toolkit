@@ -445,3 +445,109 @@ it(
   },
   timeout,
 );
+
+it(
+  'rejects scaffolding that overlaps an unbuilt bundle and leaves the graph usable',
+  async () => {
+    const audit = 'audit-preflight';
+    await runNx([
+      'generate',
+      `${core}:contract`,
+      `--name=${audit}`,
+      '--layout=single',
+      '--no-interactive',
+    ]);
+    const directory = 'libs/audit-preflight';
+    const name = 'audit-preflight-client';
+    const bundle = `${directory}/${audit}/openapi.yaml`;
+    const original = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(original.toString());
+    const coreRegistration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === core,
+    );
+    expect(coreRegistration).toBeDefined();
+    coreRegistration.options.bundleDirectory = directory;
+    write('nx.json', JSON.stringify(configuration));
+    try {
+      const before = await runNx(['show', 'projects', '--json']);
+      expect(JSON.parse(before.stdout)).toContain(audit);
+      expect(existsSync(join(workspace, directory))).toBe(false);
+      const args = [
+        'generate',
+        `${adapter}:client`,
+        '--contract=auth-api',
+        `--name=${name}`,
+        `--directory=${directory}`,
+        '--no-interactive',
+      ];
+      for (const flags of [[], ['--dry-run']]) {
+        const blocked = await runNx(
+          [...args, `--outputDirectory=${audit}`, ...flags],
+          1,
+        );
+        expect(blocked.all).toContain(bundle);
+        expect(blocked.all).toContain(`${audit}:assemble`);
+        expect(blocked.all).toContain('Choose a separate Go output directory');
+        expect(existsSync(join(workspace, directory))).toBe(false);
+      }
+      const after = await runNx(['show', 'projects', '--json']);
+      expect(JSON.parse(after.stdout).sort()).toEqual(
+        JSON.parse(before.stdout).sort(),
+      );
+
+      await runNx([...args, '--outputDirectory=generated']);
+      const generated = await runNx(['show', 'project', name, '--json']);
+      expect(
+        JSON.parse(generated.stdout).targets['generate-go'].outputs,
+      ).toEqual(['{projectRoot}/generated']);
+    } finally {
+      write('nx.json', original);
+    }
+  },
+  timeout,
+);
+
+it(
+  'rejects a project configuration file at the parent of an unbuilt bundle',
+  async () => {
+    await runNx([
+      'generate',
+      `${core}:contract`,
+      '--name=project.json',
+      '--directory=contracts/manifest-preflight',
+      '--layout=single',
+      '--no-interactive',
+    ]);
+    const directory = 'libs/manifest-preflight';
+    const original = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(original.toString());
+    const coreRegistration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === core,
+    );
+    expect(coreRegistration).toBeDefined();
+    coreRegistration.options.bundleDirectory = directory;
+    write('nx.json', JSON.stringify(configuration));
+    try {
+      const blocked = await runNx(
+        [
+          'generate',
+          `${adapter}:models`,
+          '--contract=auth-api',
+          `--directory=${directory}`,
+          '--no-interactive',
+        ],
+        1,
+      );
+      expect(blocked.all).toContain(
+        `Go scaffold file "${directory}/project.json" overlaps the contract bundle "${directory}/project.json/openapi.yaml" for "project.json:assemble"`,
+      );
+      expect(blocked.all).toContain('Choose a separate Go project directory');
+      expect(existsSync(join(workspace, directory))).toBe(false);
+      const graph = await runNx(['show', 'projects', '--json']);
+      expect(JSON.parse(graph.stdout)).toContain('project.json');
+    } finally {
+      write('nx.json', original);
+    }
+  },
+  timeout,
+);

@@ -104,10 +104,25 @@ export function assertNoBundleOutputOverlap(
   workspaceRoot: string,
   outputDirectory: string,
   graph: ProjectGraph,
+  scaffoldFiles: readonly string[] = [],
 ): void {
-  const generated = canonicalLocation(
-    join(workspaceRoot, outputDirectory),
-  ).toLowerCase();
+  const locations = [
+    {
+      label: 'Go output directory',
+      path: outputDirectory,
+      repair: 'Go output directory',
+    },
+    ...scaffoldFiles.map((path) => ({
+      label: 'Go scaffold file',
+      path,
+      repair: 'Go project directory',
+    })),
+  ].map((location) => ({
+    ...location,
+    absolute: canonicalLocation(
+      join(workspaceRoot, location.path),
+    ).toLowerCase(),
+  }));
   for (const [name, { data }] of Object.entries(graph.nodes)) {
     if (
       !Object.values(data.targets ?? {}).some(
@@ -123,13 +138,15 @@ export function assertNoBundleOutputOverlap(
     const bundle = canonicalLocation(
       resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`),
     ).toLowerCase();
-    if (
-      bundle === generated ||
-      bundle.startsWith(generated + sep) ||
-      generated.startsWith(bundle + sep)
-    ) {
+    const collision = locations.find(
+      ({ absolute }) =>
+        bundle === absolute ||
+        bundle.startsWith(absolute + sep) ||
+        absolute.startsWith(bundle + sep),
+    );
+    if (collision) {
       throw new Error(
-        `Go output directory "${outputDirectory}" overlaps the contract bundle "${output}" for "${task}". Choose a separate Go output directory or bundle output path.`,
+        `${collision.label} "${collision.path}" overlaps the contract bundle "${output}" for "${task}". Choose a separate ${collision.repair} or bundle output path.`,
       );
     }
   }

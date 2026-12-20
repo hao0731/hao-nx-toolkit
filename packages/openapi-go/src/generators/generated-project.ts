@@ -8,6 +8,7 @@ import {
   readJson,
   writeJson,
   type ProjectConfiguration,
+  type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
 import {
@@ -16,6 +17,7 @@ import {
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
 import { parse, stringify } from 'yaml';
+import { assertNoBundleOutputOverlap } from '../config/project';
 import { planConnection } from './connect/connect';
 
 const keywords = new Set(
@@ -35,15 +37,19 @@ export interface GeneratedProjectOptions {
   generatedMode?: 'committed' | 'ephemeral';
 }
 
-async function readContractEntry(tree: Tree, name: string): Promise<string> {
+async function readContractEntry(
+  tree: Tree,
+  name: string,
+  loadGraph?: () => Promise<ProjectGraph>,
+): Promise<string> {
   if (typeof name !== 'string' || !name.trim()) {
     throw new Error(
       'contract is required. Specify the name of an OpenAPI project.',
     );
   }
   let contract = getProjects(tree).get(name);
-  if (!contract && existsSync(join(tree.root, 'nx.json'))) {
-    const graph = await createProjectGraphAsync();
+  if (!contract && loadGraph) {
+    const graph = await loadGraph();
     contract = Object.hasOwn(graph.nodes, name)
       ? graph.nodes[name].data
       : undefined;
@@ -75,7 +81,14 @@ export async function scaffoldGeneratedProject(
   },
   validateContract?: (entry: string) => void,
 ): Promise<void> {
-  const entry = await readContractEntry(tree, options.contract);
+  let graph: Promise<ProjectGraph> | undefined;
+  const loadGraph = () => (graph ??= createProjectGraphAsync());
+  const hasWorkspace = existsSync(join(tree.root, 'nx.json'));
+  const entry = await readContractEntry(
+    tree,
+    options.contract,
+    hasWorkspace ? loadGraph : undefined,
+  );
   validateContract?.(entry);
   const name = options.name ?? `${options.contract}-${role}-go`;
   if (
@@ -144,8 +157,7 @@ export async function scaffoldGeneratedProject(
   };
   const connect = async () => {
     if (options.consumer === undefined) return undefined;
-    const graph = await createProjectGraphAsync();
-    return planConnection(tree, graph, options.consumer, {
+    return planConnection(tree, await loadGraph(), options.consumer, {
       name,
       outputFile: posix.join(root, native.output),
       outputDirectory: outputRoot,
@@ -186,6 +198,15 @@ export async function scaffoldGeneratedProject(
         `"${ignorePath}" must be a file to ignore ephemeral output.`,
       );
     }
+  }
+
+  if (hasWorkspace) {
+    assertNoBundleOutputOverlap(tree.root, outputRoot, await loadGraph(), [
+      `${root}/project.json`,
+      manifestPath,
+      configPath,
+      ...(generatedMode === 'ephemeral' ? [ignorePath] : []),
+    ]);
   }
 
   const projects = getProjects(tree);
