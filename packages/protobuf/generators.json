@@ -9,6 +9,16 @@
       "factory": "./dist/generators/doctor/doctor",
       "schema": "./dist/generators/doctor/schema.json",
       "description": "Diagnose workspace Buf and configured generation tools."
+    },
+    "contract": {
+      "factory": "./dist/generators/contract/contract",
+      "schema": "./dist/generators/contract/schema.json",
+      "description": "Create a Buf v2 Protobuf contract."
+    },
+    "adopt": {
+      "factory": "./dist/generators/adopt/adopt",
+      "schema": "./dist/generators/adopt/schema.json",
+      "description": "Adopt an existing Buf v2 workspace without moving sources."
     }
   }
 }

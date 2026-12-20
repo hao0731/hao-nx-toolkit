@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Create a Protobuf contract",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Nx contract project name, such as status-api.",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      }
+    },
+    "directory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative project directory, defaulting to contracts/protobuf/<name>."
+    },
+    "tags": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Comma-separated Nx project tags."
+    },
+    "package": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Proto package name, such as api.v1. Defaults to api.v1."
+    },
+    "goPackage": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Go package option, such as example.com/status;statusv1."
+    },
+    "javaPackage": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Java package option, such as com.example.status.v1."
+    }
+  },
+  "required": ["name"]
+}

@@ -247,6 +247,121 @@ it.each(['tarball', 'nx add'])(
         cache: false,
         executor: packageName + ':check-deletions',
       });
+      if (mode === 'tarball') {
+        const generate = (generator: string, ...options: string[]) =>
+          nx([
+            'generate',
+            packageName + ':' + generator,
+            '--no-interactive',
+            ...options,
+          ]);
+        const contract = [
+          '--name=status-api',
+          '--directory=contracts/status api',
+          '--package=corp.status.v1',
+          '--goPackage=example.com/status;statusv1',
+          '--javaPackage=com.example.status.v1',
+        ];
+        await generate('contract', ...contract, '--dry-run');
+        expect(await workspaceDigest(workspace)).toBe(configured);
+        await generate('contract', ...contract);
+        const scaffold = await workspaceDigest(workspace);
+        await generate('contract', ...contract);
+        expect(await workspaceDigest(workspace)).toBe(scaffold);
+        await expect(
+          generate('contract', '--name=status-api', '--directory=elsewhere'),
+        ).rejects.toThrow(/already exists/);
+        await expect(
+          generate(
+            'contract',
+            '--name=another',
+            '--directory=contracts/status api',
+          ),
+        ).rejects.toThrow(/already contains project/);
+        expect(await workspaceDigest(workspace)).toBe(scaffold);
+        const status = join(workspace, 'contracts', 'status api');
+        const buf = (...args: string[]) =>
+          run(
+            process.execPath,
+            [join(workspace, 'node_modules/@bufbuild/buf/bin/buf'), ...args],
+            status,
+          );
+        await buf('lint');
+        await buf('format', '--diff', '--exit-code');
+        await buf('build');
+
+        const native = join(fixture, 'proto');
+        await mkdir(native);
+        const config = 'version: v2\nmodules:\n  - path: proto\n';
+        await writeFile(join(fixture, 'buf.yaml'), config);
+        const projectFile = join(fixture, 'project.json');
+        const originalProject = {
+          name: 'fixture',
+          tags: ['team:platform'],
+          targets: { existing: { command: 'echo hello' } },
+          metadata: { owner: 'platform' },
+        };
+        await writeFile(projectFile, JSON.stringify(originalProject));
+        const sourceFile = join(native, 'types.proto');
+        await writeFile(
+          sourceFile,
+          'syntax = "proto3"; import "missing.proto";',
+        );
+        const broken = await workspaceDigest(workspace);
+        await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+          /imported file does not exist/,
+        );
+        expect(await workspaceDigest(workspace)).toBe(broken);
+        await writeFile(sourceFile, 'syntax = "proto2"; message Legacy {}');
+        await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+          /Only proto3/,
+        );
+        expect(JSON.parse(await readFile(projectFile, 'utf8'))).toEqual(
+          originalProject,
+        );
+        const proto = 'syntax = "proto3"; package acme.v1; message Status {}';
+        await writeFile(sourceFile, proto);
+        await generate('adopt', '--project=fixture');
+        expect(JSON.parse(await readFile(projectFile, 'utf8'))).toEqual({
+          ...originalProject,
+          metadata: {
+            ...originalProject.metadata,
+            protobuf: { config: 'buf.yaml' },
+          },
+        });
+        expect(await readFile(sourceFile, 'utf8')).toBe(proto);
+        expect(await readFile(join(fixture, 'buf.yaml'), 'utf8')).toBe(config);
+        const adopted = await workspaceDigest(workspace);
+        await generate('adopt', '--project=fixture');
+        expect(await workspaceDigest(workspace)).toBe(adopted);
+
+        const nativePackage = join(workspace, 'native-package');
+        await mkdir(nativePackage);
+        await writeFile(join(nativePackage, 'buf.yaml'), 'version: v2\n');
+        await writeFile(join(nativePackage, 'types.proto'), proto);
+        const packageFile = join(nativePackage, 'package.json');
+        const packageConfig = {
+          name: 'native-package',
+          private: true,
+          nx: { tags: ['team:platform'], targets: originalProject.targets },
+        };
+        await writeFile(packageFile, JSON.stringify(packageConfig));
+        await generate(
+          'adopt',
+          '--name=native-package',
+          '--directory=native-package',
+        );
+        await expect(
+          access(join(nativePackage, 'project.json')),
+        ).rejects.toThrow();
+        expect(JSON.parse(await readFile(packageFile, 'utf8'))).toEqual({
+          ...packageConfig,
+          nx: {
+            ...packageConfig.nx,
+            metadata: { protobuf: { config: 'buf.yaml' } },
+          },
+        });
+      }
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toContain('fixture');
     } finally {

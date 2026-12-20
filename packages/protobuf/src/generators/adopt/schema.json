@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Adopt a Protobuf contract",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Name of an existing Nx project. Use alone."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Nx project name when selecting a Buf workspace by directory."
+    },
+    "directory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative directory containing buf.yaml."
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["project"]
+    },
+    {
+      "required": ["name", "directory"]
+    }
+  ]
+}
