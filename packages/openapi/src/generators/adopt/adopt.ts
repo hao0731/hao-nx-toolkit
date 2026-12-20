@@ -18,6 +18,7 @@ import {
   resolveWorkspacePath,
 } from '../../config';
 import { readOpenApiPluginOptions } from '../../devkit';
+import { validateContractBundle } from '../preflight';
 import type { AdoptGeneratorSchema } from './schema';
 
 function checkPath(tree: Tree, path: string) {
@@ -182,6 +183,15 @@ export default async function adoptGenerator(
     ...config.metadata,
     openapi: { ...authored, entry, redoclyConfig },
   };
+  validateContractBundle(
+    tree,
+    nxOptions,
+    projects,
+    graph,
+    name,
+    { root, targets: existing?.targets ?? config.targets, metadata },
+    [file],
+  );
   if (!existing && !tree.isFile(file)) {
     addProjectConfiguration(tree, name, {
       root,

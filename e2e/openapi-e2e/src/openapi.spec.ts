@@ -580,6 +580,124 @@ it(
 );
 
 it(
+  'rejects conflicting contract and adopt inputs before writing and leaves the graph usable',
+  async () => {
+    const config = readFileSync(join(workspace, 'nx.json'));
+    const root = 'contracts/openapi/preflight-api';
+    const file = `${root}/openapi.yaml`;
+    const safeRoot = 'contracts/preflight-safe';
+    async function generate(command: string, ...options: string[]) {
+      return run(workspace, runtime, process.execPath, [
+        nx,
+        'generate',
+        `${core}:${command}`,
+        '--name=preflight-api',
+        '--no-interactive',
+        ...options,
+      ]);
+    }
+    try {
+      const existing = read<Record<string, unknown>>(workspace, 'nx.json');
+      json(workspace, 'nx.json', {
+        ...existing,
+        plugins: [
+          {
+            plugin: core,
+            options: { bundleDirectory: 'contracts/openapi' },
+          },
+        ],
+      });
+      const before = await nxSuccess('show', 'projects', '--json');
+      const scaffold = await generate('contract');
+      expect(scaffold.code, scaffold.message).toBe(1);
+      expect(scaffold.message).toMatch(
+        /preflight-api:bundle.*contracts\/openapi\/preflight-api\/openapi.yaml.*bundleDirectory/,
+      );
+      expect(existsSync(join(workspace, root))).toBe(false);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+
+      write(workspace, file, JSON.stringify(spec));
+      const contents = readFileSync(join(workspace, file));
+      const adopt = await generate(
+        'adopt',
+        `--directory=${root}`,
+        '--entry=openapi.yaml',
+      );
+      expect(adopt.code, adopt.message).toBe(1);
+      expect(adopt.message).toMatch(
+        /preflight-api:bundle.*contracts\/openapi\/preflight-api\/openapi.yaml.*bundleDirectory/,
+      );
+      expect(readFileSync(join(workspace, file))).toEqual(contents);
+      expect(existsSync(join(workspace, root, 'project.json'))).toBe(false);
+      expect(existsSync(join(workspace, root, 'redocly.yaml'))).toBe(false);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+
+      // A different project root keeps the source separate from its bundle.
+      const valid = await generate('contract', `--directory=${safeRoot}`);
+      expect(valid.code, valid.message).toBe(0);
+      expect(
+        JSON.parse(await nxSuccess('show', 'projects', '--json')),
+      ).toContain('preflight-api');
+    } finally {
+      rmSync(join(workspace, safeRoot), { recursive: true, force: true });
+      write(workspace, 'nx.json', config);
+      rmSync(join(workspace, root), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'rejects a new bundle over a local fragment used by an existing contract',
+  async () => {
+    const config = readFileSync(join(workspace, 'nx.json'));
+    const specification = readFileSync(join(workspace, entry));
+    const conflict = `${contract}/cross-contract/openapi.yaml`;
+    const fragment = 'type: string\n';
+    const root = 'contracts/preflight-cross';
+    try {
+      const existing = read<Record<string, unknown>>(workspace, 'nx.json');
+      json(workspace, 'nx.json', {
+        ...existing,
+        plugins: [{ plugin: core, options: { bundleDirectory: contract } }],
+      });
+      write(workspace, conflict, fragment);
+      json(workspace, entry, {
+        ...spec,
+        components: {
+          schemas: { Token: { $ref: './cross-contract/openapi.yaml' } },
+        },
+      });
+      const before = await nxSuccess('show', 'projects', '--json');
+      const result = await run(workspace, runtime, process.execPath, [
+        nx,
+        'generate',
+        `${core}:contract`,
+        '--name=cross-contract',
+        `--directory=${root}`,
+        '--no-interactive',
+      ]);
+      expect(result.code, result.message).toBe(1);
+      expect(result.message).toMatch(
+        /cross-contract:bundle.*auth API\/cross-contract\/openapi.yaml.*bundleDirectory/,
+      );
+      expect(readFileSync(join(workspace, conflict), 'utf8')).toBe(fragment);
+      expect(existsSync(join(workspace, root))).toBe(false);
+      expect(await nxSuccess('show', 'projects', '--json')).toBe(before);
+    } finally {
+      write(workspace, 'nx.json', config);
+      write(workspace, entry, specification);
+      rmSync(join(workspace, contract, 'cross-contract'), {
+        recursive: true,
+        force: true,
+      });
+      rmSync(join(workspace, root), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'detects deletion independently and tracks preserved identity across a move and explicit rename',
   async () => {
     const check = 'openapi-governance:check-deletions';

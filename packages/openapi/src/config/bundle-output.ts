@@ -1,5 +1,5 @@
 import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { minimatch } from 'minimatch';
 import { resolveOpenApiContract } from '../devkit';
@@ -49,18 +49,22 @@ export function bundleLocations(
     dependencies: {},
   };
   const bundles: BundleLocation[] = [];
+  const workspaceExists = existsSync(workspaceRoot);
   for (const name of Object.keys(graph.nodes)) {
     const {
       bundle: { target, output },
     } = resolveOpenApiContract(graph, name);
     const task = `${name}:${target}`;
+    // An Nx generator can receive a workspace tree with a virtual root.
     const path = canonicalLocation(
-      resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`),
+      workspaceExists
+        ? resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`)
+        : join(workspaceRoot, output),
     );
     const other = bundles.find((bundle) => pathsOverlap(bundle.path, path));
     if (other) {
       throw new Error(
-        `${other.task} bundle output "${other.output}" overlaps the bundle output for "${task}". Choose separate output paths.`,
+        `${other.task} bundle output "${other.output}" overlaps the bundle output for "${task}". Choose a separate bundleDirectory in nx.json or adjust the target output.`,
       );
     }
     bundles.push({ task, output, path });
@@ -78,7 +82,7 @@ export function rejectBundleSourceOverlap(
   const collision = bundles.find(({ path }) => pathsOverlap(path, location));
   if (collision) {
     throw new Error(
-      `${collision.task} bundle output "${collision.output}" overlaps the ${label} OpenAPI input "${file}". Choose a separate bundle output path.`,
+      `${collision.task} bundle output "${collision.output}" overlaps the ${label} OpenAPI input "${file}". Choose a separate bundleDirectory in nx.json or relocate the input.`,
     );
   }
 }
@@ -91,7 +95,7 @@ export function rejectDeclaredBundleInputOverlap(
   source: string,
 ): void {
   if (!additional.length) return;
-  const canonicalRoot = realpathSync(workspaceRoot);
+  const canonicalRoot = canonicalLocation(workspaceRoot);
   for (const fileset of additionalInputFilesets(additional, source)) {
     const workspacePattern = fileset.startsWith('{projectRoot}/')
       ? posix.join(projectRoot, fileset.slice('{projectRoot}/'.length))
@@ -104,7 +108,7 @@ export function rejectDeclaredBundleInputOverlap(
         .join('/');
       if (matches(bundle.output) || matches(canonicalOutput)) {
         throw new Error(
-          `${bundle.task} bundle output "${bundle.output}" overlaps ${source} metadata.openapi.additionalInputs fileset "${fileset}". Choose a separate bundle output path.`,
+          `${bundle.task} bundle output "${bundle.output}" overlaps ${source} metadata.openapi.additionalInputs fileset "${fileset}". Choose a separate bundleDirectory in nx.json or relocate the input.`,
         );
       }
     }

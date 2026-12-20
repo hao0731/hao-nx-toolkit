@@ -44,9 +44,9 @@ function list(value: unknown): string[] {
   );
 }
 
-function readYaml(path: string, file: string): unknown {
+function readYaml(read: () => string, file: string): unknown {
   try {
-    return parse(readFileSync(path, 'utf8'), { merge: true });
+    return parse(read(), { merge: true });
   } catch (cause) {
     throw new Error(
       `${file}: Cannot read OpenAPI source. Fix the YAML or JSON syntax.`,
@@ -95,6 +95,11 @@ export function visitContractSources(
   openapi: ResolvedOpenApiContractMetadata,
   checkFile: (file: string, source: string, kind: string) => string,
   isExternalPlugin: (plugin: string) => boolean,
+  fileSystem = {
+    read: (_file: string, path: string) => readFileSync(path, 'utf8'),
+    exists: (file: string, source: string) =>
+      existsSync(resolveWorkspacePath(workspaceRoot, file, source)),
+  },
 ): void {
   const specFiles = new Set<string>();
   const configFiles = new Set<string>();
@@ -105,7 +110,7 @@ export function visitContractSources(
     if (specFiles.has(file)) return;
     const path = checkFile(file, source, 'entry or referenced specification');
     specFiles.add(file);
-    const document = readYaml(path, file);
+    const document = readYaml(() => fileSystem.read(file, path), file);
     for (const reference of references(document)) {
       if (!reference.startsWith('#')) {
         checkSpec(referencePath(file, reference), file);
@@ -117,9 +122,9 @@ export function visitContractSources(
     if (configFiles.has(file)) return;
     const path = checkFile(file, source, 'Redocly config');
     configFiles.add(file);
-    const config = object(readYaml(path, file));
+    const config = object(readYaml(() => fileSystem.read(file, path), file));
     const ignore = referencePath(file, '.redocly.lint-ignore.yaml');
-    if (existsSync(resolveWorkspacePath(workspaceRoot, ignore, file))) {
+    if (fileSystem.exists(ignore, file)) {
       checkFile(ignore, file, 'Redocly lint ignore');
     }
     for (const reference of references(config)) {
@@ -129,20 +134,14 @@ export function visitContractSources(
     }
     const plugins = list(config.plugins);
     const automatic = implicitPlugins.find((candidate) =>
-      existsSync(
-        resolveWorkspacePath(
-          workspaceRoot,
-          referencePath(file, candidate),
-          file,
-        ),
-      ),
+      fileSystem.exists(referencePath(file, candidate), file),
     );
     if (automatic) plugins.push(automatic);
     for (const plugin of plugins) {
       const target = referencePath(file, plugin);
       if (
         !plugin.startsWith('.') &&
-        !existsSync(resolveWorkspacePath(workspaceRoot, target, file)) &&
+        !fileSystem.exists(target, file) &&
         isExternalPlugin(plugin)
       )
         continue;

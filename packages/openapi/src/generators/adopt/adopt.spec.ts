@@ -117,3 +117,29 @@ it('refuses to adopt outside the project or replace an already adopted entry', a
   );
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('preserves a referenced specification that would overlap the adopted bundle', async () => {
+  const tree = fixture();
+  const directory = 'services/auth-api';
+  const fragment = `${directory}/openapi.yaml`;
+  writeJson(tree, 'nx.json', {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/openapi',
+        options: { bundleDirectory: 'services', bundleTargetName: 'assemble' },
+      },
+    ],
+  });
+  tree.write(
+    `${directory}/${entry}`,
+    specification +
+      'components: { schemas: { Token: { $ref: "./openapi.yaml" } } }\n',
+  );
+  tree.write(fragment, 'type: string\n');
+  const before = tree.listChanges();
+
+  await expect(adopt(tree, { ...opts, directory })).rejects.toThrow(
+    /auth-api:assemble.*services\/auth-api\/openapi.yaml.*bundleDirectory/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

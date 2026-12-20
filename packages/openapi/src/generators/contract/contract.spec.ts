@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readProjectConfiguration } from '@nx/devkit';
+import { readProjectConfiguration, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -39,6 +39,24 @@ describe('OpenAPI contract generator', () => {
       'redocly.yaml',
     ]);
   });
+  it('refuses to scaffold an entry at the configured bundle output', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        {
+          plugin: '@hao-nx-toolkit/openapi',
+          options: { bundleDirectory: 'contracts/openapi' },
+        },
+      ],
+    });
+    const before = tree.listChanges();
+
+    await expect(contractGenerator(tree, { name: 'auth-api' })).rejects.toThrow(
+      /auth-api:bundle.*contracts\/openapi\/auth-api\/openapi.yaml.*bundleDirectory/,
+    );
+    expect(tree.listChanges()).toEqual(before);
+  });
+
   it('defaults to a modular contract with local path, parameter, response, and schema documents', async () => {
     const tree = createTreeWithEmptyWorkspace();
     await contractGenerator(tree, { name: 'auth-api' });

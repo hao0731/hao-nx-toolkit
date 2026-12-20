@@ -1,9 +1,20 @@
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
-import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  createProjectGraphAsync,
+  getProjects,
+  readNxJson,
+  type Tree,
+} from '@nx/devkit';
 import { stringify } from 'yaml';
-import { normalizeRelativePath, resolveWorkspacePath } from '../../config';
+import {
+  normalizeRelativePath,
+  parseOpenApiPluginOptions,
+  resolveWorkspacePath,
+} from '../../config';
 import { readChoice, readString } from '../../config/values';
+import { validateContractBundle } from '../preflight';
 import type { ContractGeneratorSchema } from './schema';
 
 function createDocuments(
@@ -214,12 +225,39 @@ export default async function contractGenerator(
     }
   }
 
-  addProjectConfiguration(tree, name, {
+  const registration = readNxJson(tree)?.plugins?.find(
+    (plugin) =>
+      (typeof plugin === 'string' ? plugin : plugin.plugin) ===
+      '@hao-nx-toolkit/openapi',
+  );
+  const graph =
+    registration && existsSync(tree.root)
+      ? await createProjectGraphAsync()
+      : undefined;
+  if (graph) {
+    for (const [key, node] of Object.entries(graph.nodes)) {
+      projects.set(key, node.data);
+    }
+  }
+  const project = {
     root,
-    projectType: 'library',
+    projectType: 'library' as const,
     tags,
     metadata: { openapi: { entry, redoclyConfig } },
-  });
+  };
+  validateContractBundle(
+    tree,
+    parseOpenApiPluginOptions(
+      typeof registration === 'object' ? registration.options : undefined,
+    ),
+    projects,
+    graph,
+    name,
+    project,
+    [...files.keys(), `${root}/project.json`],
+    true,
+  );
+  addProjectConfiguration(tree, name, project);
 
   for (const [file, content] of files) {
     tree.write(file, content);
