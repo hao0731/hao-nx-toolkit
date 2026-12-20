@@ -156,6 +156,46 @@ it('accepts description edits, a new independent channel and optional fields in 
   expect(compare(before, after)).toEqual([]);
 });
 
+it.each(['orders', 'alias'])(
+  'requires review of another operation publishing on an existing address via %s',
+  (channel) => {
+    const before = source('send');
+    const cancelled = { name: 'OrderCancelled', payload: { type: 'integer' } };
+    Object.assign(before.channels.orders.messages, { cancelled });
+    const after = structuredClone(before);
+    if (channel === 'alias') {
+      Object.assign(after.channels, {
+        alias: { address: 'orders', messages: { cancelled } },
+      });
+    }
+    Object.assign(after.operations, {
+      publishCancellation: {
+        action: 'send',
+        channel: { $ref: '#/channels/' + channel },
+        messages: [{ $ref: '#/channels/' + channel + '/messages/cancelled' }],
+      },
+    });
+    expect(compare(before, after)).toContainEqual(
+      expect.objectContaining({
+        severity: 'review-required',
+        location: '/operations/publishCancellation',
+      }),
+    );
+    Object.assign(after.channels, {
+      independent: { address: 'independent', messages: { cancelled } },
+    });
+    Reflect.deleteProperty(after.channels, 'alias');
+    Object.assign(after.operations, {
+      publishCancellation: {
+        action: 'send',
+        channel: { $ref: '#/channels/independent' },
+        messages: [{ $ref: '#/channels/independent/messages/cancelled' }],
+      },
+    });
+    expect(compare(before, after)).toEqual([]);
+  },
+);
+
 it('accepts aliases reorganized into local references', () => {
   const before = source('send');
   const after = structuredClone(before);

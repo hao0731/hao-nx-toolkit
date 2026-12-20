@@ -314,7 +314,7 @@ async function withRegistry(
 
 async function verifyContracts(
   workspace: string,
-  nx: (args: string[]) => PromiseLike<unknown>,
+  nx: (args: string[]) => PromiseLike<{ stdout: string }>,
   local: NodeJS.Require,
 ): Promise<void> {
   const generate = (generator: string, ...args: string[]) =>
@@ -403,11 +403,11 @@ async function verifyContracts(
   const manifest = {
     name: 'legacy-events',
     private: true,
-    scripts: { test: 'echo retained' },
+    scripts: { test: 'echo retained', lint: 'echo package-lint-retained' },
     nx: {
       tags: ['scope:shared', 'role:production'],
       metadata: { owner: 'shipping' },
-      targets: { verify: { command: 'echo retained' } },
+      targets: { verify: { command: 'echo retained' }, lint: { cache: true } },
     },
   };
   await writeFile(join(legacy, 'package.json'), JSON.stringify(manifest));
@@ -445,6 +445,14 @@ async function verifyContracts(
   );
 
   const adopt = ['--project=legacy-events', '--entry=events.yaml'];
+  await expect(generate('adopt', ...adopt)).rejects.toThrow(
+    /target "lint" collides with a package script/,
+  );
+  expect(await readFile(packageConf, 'utf8')).toBe(JSON.stringify(manifest));
+  const renamedLint = JSON.parse(nxConfigBytes);
+  renamedLint.plugins[0].options = { lintTargetName: 'event-lint' };
+  await writeFile(nxConfigPath, JSON.stringify(renamedLint));
+
   await generate('adopt', ...adopt, '--dry-run');
   expect(
     JSON.parse(await readFile(join(legacy, 'package.json'), 'utf8')),
@@ -467,6 +475,9 @@ async function verifyContracts(
   );
   await generate('adopt', ...adopt);
   expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
+  expect(
+    (await nx(['run', 'legacy-events:lint', '--output-style=static'])).stdout,
+  ).toContain('package-lint-retained');
 
   await writeFile(entry, valid.replace('action: send', 'action: publish'));
   await expect(generate('adopt', ...adopt)).rejects.toMatchObject({
@@ -483,6 +494,12 @@ async function verifyContracts(
     stderr: expect.stringContaining('path is in use'),
   });
   expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
+  // The later fixture tests expect the default target names.
+  const restored = JSON.parse(configured);
+  delete restored.scripts.lint;
+  delete restored.nx.targets.lint;
+  await writeFile(packageConf, JSON.stringify(restored));
+  await writeFile(nxConfigPath, nxConfigBytes);
 }
 
 async function verifyExecutors(
@@ -1671,5 +1688,57 @@ async function verifyCompatibility(
     }
   } finally {
     await rm(shallow, { recursive: true, force: true });
+  }
+
+  const parent = 'shared/policy-parent.yaml';
+  const grandparent = 'shared/policy-grandparent.yaml';
+  config.metadata.asyncapi.ruleset = '.spectral.yaml';
+  await writeFile(projectFile, JSON.stringify({ ...config, name: project }));
+  await writeFile(
+    join(workspace, historicalRoot, '.spectral.yaml'),
+    'extends: "../../../shared/policy-parent.yaml"\n',
+  );
+  await writeFile(
+    join(workspace, parent),
+    'extends: "./policy-grandparent.yaml"\n',
+  );
+  const rule = (severity: 'error' | 'off') =>
+    JSON.stringify({
+      rules: {
+        'policy-title': {
+          severity,
+          given: '$.info.title',
+          then: { function: 'truthy' },
+        },
+      },
+    });
+  await git(['add', '-A', historicalRoot, parent, payload]);
+  await commit('Ruleset with a missing historical extension');
+  const missingParent = (await git(['rev-parse', 'HEAD'])).stdout;
+  await writeFile(join(workspace, grandparent), rule('error'));
+  await git(['add', grandparent]);
+  await commit('Complete lint policy');
+  const lintBaseline = (await git(['rev-parse', 'HEAD'])).stdout;
+  const lintPolicyTasks = (ref: string) => [
+    () => compare('--against=' + ref),
+    () =>
+      nx([
+        'run',
+        'asyncapi-governance:check-deletions',
+        '--against=' + ref,
+        '--output-style=static',
+      ]),
+  ];
+  for (const run of lintPolicyTasks(lintBaseline)) {
+    expect((await run()).stdout).toContain('pass');
+  }
+  await writeFile(join(workspace, grandparent), rule('off'));
+  for (const run of lintPolicyTasks(lintBaseline)) {
+    await expect(run()).rejects.toThrow('lint-policy-changed');
+  }
+  for (const run of lintPolicyTasks(missingParent)) {
+    await expect(run()).rejects.toThrow(
+      /Missing Spectral ruleset.*policy-grandparent/,
+    );
   }
 }

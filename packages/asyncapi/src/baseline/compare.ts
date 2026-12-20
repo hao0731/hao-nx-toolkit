@@ -473,6 +473,17 @@ export function compareBundles(before: string, after: string): Finding[] {
       ...descriptive,
     ]);
   }
+  for (const [name, operation] of Object.entries(newOperations)) {
+    if (Object.hasOwn(oldOperations, name)) continue;
+    const address = mapping(mapping(operation).channel).address;
+    if (typeof address === 'string' && oldChannels.has(address)) {
+      diff.review(
+        'operation-added-to-existing-channel',
+        pointer('/operations', name),
+        'A new operation uses an existing channel address. Review its compatibility.',
+      );
+    }
+  }
   diff.residual(a('info'), b('info'), '/info', ['version', ...descriptive]);
   diff.residual(
     mapping(

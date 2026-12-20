@@ -62,3 +62,18 @@ it.each(['project.json', 'package.json'])(
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('rejects a package script with an Nx cache override before adoption', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'legacy/package.json', {
+    name: 'legacy',
+    scripts: { lint: 'echo retained' },
+    nx: { targets: { lint: { cache: true } } },
+  });
+  tree.write('legacy/asyncapi.yaml', 'asyncapi: 3.0.0');
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, { project: 'legacy', entry: 'asyncapi.yaml' }),
+  ).rejects.toThrow(/target "lint" collides with a package script/);
+  expect(tree.listChanges()).toEqual(before);
+});

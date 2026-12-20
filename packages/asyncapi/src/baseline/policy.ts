@@ -1,6 +1,8 @@
 import type { ExecutorContext } from '@nx/devkit';
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readWorkspaceFile } from '../config/files';
+import { collectRulesets } from '../config/rulesets';
 import type { Finding } from './compare';
 import { resolveGitBaseline } from './git';
 import {
@@ -9,6 +11,26 @@ import {
   historicalInventory,
   workspaceRegistration,
 } from './inventory';
+
+function lintPolicy(
+  entry: string | undefined,
+  read: Parameters<typeof collectRulesets>[1],
+) {
+  if (!entry) return { complete: true, documents: new Map<string, string>() };
+  const { complete, documents } = collectRulesets(entry, read);
+  // Compare local dependencies relative to the entry so a move with unchanged
+  // rules and references can retain its policy.
+  const directory = posix.dirname(entry);
+  return {
+    complete,
+    documents: new Map(
+      [...documents].map(([path, source]) => [
+        posix.relative(directory, path),
+        source,
+      ]),
+    ),
+  };
+}
 
 export function checkHistory(
   context: ExecutorContext,
@@ -59,19 +81,26 @@ export function checkHistory(
   for (const [name, next] of current) {
     const previous = historical.inventory.get(renamedFrom.get(name) ?? name);
     if (!previous) continue;
-    const oldRules = previous.ruleset ? gitRead(previous.ruleset) : null;
-    const newRules = next.ruleset
-      ? readWorkspaceFile(context.root, next.ruleset)
-      : null;
-    if (
-      oldRules !== newRules ||
-      Boolean(previous.ruleset) !== Boolean(next.ruleset)
-    ) {
+    const oldPolicy = lintPolicy(previous.ruleset, gitRead);
+    const newPolicy = lintPolicy(next.ruleset, (path) =>
+      readWorkspaceFile(context.root, path),
+    );
+    const location = '/projects/' + name + '/ruleset';
+    if (!isDeepStrictEqual(oldPolicy.documents, newPolicy.documents)) {
       findings.push({
         ruleId: 'lint-policy-changed',
         severity: 'review-required',
-        location: '/projects/' + name + '/ruleset',
-        message: 'The AsyncAPI ruleset changed. Review the new lint policy.',
+        location,
+        message:
+          'The AsyncAPI ruleset or a local extension changed. Review the new lint policy.',
+      });
+    } else if (!oldPolicy.complete || !newPolicy.complete) {
+      findings.push({
+        ruleId: 'lint-policy-unverifiable',
+        severity: 'review-required',
+        location,
+        message:
+          'The AsyncAPI ruleset has dependencies that cannot be compared from Git and the workspace. Review the lint policy.',
       });
     }
   }
