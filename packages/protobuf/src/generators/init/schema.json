@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Initialize Protobuf in an Nx workspace",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "skipFormat": {
+      "type": "boolean",
+      "description": "Skip formatting changed files.",
+      "default": false
+    }
+  },
+  "examples": [
+    {
+      "command": "nx generate @hao-nx-toolkit/protobuf:init",
+      "description": "Register the Protobuf plugin."
+    }
+  ]
+}

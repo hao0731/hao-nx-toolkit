@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Nx Protobuf plugin options",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "lintTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "lint",
+      "description": "Name of the inferred lint target."
+    },
+    "bundleTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "bundle",
+      "description": "Name of the inferred bundle target."
+    },
+    "breakingTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "breaking",
+      "description": "Name of the inferred compatibility target."
+    },
+    "bundleDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "default": "dist/contracts/protobuf",
+      "description": "Workspace-relative directory containing one bundle per contract. The normalized path cannot start with ! or contain parentheses."
+    },
+    "codegenTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "codegen",
+      "description": "Name of the codegen target."
+    },
+    "checkGeneratedTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "check-generated",
+      "description": "Name of the check-generated target."
+    },
+    "checkDeletionsTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "check-deletions",
+      "description": "Name of the check-deletions target."
+    },
+    "formatTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "format",
+      "description": "Name of the format target."
+    },
+    "formatCheckTargetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      "default": "format-check",
+      "description": "Name of the format-check target."
+    }
+  }
+}
