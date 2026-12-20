@@ -14,12 +14,18 @@ import { lstatSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { readOpenApiGoPluginOptions } from '../../config/plugin';
 import { readGeneratedProject } from '../../config/project';
+import {
+  readConnections,
+  type ConsumerConnection,
+} from '../../graph/connections';
 import { codegenExecutor } from '../../graph/create-nodes';
+import { literalGlob } from '../../graph/paths';
 import type { ConnectGeneratorSchema } from './schema';
 
 interface GeneratedOutput {
   name: string;
   outputFile: string;
+  outputDirectory: string;
   contract: string;
 }
 
@@ -91,18 +97,61 @@ function editConfiguration(
   };
 }
 
-function withAppend<T>(
+function connectionDependency(generated: string, codegen: string) {
+  return { projects: [generated], target: codegen, params: 'ignore' as const };
+}
+
+function mergeEntry<T>(
   own: T[] | undefined,
   effective: T[] | undefined,
   fallback: (T | string)[],
   addition: T,
-): (T | string)[] | undefined {
-  if (
-    effective?.some((entry) => isDeepStrictEqual(entry, addition)) ||
-    own?.some((entry) => isDeepStrictEqual(entry, addition))
-  )
-    return own;
-  return [...(own ?? (effective === undefined ? fallback : ['...'])), addition];
+  previous: { entry: T; owned: boolean } | undefined,
+  onConflict: () => never,
+): { entries: (T | string)[] | undefined; owned: boolean } {
+  const matches = (entry: T, candidate: T) =>
+    isDeepStrictEqual(entry, candidate);
+  if (previous && !matches(previous.entry, addition)) {
+    const previouslyAuthored =
+      own?.filter((entry) => matches(entry, previous.entry)) ?? [];
+    const previouslyEffective =
+      effective?.filter((entry) => matches(entry, previous.entry)) ?? [];
+    if (
+      previouslyAuthored.length > 1 ||
+      previouslyEffective.length > previouslyAuthored.length ||
+      (!previous.owned && previouslyAuthored.length > 0)
+    )
+      onConflict();
+    if (
+      previouslyAuthored.length === 1 &&
+      !own?.some((entry) => matches(entry, addition)) &&
+      !effective?.some((entry) => matches(entry, addition))
+    ) {
+      return {
+        entries: own?.map((entry) =>
+          matches(entry, previous.entry) ? addition : entry,
+        ),
+        owned: true,
+      };
+    }
+    own = own?.filter((entry) => !matches(entry, previous.entry));
+  }
+  if (own?.some((entry) => matches(entry, addition))) {
+    return {
+      entries: own,
+      owned: Boolean(previous?.owned && matches(previous.entry, addition)),
+    };
+  }
+  if (effective?.some((entry) => matches(entry, addition))) {
+    return { entries: own, owned: false };
+  }
+  return {
+    entries: [
+      ...(own ?? (effective === undefined ? fallback : ['...'])),
+      addition,
+    ],
+    owned: true,
+  };
 }
 
 export default async function connectGenerator(
@@ -120,12 +169,20 @@ export default async function connectGenerator(
       `Project "${generated}" must declare an inferred OpenAPI Go ${codegenTargetName} target. Check its openapi-go.json and the plugin registration.`,
     );
   }
-  const { outputFile, manifest } = readGeneratedProject(tree.root, config.root);
+  const { outputFile, outputDirectory, manifest } = readGeneratedProject(
+    tree.root,
+    config.root,
+  );
   planConnection(
     tree,
     graph,
     consumer,
-    { name: generated, outputFile, contract: manifest.contract },
+    {
+      name: generated,
+      outputFile,
+      outputDirectory,
+      contract: manifest.contract,
+    },
     targets,
   )();
 }
@@ -170,39 +227,119 @@ export function planConnection(
   const { codegenTargetName } = readOpenApiGoPluginOptions(
     readNxJson(tree) ?? {},
   );
-  const dependsOn = {
-    projects: [generated.name],
-    target: codegenTargetName,
-    params: 'ignore' as const,
-  };
-  const outputGlob = generated.outputFile.replace(/[[\]{}*?]/g, '[$&]');
+  const dependsOn = connectionDependency(generated.name, codegenTargetName);
+  const outputGlob = literalGlob(generated.outputFile);
   const input = { dependentTasksOutputFiles: outputGlob };
   const file = editConfiguration(tree, consumer, data);
   const next = { ...file.config };
   const updates: Record<string, TargetConfiguration> = Object.create(null);
+  const connections = [...readConnections(file.config)];
 
   for (const name of targetNames) {
     const own = Object.hasOwn(file.config.targets ?? {}, name)
       ? file.config.targets?.[name]
       : undefined;
     const effective = data.targets?.[name];
-    const dependencies = withAppend(
+    const index = connections.findIndex(
+      (connection) =>
+        connection.target === name && connection.generated === generated.name,
+    );
+    const previous = connections[index];
+    const conflict = (field: string, value: unknown): never => {
+      throw new Error(
+        `Cannot safely reconnect "${consumer}:${name}" to "${generated.name}". Review the old ${field} entry ${JSON.stringify(value)}, remove it if obsolete, then rerun connect.`,
+      );
+    };
+    if (!previous) {
+      const explicitLinks = [
+        ...(own?.dependsOn ?? []),
+        ...(effective?.dependsOn ?? []),
+      ].filter(
+        (entry) =>
+          typeof entry === 'object' &&
+          isDeepStrictEqual(
+            entry,
+            connectionDependency(generated.name, entry.target),
+          ),
+      );
+      for (const entry of explicitLinks) {
+        if (
+          typeof entry !== 'string' &&
+          entry.target !== codegenTargetName &&
+          !Object.hasOwn(
+            graph.nodes[generated.name]?.data.targets ?? {},
+            entry.target,
+          )
+        )
+          conflict('dependsOn', entry);
+      }
+      if (explicitLinks.length) {
+        const prefix = `${literalGlob(generated.outputDirectory)}/`;
+        for (const entry of [
+          ...(own?.inputs ?? []),
+          ...(effective?.inputs ?? []),
+        ]) {
+          if (
+            typeof entry !== 'object' ||
+            !('dependentTasksOutputFiles' in entry)
+          )
+            continue;
+          const path = entry.dependentTasksOutputFiles;
+          if (
+            path !== outputGlob &&
+            path.startsWith(prefix) &&
+            path.endsWith('.go') &&
+            !/[*?]/.test(path)
+          )
+            conflict('inputs', entry);
+        }
+      }
+    }
+    const oldDependency =
+      previous && connectionDependency(generated.name, previous.codegen);
+    const oldInput = previous && { dependentTasksOutputFiles: previous.output };
+    const dependencies = mergeEntry(
       own?.dependsOn,
       effective?.dependsOn,
       ['...'],
       dependsOn,
+      oldDependency && { entry: oldDependency, owned: previous.ownsDependency },
+      () => conflict('dependsOn', oldDependency),
     );
     // An unspecified Nx input list hashes the default inputs of the consumer and its dependencies.
-    const inputs = withAppend(
+    const inputs = mergeEntry(
       own?.inputs,
       effective?.inputs,
       ['default', '^default'],
       input,
+      oldInput && { entry: oldInput, owned: previous.ownsInput },
+      () => conflict('inputs', oldInput),
     );
-    if (dependencies !== own?.dependsOn || inputs !== own?.inputs) {
-      updates[name] = { ...own, dependsOn: dependencies, inputs };
+    if (
+      dependencies.entries !== own?.dependsOn ||
+      inputs.entries !== own?.inputs
+    ) {
+      updates[name] = {
+        ...own,
+        dependsOn: dependencies.entries,
+        inputs: inputs.entries,
+      };
     }
+    const connection: ConsumerConnection = {
+      generated: generated.name,
+      target: name,
+      codegen: codegenTargetName,
+      output: outputGlob,
+      ownsDependency: dependencies.owned,
+      ownsInput: inputs.owned,
+    };
+    if (index === -1) connections.push(connection);
+    else connections[index] = connection;
   }
+  next.metadata = {
+    ...file.config.metadata,
+    openapiGoConnections: connections,
+  };
 
   if (Object.keys(updates).length) {
     next.targets = { ...file.config.targets, ...updates };

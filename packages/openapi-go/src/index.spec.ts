@@ -97,6 +97,34 @@ it('infers a Go generation target from the manifest and custom Core bundle setti
   }
 });
 
+it('treats bracketed generated directories as literal Nx cache outputs', async () => {
+  const root = fixture();
+  try {
+    writeFileSync(
+      join(root, manifest),
+      JSON.stringify({
+        contract: 'auth-api',
+        config: 'oapi-codegen.yaml',
+        outputDirectory: 'nested/generated [Go]',
+        generatedMode: 'ephemeral',
+      }),
+    );
+    writeFileSync(
+      join(root, projectRoot, 'oapi-codegen.yaml'),
+      'package: client\noutput: nested/generated [Go]/client.gen.go\n',
+    );
+    const context = await dependencyContext(root);
+    expect(context.projects.client.targets?.codegen.outputs).toEqual([
+      '{projectRoot}/nested/generated [[]Go[]]/**/*',
+    ]);
+    await expect(createDependencies(undefined, context)).resolves.toHaveLength(
+      1,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('infers an uncached drift check only for committed output and honors renamed targets', async () => {
   const root = fixture('committed');
   try {

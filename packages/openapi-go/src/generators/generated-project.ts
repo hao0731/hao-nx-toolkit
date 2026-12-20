@@ -148,6 +148,7 @@ export async function scaffoldGeneratedProject(
     return planConnection(tree, graph, options.consumer, {
       name,
       outputFile: posix.join(root, native.output),
+      outputDirectory: outputRoot,
       contract: options.contract,
     });
   };

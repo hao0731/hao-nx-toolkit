@@ -118,9 +118,27 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
         type: 'app',
         data: {
           root: 'app',
+          metadata: {
+            openapiGoConnections: [
+              {
+                generated: 'client',
+                target: 'compile',
+                codegen: 'codegen',
+                output: 'generated/out/old.go',
+                ownsDependency: true,
+                ownsInput: true,
+              },
+            ],
+          },
           targets: {
             build: {
               dependsOn: [{ target: 'generate-go', projects: ['client'] }],
+            },
+            compile: {
+              dependsOn: [
+                { target: 'codegen', projects: ['client'], params: 'ignore' },
+              ],
+              inputs: [{ dependentTasksOutputFiles: 'generated/out/old.go' }],
             },
           },
         },
@@ -150,5 +168,8 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
   expect(lines).toContain('oapi-codegen: 2.9.0 (binary, tools/oapi-codegen)');
   expect(vi.mocked(logger.warn).mock.calls.flat().join('\n')).toMatch(
     /consumer configuration.*app:build.*generate-go.*--consumer=app --generated=client --targets=build/,
+  );
+  expect(vi.mocked(logger.warn).mock.calls.flat().join('\n')).toMatch(
+    /consumer configuration.*app:compile.*generate-go.*--consumer=app --generated=client --targets=compile/,
   );
 });

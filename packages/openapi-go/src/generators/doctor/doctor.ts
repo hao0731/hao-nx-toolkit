@@ -18,7 +18,9 @@ import {
 } from '../../config/project';
 import type { CodegenExecutorSchema } from '../../executors/codegen/schema';
 import { codegenExecutor } from '../../graph/create-nodes';
+import { readConnections } from '../../graph/connections';
 import { getCoreDevkit } from '../../graph/load';
+import { literalGlob } from '../../graph/paths';
 import {
   resolveOapiCodegen,
   testedOapiCodegenVersion,
@@ -69,13 +71,21 @@ function reportConsumers(
   codegen: string,
   output: string,
 ) {
-  const outputGlob = output.replace(/[[\]{}*?]/g, '[$&]');
+  const outputGlob = literalGlob(output);
   for (const node of Object.values(graph.nodes)) {
     if (node.name === generated) continue;
     const edge = graph.dependencies[node.name]?.some(
       ({ target }) => target === generated,
     );
+    const connections = readConnections(node.data);
     for (const [target, config] of Object.entries(node.data.targets ?? {})) {
+      const previous = connections.find(
+        (connection) =>
+          connection.generated === generated && connection.target === target,
+      );
+      const stale =
+        previous &&
+        (previous.codegen !== codegen || previous.output !== outputGlob);
       const linked = config.dependsOn?.some((dependency) =>
         typeof dependency === 'string'
           ? dependency === `${generated}:${codegen}` ||
@@ -86,7 +96,11 @@ function reportConsumers(
                 dependency.projects.includes(generated)) ||
               (edge && dependency.dependencies === true)),
       );
-      if (!linked && !(edge && (target === 'build' || target === 'test')))
+      if (
+        !previous &&
+        !linked &&
+        !(edge && (target === 'build' || target === 'test'))
+      )
         continue;
       const input = config.inputs?.some(
         (entry) =>
@@ -94,7 +108,7 @@ function reportConsumers(
           'dependentTasksOutputFiles' in entry &&
           entry.dependentTasksOutputFiles === outputGlob,
       );
-      if (edge && linked && input) {
+      if (!stale && edge && linked && input) {
         logger.info(
           `  Consumer: ${node.name}:${target} → ${generated}:${codegen}`,
         );

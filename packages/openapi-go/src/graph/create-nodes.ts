@@ -1,6 +1,7 @@
 import type { CreateNodesV2, TargetConfiguration } from '@nx/devkit';
 import { posix } from 'node:path';
 import { parseOpenApiGoPluginOptions } from '../config/plugin';
+import { codegenOutputPaths } from './paths';
 import { checkAuthoredTargets } from './target-conflicts';
 import { getCoreDevkit, getGeneratedProjectConfig } from './load';
 
@@ -85,7 +86,11 @@ export const createNodesV2: CreateNodesV2 = [
                     createBundleInput(contract),
                   ),
                   outputs: [
-                    `{projectRoot}/${settings.manifest.outputDirectory}`,
+                    codegenOutputPaths(
+                      root,
+                      settings.manifest.outputDirectory,
+                      settings.outputDirectory,
+                    )[0],
                   ],
                 },
                 ...(committed

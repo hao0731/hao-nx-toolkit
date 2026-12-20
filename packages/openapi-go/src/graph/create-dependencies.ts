@@ -14,6 +14,7 @@ import {
   codegenExecutor,
   codegenInputs,
 } from './create-nodes';
+import { codegenOutputPaths } from './paths';
 import { getCoreDevkit, getGeneratedProjectConfig } from './load';
 
 export const createDependencies: CreateDependencies = async (
@@ -123,8 +124,12 @@ export const createDependencies: CreateDependencies = async (
     const output = codegen.outputs?.[0];
     if (
       codegen.outputs?.length !== 1 ||
-      (output !== `{projectRoot}/${settings.manifest.outputDirectory}` &&
-        output !== `{workspaceRoot}/${settings.outputDirectory}`)
+      !output ||
+      !codegenOutputPaths(
+        project.root,
+        settings.manifest.outputDirectory,
+        settings.outputDirectory,
+      ).includes(output)
     ) {
       throw new Error(
         `${source}:${codegenTargetName} outputs must retain the directory from "${marker}". Remove the outputs override.`,
