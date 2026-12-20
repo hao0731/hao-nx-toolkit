@@ -24,6 +24,16 @@
       "implementation": "./dist/executors/codegen",
       "schema": "./dist/executors/contract.schema.json",
       "description": "Generate source from a Protobuf contract image using local tools."
+    },
+    "breaking": {
+      "implementation": "./dist/executors/breaking",
+      "schema": "./dist/executors/breaking.schema.json",
+      "description": "Compare a Protobuf image against a trusted compatibility baseline."
+    },
+    "check-deletions": {
+      "implementation": "./dist/executors/check-deletions",
+      "schema": "./dist/executors/check-deletions.schema.json",
+      "description": "Reject disappearing Protobuf contracts and compare explicitly renamed contracts."
     }
   }
 }

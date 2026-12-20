@@ -31,7 +31,11 @@ it('infers lint and a renamed image task only on the registered contract', async
     );
     const entries = await createNodesV2[1](
       ['contracts/api/project.json', 'legacy/project.json'],
-      { lintTargetName: 'proto-lint', bundleTargetName: 'proto-image' },
+      {
+        lintTargetName: 'proto-lint',
+        bundleTargetName: 'proto-image',
+        breakingTargetName: 'compatible',
+      },
       { workspaceRoot, nxJsonConfiguration: {} },
     );
     expect(entries.map(([file]) => file)).toEqual([
@@ -45,6 +49,11 @@ it('infers lint and a renamed image task only on the registered contract', async
         outputs: ['{workspaceRoot}/dist/contracts/protobuf/api/schema.binpb'],
       },
       format: { cache: false },
+      compatible: {
+        executor: '@hao-nx-toolkit/protobuf:breaking',
+        cache: false,
+        dependsOn: ['proto-image'],
+      },
     });
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });

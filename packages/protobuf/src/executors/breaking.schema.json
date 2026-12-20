@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "against": {
+      "type": "string",
+      "description": "Git ref or commit for comparison. Defaults to origin/main."
+    },
+    "baselineFile": {
+      "type": "string",
+      "description": "Workspace-relative binary Buf image."
+    },
+    "baselineEntry": {
+      "type": "string",
+      "description": "Historical workspace path for the selected project."
+    },
+    "onMissingBaseline": {
+      "type": "string",
+      "enum": ["fail", "skip-new"],
+      "default": "fail"
+    },
+    "renames": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Mapping from historical to current contract names."
+    },
+    "format": {
+      "type": "string",
+      "enum": ["text", "json"],
+      "default": "text"
+    },
+    "reportFile": {
+      "type": "string",
+      "description": "Workspace-relative JSON report path. Supports {protocol} and {projectName}."
+    }
+  },
+  "additionalProperties": false
+}

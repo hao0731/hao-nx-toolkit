@@ -8,6 +8,7 @@ import {
   readFile,
   readdir,
   readlink,
+  rename,
   realpath,
   rm,
   writeFile,
@@ -439,6 +440,270 @@ message Detail { string value = 1; }
           'dist/proto images/status-api/schema.binpb',
         );
         const originalImage = await readFile(image);
+        const baselineFile = 'reference.binpb';
+        await writeFile(join(workspace, baselineFile), originalImage);
+        const breaking = (...options: string[]) =>
+          nx([
+            'run',
+            'status-api:breaking',
+            '--output-style=static',
+            ...options,
+          ]);
+        await breaking(
+          '--baselineFile=' + baselineFile,
+          '--format=json',
+          '--reportFile=compatibility.json',
+        );
+        expect(
+          JSON.parse(
+            await readFile(join(workspace, 'compatibility.json'), 'utf8'),
+          ),
+        ).toMatchObject({
+          protocol: 'protobuf',
+          project: 'status-api',
+          status: 'pass',
+        });
+        // Compare a committed contract against the same image and current changes.
+        const git = (...args: string[]) => run('git', args);
+        await generate('contract', '--name=retired-api');
+        const retired = join(
+          workspace,
+          'contracts/protobuf/retired-api/project.json',
+        );
+        const retiredConfig = await readFile(retired, 'utf8');
+        await git('init', '-q');
+        await git('add', '-f', '--', 'nx.json', 'contracts');
+        await git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'Baseline',
+        );
+        const { stdout: baselineSha } = await git('rev-parse', 'HEAD');
+        const { stdout: beforeIndex } = await git('write-tree');
+        await breaking('--against=' + baselineSha);
+        const incompatible = importing.replace('string status', 'int32 status');
+        await writeFile(source, incompatible);
+        for (const option of [
+          '--baselineFile=' + baselineFile,
+          '--against=' + baselineSha,
+        ]) {
+          await expect(breaking(option)).rejects.toThrow(/FIELD_SAME_TYPE/);
+        }
+        await writeFile(source, importing);
+        await writeFile(
+          importFile,
+          detail.replace('string value', 'int32 value'),
+        );
+        const importedReport = 'historical-import.json';
+        await expect(
+          breaking(
+            '--against=' + baselineSha,
+            '--format=json',
+            '--reportFile=' + importedReport,
+          ),
+        ).rejects.toThrow(/FIELD_SAME_TYPE/);
+        expect(
+          JSON.parse(await readFile(join(workspace, importedReport), 'utf8')),
+        ).toMatchObject({
+          baseline: baselineSha,
+          status: 'breaking',
+          findings: expect.arrayContaining([
+            expect.objectContaining({
+              ruleId: 'FIELD_SAME_TYPE',
+              location: expect.stringMatching(/detail\.proto:/),
+            }),
+          ]),
+        });
+        await writeFile(importFile, detail);
+        expect((await git('write-tree')).stdout).toBe(beforeIndex);
+        expect((await git('rev-parse', 'HEAD')).stdout).toBe(baselineSha);
+        await writeFile(source, importing);
+        const governanceTask = (...options: string[]) =>
+          nx([
+            'run',
+            'protobuf-governance:check-deletions',
+            '--output-style=static',
+            '--against=' + baselineSha,
+            ...options,
+          ]);
+        await governanceTask();
+        const retiredProject = JSON.parse(retiredConfig);
+        await writeFile(
+          retired,
+          JSON.stringify({ ...retiredProject, metadata: {} }),
+        );
+        await expect(governanceTask()).rejects.toThrow(
+          /PROTOBUF_CONTRACT_REMOVED/,
+        );
+        await writeFile(retired, retiredConfig);
+        const compareGit = () => breaking('--against=' + baselineSha);
+        await writeFile(
+          source,
+          importing.replace(
+            'string status = 1;',
+            'string status = 1; optional string hint = 2;',
+          ),
+        );
+        await compareGit();
+        // Keep the service valid while removing the historical RPC.
+        await writeFile(source, importing.replaceAll('GetStatus', 'Lookup'));
+        await expect(compareGit()).rejects.toThrow(/RPC_NO_DELETE/);
+        await writeFile(source, importing);
+        await expect(
+          breaking('--against=unreachable-baseline-ref'),
+        ).rejects.toThrow(/git fetch/);
+        await writeFile(join(workspace, 'bad.binpb'), 'damaged image');
+        await expect(breaking('--baselineFile=bad.binpb')).rejects.toThrow(
+          /replace the baselineFile/,
+        );
+        await expect(
+          breaking(
+            '--baselineFile=' + baselineFile,
+            '--against=' + baselineSha,
+          ),
+        ).rejects.toThrow(/Use baselineFile alone/);
+
+        // Move a ref to an earlier comparison's incompatible input and restore the worktree.
+        await git('branch', 'comparison', baselineSha);
+        await breaking('--against=comparison');
+        await writeFile(source, incompatible);
+        await git('add', '--', 'contracts/status api');
+        await git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'Changed field type',
+        );
+        const { stdout: changedSha } = await git('rev-parse', 'HEAD');
+        await git('branch', '-f', 'comparison', changedSha);
+        await writeFile(source, importing);
+        await expect(breaking('--against=comparison')).rejects.toThrow(
+          /FIELD_SAME_TYPE/,
+        );
+
+        const policyFile = join(status, 'buf.yaml');
+        const originalPolicy = await readFile(policyFile, 'utf8');
+        await writeFile(policyFile, originalPolicy.replace('FILE', 'WIRE'));
+        await expect(compareGit()).rejects.toThrow(/BUF_POLICY_CHANGED/);
+        await writeFile(policyFile, originalPolicy);
+
+        // A metadata removal cannot be disguised as an unrelated addition.
+        await generate('contract', '--name=new-api');
+        const newApi = () =>
+          nx([
+            'run',
+            'new-api:breaking',
+            '--output-style=static',
+            '--against=' + baselineSha,
+            '--onMissingBaseline=skip-new',
+          ]);
+        expect((await newApi()).stdout).toContain('skipped-new');
+        await writeFile(
+          retired,
+          JSON.stringify({ ...retiredProject, metadata: {} }),
+        );
+        await expect(newApi()).rejects.toThrow(
+          /Missing historical contracts: retired-api/,
+        );
+        await writeFile(retired, retiredConfig);
+
+        const shallow = join(workspace, 'shallow.git');
+        await git(
+          'clone',
+          '--quiet',
+          '--bare',
+          '--depth=1',
+          '--no-local',
+          workspace,
+          shallow,
+        );
+        env.GIT_DIR = shallow;
+        try {
+          await expect(compareGit()).rejects.toThrow(/shallow clone/);
+        } finally {
+          delete env.GIT_DIR;
+          await rm(shallow, { recursive: true });
+        }
+        const bufPackage = join(workspace, 'node_modules/@bufbuild/buf');
+        await rename(bufPackage, bufPackage + '-hidden');
+        try {
+          await expect(compareGit()).rejects.toThrow(
+            /Buf 1\.76\.0 is unavailable/,
+          );
+        } finally {
+          await rename(bufPackage + '-hidden', bufPackage);
+        }
+
+        const retiredRoot = dirname(retired);
+        const movedRoot = join(workspace, 'contracts/protobuf/renamed-api');
+        await rename(retiredRoot, movedRoot);
+        const movedManifest = join(movedRoot, 'project.json');
+        const movedProject = { ...retiredProject, name: 'renamed-api' };
+        await writeFile(movedManifest, JSON.stringify(movedProject));
+        await expect(governanceTask()).rejects.toThrow(
+          /PROTOBUF_CONTRACT_REMOVED/,
+        );
+        const renames = { 'retired-api': 'renamed-api' };
+        const governanceFile = join(
+          workspace,
+          'protobuf-governance/project.json',
+        );
+        const priorGovernance = await readFile(governanceFile, 'utf8');
+        governance.targets['check-deletions'].options = { renames };
+        await writeFile(governanceFile, JSON.stringify(governance));
+        await governanceTask();
+        await writeFile(
+          movedManifest,
+          JSON.stringify({
+            ...movedProject,
+            targets: { breaking: { options: { renames } } },
+          }),
+        );
+        await nx([
+          'run',
+          'renamed-api:breaking',
+          '--output-style=static',
+          '--against=' + baselineSha,
+          '--baselineEntry=contracts/protobuf/retired-api',
+        ]);
+        const movedSource = join(movedRoot, 'proto/api/v1/api.proto');
+        const movedProto = await readFile(movedSource, 'utf8');
+        await writeFile(
+          movedSource,
+          movedProto.replace('string status', 'int32 status'),
+        );
+        await expect(governanceTask()).rejects.toThrow(/FIELD_SAME_TYPE/);
+        await writeFile(governanceFile, priorGovernance);
+        await rename(movedRoot, retiredRoot);
+        await writeFile(retired, retiredConfig);
+        await writeFile(
+          join(retiredRoot, 'proto/api/v1/api.proto'),
+          movedProto,
+        );
+
+        // A CLI artifact replaces the workspace's Git baseline source.
+        const baselineConfig = JSON.parse(await readFile(nxJson, 'utf8'));
+        baselineConfig.plugins[0].options.breaking = {
+          against: 'nonexistent-configured-baseline',
+        };
+        await writeFile(nxJson, JSON.stringify(baselineConfig));
+        await expect(breaking()).rejects.toThrow(
+          /nonexistent-configured-baseline/,
+        );
+        await breaking('--baselineFile=' + baselineFile);
+        delete baselineConfig.plugins[0].options.breaking;
+        await writeFile(nxJson, JSON.stringify(baselineConfig));
         const toolDir = join(workspace, 'go-tools');
         await mkdir(toolDir);
         env.GOBIN = toolDir;

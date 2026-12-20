@@ -99,3 +99,26 @@ and arguments. Nx skips the codegen cache for configurations with an unpinned
 executable or local command arguments. Those outputs are recorded with file
 digests. If an output has been edited, the task preserves it and asks you to
 move it outside the generated output before trying again.
+
+## Compatibility and contract inventory
+
+`breaking` uses the current contract's compiled Buf image. It runs the configured bundle target first and performs an uncached comparison.
+
+```sh
+pnpm nx run status-api:breaking --against=origin/main
+pnpm nx run status-api:breaking --baselineFile=artifacts/status-v1.binpb
+pnpm nx run status-api:breaking --against="$NX_BASE" --format=json --reportFile='dist/reports/{protocol}/{projectName}.json'
+```
+
+Git comparison resolves the ref once and compiles tracked historical Protobuf sources under the historical workspace root. Fetch sufficient history before running it. Use a trusted, self-contained `.binpb` image for release comparisons or historical workspaces that depended on remote registry modules. Build the artifact with the corresponding `buf.lock` and retain the historical policy for independent review. Git comparison requires tracked `nx.json`, Protobuf plugin registration, project declarations, and sources. `baselineEntry` can name the registered historical workspace path explicitly.
+
+Enable the independent inventory task with `pnpm nx generate @hao-nx-toolkit/protobuf:init --governance=true`. Run it against the same base before affected tasks:
+
+```sh
+pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE"
+pnpm nx affected -t breaking --against="$NX_BASE"
+```
+
+The inventory task detects deleted projects, removed Protobuf metadata and projects outside the plugin's scope. Set `renames` as an old-to-new name map in the governance target's options and in the renamed contract's breaking options. Each explicit rename still compares contract content. `onMissingBaseline=skip-new` requires a readable historical inventory and no unexplained removals. Changes to Buf breaking settings or module include/exclude lists produce `review-required` for Git and inventory checks. Artifact comparison uses the current policy because the image carries descriptors without the historical policy.
+
+Configure default comparison options in the Protobuf plugin's `options.breaking` or the contract's `metadata.protobuf.breaking`. A CLI `baselineFile` replaces a configured Git source. Supply just one source at each configuration level. The report includes Buf rules and source locations, the baseline commit or artifact identity, and the current revision. Use `--format=json` for a JSON report on stdout and in any requested `reportFile`.

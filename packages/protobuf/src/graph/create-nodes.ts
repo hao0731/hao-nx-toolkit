@@ -192,6 +192,12 @@ export const createNodesV2: CreateNodesV2 = [
             cache: false,
             outputs: [],
           },
+          [options.breakingTargetName]: {
+            executor: plugin + ':breaking',
+            dependsOn: [options.bundleTargetName],
+            cache: false,
+            outputs: [],
+          },
           [options.bundleTargetName]: {
             executor: plugin + ':bundle',
             dependsOn: [options.lintTargetName],
