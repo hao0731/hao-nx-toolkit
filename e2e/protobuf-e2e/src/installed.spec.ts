@@ -1491,13 +1491,21 @@ message Detail { string value = 1; }
         const packageConfig = {
           name: 'native-package',
           private: true,
-          nx: { tags: ['team:platform'], targets: originalProject.targets },
+          scripts: { 'proto-lint': 'echo retained' },
+          nx: {
+            tags: ['team:platform'],
+            targets: {
+              ...originalProject.targets,
+              'proto-lint': { cache: true },
+            },
+          },
         };
+        await writeFile(packageFile, JSON.stringify(packageConfig));
         await writeFile(
-          packageFile,
+          manifest,
           JSON.stringify({
-            ...packageConfig,
-            scripts: { 'proto-lint': 'echo retained' },
+            ...JSON.parse(await readFile(manifest, 'utf8')),
+            workspaces: ['native-package'],
           }),
         );
         const packageConflict = await workspaceDigest(workspace);
@@ -1509,7 +1517,24 @@ message Detail { string value = 1; }
           ),
         ).rejects.toThrow(/rename Protobuf target "proto-lint"/);
         expect(await workspaceDigest(workspace)).toBe(packageConflict);
+
+        await writeFile(
+          packageFile,
+          JSON.stringify({
+            ...packageConfig,
+            nx: {
+              ...packageConfig.nx,
+              metadata: { protobuf: { config: 'buf.yaml' } },
+            },
+          }),
+        );
+        await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+          /rename Protobuf target "proto-lint"/,
+        );
         await writeFile(packageFile, JSON.stringify(packageConfig));
+        const renamedConfig = JSON.parse(await readFile(nxJson, 'utf8'));
+        renamedConfig.plugins[0].options.lintTargetName = 'buf-lint';
+        await writeFile(nxJson, JSON.stringify(renamedConfig));
         await generate(
           'adopt',
           '--name=native-package',
@@ -1525,6 +1550,22 @@ message Detail { string value = 1; }
             metadata: { protobuf: { config: 'buf.yaml' } },
           },
         });
+        const nativeTargets = JSON.parse(
+          (await nx(['show', 'project', 'native-package', '--json'])).stdout,
+        ).targets;
+        expect(nativeTargets['buf-lint'].executor).toBe(
+          '@hao-nx-toolkit/protobuf:lint',
+        );
+        expect(nativeTargets['proto-lint']).toMatchObject({
+          executor: 'nx:run-script',
+          cache: true,
+        });
+        const preserved = await nx([
+          'run',
+          'native-package:proto-lint',
+          '--output-style=static',
+        ]);
+        expect(preserved.stdout).toMatch(/^retained$/m);
       }
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toContain('fixture');

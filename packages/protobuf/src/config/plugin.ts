@@ -109,7 +109,14 @@ export function assertContractTargets(
   const scripts =
     manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
   for (const [name, executor] of Object.entries(targets)) {
-    const existing = [project.targets?.[name], manifest.nx?.targets?.[name]];
+    const packageTarget = manifest.nx?.targets?.[name];
+    const existing = [project.targets?.[name], packageTarget];
+    // Nx keeps the npm script executor when the target only configures caching or other options.
+    const runsScript =
+      scripts.includes(name) &&
+      Object.hasOwn(manifest.scripts ?? {}, name) &&
+      !packageTarget?.executor &&
+      !packageTarget?.command;
     if (
       existing.some(
         (target) =>
@@ -117,9 +124,7 @@ export function assertContractTargets(
           (target?.executor &&
             target.executor !== protobufPlugin + ':' + executor),
       ) ||
-      (scripts.includes(name) &&
-        Object.hasOwn(manifest.scripts ?? {}, name) &&
-        !manifest.nx?.targets?.[name])
+      runsScript
     ) {
       throw new Error(
         `${source}: rename Protobuf target "${name}" with the plugin TargetName option to preserve the existing target.`,

@@ -51,3 +51,18 @@ it.each(['project.json', 'package.json'])(
     expect(tree.listChanges()).toEqual(changes);
   },
 );
+
+it('rejects a package script with a cache-only target before adopting', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/package.json', {
+    name: 'specs',
+    scripts: { lint: 'echo existing' },
+    nx: { targets: { lint: { cache: true } } },
+  });
+  const changes = tree.listChanges();
+  await expect(
+    adopt(tree, { name: 'specs', directory: 'specs' }),
+  ).rejects.toThrow(/rename Protobuf target "lint"/);
+  expect(tree.listChanges()).toEqual(changes);
+});
