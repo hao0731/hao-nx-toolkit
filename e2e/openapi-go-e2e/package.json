@@ -32,5 +32,8 @@
       "role:testing"
     ]
   },
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "execa": "8.0.1"
+  }
 }

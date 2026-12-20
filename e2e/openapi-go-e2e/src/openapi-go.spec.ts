@@ -1,3 +1,4 @@
+import { execa } from 'execa';
 import { execFile } from 'node:child_process';
 import {
   existsSync,
@@ -65,14 +66,14 @@ async function command(
 }
 
 async function pkg(name: 'pnpm' | 'npm', args: string[], cwd = workspace) {
-  if (process.platform !== 'win32') return command(name, args, 0, cwd);
-  const cli =
-    name === 'npm'
-      ? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
-      : process.env.npm_execpath;
-  if (!cli || !existsSync(cli))
-    throw new Error(`Cannot locate the ${name} JavaScript CLI for Windows.`);
-  return command(process.execPath, [cli, ...args], 0, cwd);
+  // Resolve package-manager shims from PATH, including .cmd launchers on Windows.
+  await execa(name, args, {
+    cwd,
+    env,
+    extendEnv: false,
+    timeout,
+    maxBuffer: 8 * 1024 * 1024,
+  });
 }
 
 function runNx(args: string[], code = 0) {

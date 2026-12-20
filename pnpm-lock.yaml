@@ -96,9 +96,17 @@ importers:
 
   e2e/golang-e2e: {}
 
-  e2e/openapi-e2e: {}
+  e2e/openapi-e2e:
+    devDependencies:
+      execa:
+        specifier: 8.0.1
+        version: 8.0.1
 
-  e2e/openapi-go-e2e: {}
+  e2e/openapi-go-e2e:
+    devDependencies:
+      execa:
+        specifier: 8.0.1
+        version: 8.0.1
 
   e2e/openapi-integration-e2e: {}
 

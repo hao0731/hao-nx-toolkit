@@ -1,3 +1,4 @@
+import { execa } from 'execa';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -90,16 +91,14 @@ export async function packageManager(
   name: 'pnpm' | 'npm',
   args: string[],
 ) {
-  if (process.platform !== 'win32') return success(cwd, env, name, args);
-  // Node installed by setup-node ships npm alongside node.exe. pnpm runs the
-  // outer Nx command and exposes its CLI entry through npm_execpath.
-  const cli =
-    name === 'npm'
-      ? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
-      : process.env.npm_execpath;
-  if (!cli || !existsSync(cli))
-    throw new Error(`Cannot locate the ${name} JavaScript CLI for Windows.`);
-  return success(cwd, env, process.execPath, [cli, ...args]);
+  // Resolve package-manager shims from PATH, including .cmd launchers on Windows.
+  await execa(name, args, {
+    cwd,
+    env,
+    extendEnv: false,
+    timeout,
+    maxBuffer: 8 * 1024 * 1024,
+  });
 }
 
 export function findExecutable(name: string, env: NodeJS.ProcessEnv) {
