@@ -50,7 +50,14 @@ export function declaredOutputLocation(
     .replace(/^\{(?:workspaceRoot|projectRoot)\}\//, '')
     .replace(/\/\*\*(?:\/\*)?$/, '');
   try {
-    const path = readNxOutputPath(pattern, 'Nx output');
+    // Other Nx targets may declare ordinary parentheses in literal paths.
+    // Keep escaped tokens intact and leave extglob patterns unrecognized.
+    const literalPattern = /[?*+@!]\(/.test(pattern)
+      ? pattern
+      : pattern.replace(/\[([[\]{}()*?])\]|[()]/g, (token, escaped) =>
+          escaped === undefined ? `[${token}]` : token,
+        );
+    const path = readNxOutputPath(literalPattern, 'Nx output');
     return normalizeRelativePath(
       projectRelative ? posix.join(projectRoot, path) : path,
       'Nx output',

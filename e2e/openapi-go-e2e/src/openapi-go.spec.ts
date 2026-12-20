@@ -507,10 +507,17 @@ it(
   timeout,
 );
 
-it(
-  'protects existing Go outputs when a contract is subsequently created or adopted',
-  async () => {
-    const directory = 'libs/reverse preflight [Go]';
+it.each([
+  { directory: 'libs/reverse preflight [Go]', nested: '', legacy: false },
+  {
+    directory: 'libs/reverse preflight plain',
+    nested: '/out (Go)',
+    legacy: true,
+  },
+])(
+  'protects Go outputs when a contract follows setup %j',
+  async ({ directory, nested, legacy: legacyOutput }) => {
+    const bundleDirectory = directory + nested;
     const owns = 'claimed-client';
     const name = 'generated';
     const generatorRoot = 'contracts/reverse-preflight';
@@ -524,26 +531,41 @@ it(
       ({ plugin }: { plugin: string }) => plugin === core,
     );
     expect(coreRegistration).toBeDefined();
-    coreRegistration.options.bundleDirectory = directory;
+    coreRegistration.options.bundleDirectory = bundleDirectory;
     write('nx.json', JSON.stringify(configuration));
     write(spec, document);
     try {
-      await runNx([
-        'generate',
-        `${adapter}:client`,
-        '--contract=auth-api',
-        `--name=${owns}`,
-        `--directory=${directory}`,
-        `--outputDirectory=${name}`,
-        '--no-interactive',
-      ]);
+      if (legacyOutput) {
+        write(
+          `${directory}/project.json`,
+          JSON.stringify({
+            name: owns,
+            targets: {
+              'generate-go': {
+                command: 'node --version',
+                outputs: [`{projectRoot}${nested}/${name}`],
+              },
+            },
+          }),
+        );
+      } else {
+        await runNx([
+          'generate',
+          `${adapter}:client`,
+          '--contract=auth-api',
+          `--name=${owns}`,
+          `--directory=${directory}`,
+          `--outputDirectory=${(nested ? nested.slice(1) + '/' : '') + name}`,
+          '--no-interactive',
+        ]);
+      }
       const before = JSON.parse(
         (await runNx(['show', 'projects', '--json'])).stdout,
       ).sort();
       expect(before).toContain(owns);
       const generated = snapshot(directory);
       const legacy = snapshot(adoptedRoot);
-      expect(existsSync(join(workspace, directory, name))).toBe(false);
+      expect(existsSync(join(workspace, bundleDirectory, name))).toBe(false);
       for (const [generator, root, flags] of [
         ['contract', generatorRoot, []],
         ['adopt', adoptedRoot, ['--entry=legacy.yaml']],
@@ -559,11 +581,13 @@ it(
           ],
           1,
         );
-        expect(rejected.all).toContain(`${directory}/${name}/openapi.yaml`);
+        expect(rejected.all).toContain(
+          `${bundleDirectory}/${name}/openapi.yaml`,
+        );
         expect(rejected.all).toContain(`${owns}:generate-go`);
         expect(rejected.all).toContain('Choose a separate bundleDirectory');
       }
-      const reservedRoot = `${directory}/${name}/contracts`;
+      const reservedRoot = `${bundleDirectory}/${name}/contracts`;
       const reserved = await runNx(
         [
           'generate',
@@ -576,7 +600,7 @@ it(
       );
       expect(reserved.all).toContain(reservedRoot);
       expect(reserved.all).toContain(`${owns}:generate-go`);
-      expect(existsSync(join(workspace, directory, name))).toBe(false);
+      expect(existsSync(join(workspace, bundleDirectory, name))).toBe(false);
       expect(existsSync(join(workspace, generatorRoot))).toBe(false);
       expect(snapshot(adoptedRoot)).toEqual(legacy);
       expect(snapshot(directory)).toEqual(generated);
@@ -602,6 +626,135 @@ it(
         rmSync(join(workspace, root), { recursive: true, force: true });
       }
     }
+  },
+  timeout,
+);
+
+it.each([
+  {
+    name: 'marked-root',
+    directory: '[generated] {Go,other}',
+    outputDirectory: 'generated [client] {go,other}',
+  },
+  {
+    name: 'marked-output',
+    directory: 'libs/marked-output',
+    outputDirectory: '!generated',
+  },
+])(
+  'restores literal $name outputs and rehashes the consumer after they change',
+  async ({ name, directory, outputDirectory }) => {
+    const generated = `${directory}/${outputDirectory}/client.gen.go`;
+    const consumer = `${name}-consumer`;
+    const consumerRoot = `apps/${consumer}`;
+    const buildOutput = `dist/${consumer}.txt`;
+    write(
+      `${consumerRoot}/project.json`,
+      JSON.stringify({
+        name: consumer,
+        targets: {
+          build: {
+            command: `node ${consumerRoot}/read.cjs`,
+            cache: true,
+            inputs: ['{projectRoot}/read.cjs'],
+            outputs: [`{workspaceRoot}/${buildOutput}`],
+          },
+        },
+      }),
+    );
+    write(
+      `${consumerRoot}/read.cjs`,
+      `const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+` +
+        `mkdirSync('dist', { recursive: true });
+` +
+        `writeFileSync(${JSON.stringify(buildOutput)}, readFileSync(${JSON.stringify(generated)}));
+`,
+    );
+    await runNx([
+      'generate',
+      `${adapter}:client`,
+      '--contract=auth-api',
+      `--name=${name}`,
+      `--directory=${directory}`,
+      `--outputDirectory=${outputDirectory}`,
+      '--generatedMode=ephemeral',
+      '--no-interactive',
+    ]);
+    await runNx([
+      'generate',
+      `${adapter}:connect`,
+      `--consumer=${consumer}`,
+      `--generated=${name}`,
+      '--targets=build',
+      '--no-interactive',
+    ]);
+
+    const build = () =>
+      runNx(['run', `${consumer}:build`, '--output-style=static']);
+    await build();
+    const previous = readFileSync(join(workspace, generated));
+    expect(readFileSync(join(workspace, buildOutput))).toEqual(previous);
+    rmSync(join(workspace, generated));
+    rmSync(join(workspace, buildOutput));
+    const replay = await build();
+    expect(replay.all).toMatch(
+      new RegExp(`${name}:generate-go.*\\[local cache\\]`),
+    );
+    expect(readFileSync(join(workspace, generated))).toEqual(previous);
+    expect(readFileSync(join(workspace, buildOutput))).toEqual(previous);
+
+    const config = `${directory}/oapi-codegen.yaml`;
+    write(
+      config,
+      readFileSync(join(workspace, config), 'utf8').replace(
+        /^package: .+$/m,
+        'package: refreshed',
+      ),
+    );
+    const refreshed = await build();
+    expect(refreshed.all).not.toMatch(
+      new RegExp(`${consumer}:build.*\\[.*cache`),
+    );
+    const current = readFileSync(join(workspace, generated));
+    expect(current.toString()).toMatch(/^package refreshed$/m);
+    expect(readFileSync(join(workspace, buildOutput))).toEqual(current);
+  },
+  timeout,
+);
+
+it.each([
+  { directory: '!unsupported-go', outputDirectory: 'generated' },
+  { directory: 'libs/unsupported-go', outputDirectory: 'out (Go)' },
+])(
+  'refuses unsafe cache output settings %j before a generation task can run',
+  async ({ directory, outputDirectory }) => {
+    const name = 'unsupported-go';
+    write(`${directory}/project.json`, JSON.stringify({ name }));
+    write(
+      `${directory}/openapi-go.json`,
+      JSON.stringify({
+        contract: 'auth-api',
+        config: 'oapi-codegen.yaml',
+        outputDirectory,
+        generatedMode: 'committed',
+      }),
+    );
+    write(
+      `${directory}/oapi-codegen.yaml`,
+      `package: unsupported\noutput: ${outputDirectory}/client.gen.go\n`,
+    );
+    const before = snapshot(directory);
+    try {
+      const result = await runNx(['show', 'projects', '--json'], 1);
+      expect(result.all).toContain(
+        `"${directory}/${outputDirectory}" cannot be safely cached on Nx 23.2.`,
+      );
+      expect(snapshot(directory)).toEqual(before);
+    } finally {
+      rmSync(join(workspace, directory), { recursive: true, force: true });
+    }
+    await runNx(['show', 'projects', '--json']);
   },
   timeout,
 );
