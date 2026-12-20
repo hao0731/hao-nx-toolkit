@@ -239,6 +239,13 @@ beforeAll(async () => {
   await git('init', '-q');
   await nx(
     'generate',
+    `${core}:init`,
+    '--governance',
+    '--skipInstall',
+    '--no-interactive',
+  );
+  await nx(
+    'generate',
     `${core}:contract`,
     '--name=auth-api',
     '--layout=single',
@@ -575,6 +582,42 @@ it(
     );
     expect(stdout).toMatch(
       /^\s*--- PASS: TestGeneratedHTTPRoundTrip\/returns_handler_error /m,
+    );
+  },
+  timeout,
+);
+
+it(
+  'reports removal even after the generated projects and Consumer connections are removed',
+  async () => {
+    const target = 'openapi-governance:check-deletions';
+    const baseline = await git('rev-parse', 'HEAD');
+    const check = () =>
+      nx('run', target, `--against=${baseline}`, '--output-style=static');
+    expect(await check()).toContain('are accounted for');
+
+    for (const path of [
+      auth,
+      `${generated}/${server}`,
+      `${generated}/${client}`,
+    ]) {
+      rmSync(join(workspace, path), { recursive: true });
+    }
+    for (const name of ['auth-service', 'sidecar']) {
+      json(`apps/${name}/project.json`, { name, projectType: 'application' });
+    }
+    const projects: string[] = JSON.parse(
+      await nx('show', 'projects', '--json'),
+    );
+    expect(projects).toEqual(
+      expect.arrayContaining(['audit-api', 'auth-service', 'sidecar']),
+    );
+    for (const removed of ['auth-api', server, client]) {
+      expect(projects).not.toContain(removed);
+    }
+
+    await expect(check()).rejects.toThrow(
+      /removed or no longer managed.*"auth-api"/,
     );
   },
   timeout,

@@ -1,0 +1,328 @@
+import { execFile } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
+const adapter = '@hao-nx-toolkit/openapi-go';
+const core = '@hao-nx-toolkit/openapi';
+const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
+const manager = process.env.TOOLKIT_E2E_NPM === 'true' ? 'npm' : 'pnpm';
+const timeout = 240_000;
+const project = 'auth-server';
+const output = 'libs/server with spaces/nested/generated [Go]';
+const artifact = `${output}/server.gen.go`;
+let temp: string;
+let workspace: string;
+let nx: string;
+let env: NodeJS.ProcessEnv;
+
+async function command(
+  program: string,
+  args: string[],
+  code = 0,
+  cwd = workspace,
+) {
+  let result;
+  try {
+    const { stdout, stderr } = await exec(program, args, {
+      cwd,
+      env,
+      timeout,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    result = { code: 0, stdout, stderr };
+  } catch (error) {
+    const failure = error as Error & {
+      code?: number;
+      stdout?: string;
+      stderr?: string;
+    };
+    if (typeof failure.code !== 'number') throw error;
+    result = failure;
+  }
+  expect(
+    result.code,
+    `${program} ${args.join(' ')}\n${result.stdout ?? ''}\n${result.stderr ?? ''}`,
+  ).toBe(code);
+  return {
+    stdout: result.stdout ?? '',
+    all: (result.stdout ?? '') + (result.stderr ?? ''),
+  };
+}
+
+async function pkg(name: 'pnpm' | 'npm', args: string[], cwd = workspace) {
+  if (process.platform !== 'win32') return command(name, args, 0, cwd);
+  const cli =
+    name === 'npm'
+      ? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
+      : process.env.npm_execpath;
+  if (!cli || !existsSync(cli))
+    throw new Error(`Cannot locate the ${name} JavaScript CLI for Windows.`);
+  return command(process.execPath, [cli, ...args], 0, cwd);
+}
+
+function runNx(args: string[], code = 0) {
+  return command(process.execPath, [nx, ...args], code);
+}
+
+function git(...args: string[]) {
+  return command('git', args);
+}
+
+function write(path: string, content: Buffer | string) {
+  const absolute = join(workspace, path);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, content);
+}
+
+function snapshot(base: string) {
+  const root = join(workspace, base);
+  if (!existsSync(root)) return {};
+  return Object.fromEntries(
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => {
+        const path = join(entry.parentPath, entry.name);
+        return [path, readFileSync(path)];
+      }),
+  );
+}
+
+async function install(withCore: boolean) {
+  write(
+    'package.json',
+    JSON.stringify({
+      name: 'openapi-go-fixture',
+      private: true,
+      devDependencies: {
+        nx: nxVersion,
+        [adapter]: 'file:../openapi-go.tgz',
+        ...(withCore
+          ? { [core]: 'file:../openapi.tgz', '@redocly/cli': '2.97.0' }
+          : {}),
+      },
+    }),
+  );
+  await pkg(
+    manager,
+    manager === 'pnpm'
+      ? [
+          'install',
+          '--strict-peer-dependencies',
+          '--store-dir',
+          join(temp, 'store'),
+        ]
+      : ['install', '--no-fund', '--no-audit', '--strict-peer-deps'],
+  );
+  const manifest = createRequire(join(workspace, 'package.json')).resolve(
+    'nx/package.json',
+  );
+  expect(manifest).toContain(join(workspace, 'node_modules'));
+  const installed = JSON.parse(readFileSync(manifest, 'utf8'));
+  expect(installed.version).toBe(nxVersion);
+  nx = join(dirname(manifest), installed.bin.nx);
+}
+
+beforeAll(async () => {
+  if (!/^(?:23\.(?:[2-9]|\d{2,})|24\.\d+)\.\d+$/.test(nxVersion))
+    throw new Error(
+      `Set TOOLKIT_E2E_NX_VERSION to an exact supported version. Got ${nxVersion}.`,
+    );
+  console.info(
+    `Installed-package compatibility: OpenAPI Go, Nx ${nxVersion}, ${manager}`,
+  );
+  temp = realpathSync(mkdtempSync(join(tmpdir(), 'openapi-go-')));
+  workspace = join(temp, 'workspace');
+  mkdirSync(workspace);
+  env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('NX_') || key === 'NODE_PATH') delete env[key];
+  }
+  const npmrc = join(temp, 'npmrc');
+  writeFileSync(npmrc, 'registry=https://registry.npmjs.org/\n');
+  Object.assign(env, {
+    npm_config_userconfig: npmrc,
+    NX_DAEMON: 'false',
+    NX_ISOLATE_PLUGINS: 'false',
+    NX_NO_CLOUD: 'true',
+    FORCE_COLOR: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  });
+  const version = await command('oapi-codegen', ['-version']);
+  expect(version.all).toMatch(/^v2\.9\.0\s*$/m);
+  for (const name of ['openapi', 'openapi-go']) {
+    await pkg(
+      'pnpm',
+      ['pack', '--out', join(temp, `${name}.tgz`)],
+      join(repository, 'packages', name),
+    );
+  }
+  write(
+    'nx.json',
+    JSON.stringify({ analytics: false, neverConnectToCloud: true }),
+  );
+  if (manager === 'pnpm')
+    write('pnpm-workspace.yaml', 'packages: []\nallowBuilds:\n  nx: true\n');
+  write('.gitignore', '/node_modules/\n/.nx/\n/dist/\n');
+  await git('init', '-q');
+}, timeout);
+
+afterAll(() => {
+  if (temp) rmSync(temp, { recursive: true, force: true });
+});
+
+it(
+  'diagnoses the missing Core peer before writing, then loads both coordinated tarballs',
+  async () => {
+    await install(false);
+    expect(existsSync(join(workspace, 'node_modules', core))).toBe(false);
+    const before = readFileSync(join(workspace, 'nx.json'));
+    const failed = await runNx(
+      ['generate', `${adapter}:init`, '--no-interactive'],
+      1,
+    );
+    expect(failed.all).toContain(`Run pnpm nx add ${core}`);
+    expect(readFileSync(join(workspace, 'nx.json'))).toEqual(before);
+
+    await install(true);
+    const local = createRequire(join(workspace, 'package.json'));
+    const published = local(`${core}/package.json`);
+    const go = local(`${adapter}/package.json`);
+    expect(go).toMatchObject({
+      version: published.version,
+      peerDependencies: {
+        nx: '^23.2.0 || ^24.0.0',
+        [core]: `^${published.version}`,
+      },
+    });
+    await runNx([
+      'generate',
+      `${core}:init`,
+      '--skipInstall',
+      '--no-interactive',
+    ]);
+    await runNx(['generate', `${adapter}:init`, '--no-interactive']);
+
+    const configuration = JSON.parse(
+      readFileSync(join(workspace, 'nx.json'), 'utf8'),
+    );
+    configuration.plugins = [
+      { plugin: core, options: { bundleTargetName: 'assemble' } },
+      {
+        plugin: adapter,
+        options: {
+          codegenTargetName: 'generate-go',
+          checkGeneratedTargetName: 'verify-go',
+        },
+      },
+    ];
+    write('nx.json', JSON.stringify(configuration));
+    await runNx([
+      'generate',
+      `${core}:contract`,
+      '--name=auth-api',
+      '--layout=single',
+      '--no-interactive',
+    ]);
+    const generator = [
+      'generate',
+      `${adapter}:server`,
+      '--contract=auth-api',
+      `--name=${project}`,
+      '--directory=libs/server with spaces',
+      '--outputDirectory=nested\\generated [Go]',
+      '--no-interactive',
+    ];
+    await runNx([...generator, '--dry-run']);
+    expect(existsSync(join(workspace, 'libs/server with spaces'))).toBe(false);
+    await runNx(generator);
+    const scaffold = snapshot('libs');
+    await runNx(generator);
+    expect(snapshot('libs')).toEqual(scaffold);
+    const result = await runNx([
+      'run',
+      `${project}:generate-go`,
+      '--output-style=static',
+    ]);
+    expect(result.all).toContain('auth-api:assemble');
+    expect(readFileSync(join(workspace, artifact), 'utf8')).toContain(
+      'type StrictServerInterface interface',
+    );
+  },
+  timeout,
+);
+
+it(
+  'detects drift without rewriting output bytes or the Git index',
+  async () => {
+    const generated = readFileSync(join(workspace, artifact));
+
+    async function verify(diagnostic?: string) {
+      const outputBefore = snapshot(output);
+      const indexBefore = (await git('ls-files', '--stage')).stdout;
+      const result = await runNx(
+        ['run', `${project}:verify-go`, '--output-style=static'],
+        diagnostic ? 1 : 0,
+      );
+      expect(result.all).toContain('auth-api:assemble');
+      expect(result.all).not.toContain(`> nx run ${project}:generate-go`);
+      if (diagnostic) {
+        expect(result.all).toContain(diagnostic);
+        expect(result.all).toContain(`nx run ${project}:generate-go`);
+      }
+      expect(snapshot(output)).toEqual(outputBefore);
+      expect((await git('ls-files', '--stage')).stdout).toBe(indexBefore);
+    }
+
+    await verify('Untracked: "server.gen.go"');
+    await git('add', '--', artifact);
+    await verify();
+    write(
+      artifact,
+      Buffer.concat([generated, Buffer.from('\n// local edit\n')]),
+    );
+    await verify('Modified: "server.gen.go"');
+    write(artifact, generated);
+    write(`${output}/stale/old.go`, 'package authserver\n');
+    await verify('Unexpected: "stale/old.go"');
+    rmSync(join(workspace, output, 'stale'), { recursive: true });
+    rmSync(join(workspace, artifact));
+    await verify('Missing: "server.gen.go"');
+    write(artifact, generated);
+  },
+  timeout,
+);
+
+it(
+  'preserves previous output when a requested generation tool is unavailable',
+  async () => {
+    const previous = snapshot(output);
+    const failure = await runNx(
+      [
+        'run',
+        `${project}:generate-go`,
+        '--binary=missing-tools/oapi-codegen',
+        '--output-style=static',
+      ],
+      1,
+    );
+    expect(failure.all).toMatch(/missing-tools[/\\]oapi-codegen/);
+    expect(snapshot(output)).toEqual(previous);
+  },
+  timeout,
+);

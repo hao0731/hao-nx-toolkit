@@ -1,0 +1,518 @@
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  commandEnvironment,
+  core,
+  findExecutable,
+  json,
+  nxEntry,
+  nxVersion,
+  packageManager,
+  read,
+  run,
+  success,
+  timeout,
+  withCoreRegistry,
+  write,
+} from './fixture.js';
+
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
+const manager = process.env.TOOLKIT_E2E_NPM === 'true' ? 'npm' : 'pnpm';
+const contract = 'contracts/auth API';
+const entry = `${contract}/openapi.json`;
+const schema = `${contract}/token-request.json`;
+const reports = 'reports/comparison.json';
+const bundle = 'dist/contracts/auth-api/openapi.yaml';
+
+interface Comparison {
+  result: 'pass' | 'breaking' | 'error' | 'skipped-new';
+  baseline: { sha?: string; entry?: string; file?: string };
+  summary: string;
+  changes: { rule: string; operation: string; path: string; summary: string }[];
+}
+
+let temporary: string;
+let workspace: string;
+let env: NodeJS.ProcessEnv;
+let runtime: NodeJS.ProcessEnv;
+let nx: string;
+let sha: string;
+let empty: string;
+let brokenSnapshot: string;
+let originalEntry: Buffer;
+
+const spec = {
+  openapi: '3.0.3',
+  info: {
+    title: 'Auth API',
+    version: '1.0.0',
+    license: { name: 'MIT', url: 'https://opensource.org/license/mit' },
+  },
+  servers: [{ url: 'https://auth.example.invalid' }],
+  security: [],
+  paths: {
+    '/tokens/exchange': {
+      post: {
+        summary: 'Exchange a token',
+        operationId: 'exchange',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: './token-request.json' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'The exchanged token',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['jwt'],
+                  properties: { jwt: { type: 'string' } },
+                },
+              },
+            },
+          },
+          '400': { description: 'Invalid token' },
+        },
+      },
+    },
+  },
+};
+
+function request(property?: 'optional' | 'required') {
+  json(workspace, schema, {
+    type: 'object',
+    required:
+      property === 'required' ? ['token', 'serviceAccountName'] : ['token'],
+    properties: {
+      token: { type: 'string' },
+      ...(property ? { serviceAccountName: { type: 'string' } } : {}),
+    },
+  });
+}
+
+async function install(root = workspace) {
+  await packageManager(
+    root,
+    env,
+    manager,
+    manager === 'pnpm'
+      ? [
+          'install',
+          '--strict-peer-dependencies',
+          '--store-dir',
+          join(temporary, 'store'),
+        ]
+      : ['install', '--no-audit', '--no-fund', '--strict-peer-deps'],
+  );
+  return nxEntry(root);
+}
+
+function git(...args: string[]) {
+  return success(workspace, env, 'git', args);
+}
+
+async function commit(message: string) {
+  await git('add', '--all');
+  await git(
+    '-c',
+    'user.name=OpenAPI fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    message,
+  );
+  return git('rev-parse', 'HEAD');
+}
+
+function nxSuccess(...args: string[]) {
+  return success(workspace, runtime, process.execPath, [nx, ...args]);
+}
+
+async function compare(
+  args: string[],
+  expected: Comparison['result'],
+  root = workspace,
+  cli = nx,
+  project = 'auth-api',
+) {
+  // A previous report cannot satisfy the next check.
+  rmSync(join(root, reports), { force: true });
+  const result = await run(root, runtime, process.execPath, [
+    cli,
+    'run',
+    `${project}:breaking`,
+    '--output-style=static',
+    '--format=json',
+    `--reportFile=${reports}`,
+    ...args,
+  ]);
+  expect(result.code, result.message).toBe(
+    expected === 'pass' || expected === 'skipped-new' ? 0 : 1,
+  );
+  expect(existsSync(join(root, reports)), result.message).toBe(true);
+  const report = read<Comparison>(root, reports);
+  expect(report.result, report.summary).toBe(expected);
+  return report;
+}
+
+beforeAll(async () => {
+  if (!/^(?:23\.(?:[2-9]|\d{2,})|24\.\d+)\.\d+$/.test(nxVersion)) {
+    throw new Error(
+      `Set TOOLKIT_E2E_NX_VERSION to an exact supported version. Got ${nxVersion}.`,
+    );
+  }
+  console.info(
+    `Installed-package compatibility: OpenAPI Core, Nx ${nxVersion}, ${manager}`,
+  );
+  temporary = realpathSync(mkdtempSync(join(tmpdir(), 'openapi-core-')));
+  workspace = join(temporary, 'workspace');
+  mkdirSync(workspace);
+  env = commandEnvironment();
+  if (process.platform === 'win32') env.GIT_CONFIG_GLOBAL = 'NUL';
+  env.npm_config_userconfig = join(temporary, 'npmrc');
+  write(temporary, 'npmrc', 'registry=https://registry.npmjs.org/\n');
+  const archive = join(temporary, 'openapi.tgz');
+  await packageManager(join(repository, 'packages/openapi'), env, 'pnpm', [
+    'pack',
+    '--out',
+    archive,
+  ]);
+
+  json(workspace, 'package.json', {
+    name: 'openapi-core-fixture',
+    private: true,
+    devDependencies: { nx: nxVersion },
+  });
+  json(workspace, 'nx.json', { analytics: false, neverConnectToCloud: true });
+  if (manager === 'pnpm') {
+    write(
+      workspace,
+      'pnpm-workspace.yaml',
+      'packages: []\nallowBuilds:\n  nx: true\n' +
+        `storeDir: ${JSON.stringify(join(temporary, 'store'))}\n`,
+    );
+  }
+  nx = await install();
+  // Install the actual packed payload via Nx's initialization entry point.
+  const published = read<{ name: string; version: string }>(
+    join(repository, 'packages/openapi'),
+    'package.json',
+  );
+  await withCoreRegistry(readFileSync(archive), published, async (registry) => {
+    write(workspace, '.npmrc', `@hao-nx-toolkit:registry=${registry}/\n`);
+    await success(workspace, env, process.execPath, [
+      nx,
+      'add',
+      `${core}@${published.version}`,
+      '--updatePackageScripts=false',
+    ]);
+  });
+  const local = createRequire(join(workspace, 'package.json'));
+  expect(local(`${core}/package.json`)).toMatchObject({
+    version: published.version,
+    peerDependencies: { nx: '^23.2.0 || ^24.0.0' },
+  });
+  expect(
+    existsSync(join(workspace, 'node_modules/@hao-nx-toolkit/openapi-go')),
+  ).toBe(false);
+  const dependencyTree = readFileSync(
+    join(
+      workspace,
+      manager === 'pnpm' ? 'pnpm-lock.yaml' : 'package-lock.json',
+    ),
+    'utf8',
+  );
+  expect(dependencyTree).not.toContain('@hao-nx-toolkit/openapi-go');
+  expect(typeof local(`${core}/devkit`).readOpenApiPluginOptions).toBe(
+    'function',
+  );
+  expect(
+    read<{ version: string }>(
+      workspace,
+      'node_modules/@redocly/cli/package.json',
+    ).version,
+  ).toBe('2.97.0');
+  expect(
+    read<{ plugins: unknown[] }>(workspace, 'nx.json').plugins,
+  ).toContainEqual({
+    plugin: core,
+  });
+
+  const oasdiff = findExecutable('oasdiff', env);
+  expect(await success(workspace, env, oasdiff, ['--version'])).toContain(
+    '1.46.0',
+  );
+  runtime = { ...env };
+  if (process.platform !== 'win32') {
+    const tools = join(temporary, 'core-tools');
+    mkdirSync(tools);
+    symlinkSync(process.execPath, join(tools, 'node'));
+    symlinkSync('/bin/sh', join(tools, 'sh'));
+    symlinkSync(findExecutable(manager, env), join(tools, manager));
+    symlinkSync(findExecutable('git', env), join(tools, 'git'));
+    symlinkSync(oasdiff, join(tools, 'oasdiff'));
+    runtime.PATH = tools;
+    expect(spawnSync('go', ['version'], { env: runtime }).error).toMatchObject({
+      code: 'ENOENT',
+    });
+  }
+
+  await success(workspace, env, process.execPath, [
+    nx,
+    'generate',
+    `${core}:init`,
+    '--governance',
+    '--skipInstall',
+    '--no-interactive',
+  ]);
+  write(workspace, '.gitignore', '/node_modules/\n/.nx/\n/dist/\n/reports/\n');
+  await git('init', '-q');
+  empty = await commit('Register Core before creating any contract');
+  await nxSuccess(
+    'generate',
+    `${core}:contract`,
+    '--name=auth-api',
+    `--directory=${contract}`,
+    '--format=json',
+    '--layout=single',
+    '--no-interactive',
+  );
+  json(workspace, entry, spec);
+  originalEntry = readFileSync(join(workspace, entry));
+  brokenSnapshot = await commit('Record a revision missing its request schema');
+  request();
+  sha = await commit('Track the request schema');
+  await commit('Advance beyond the baseline for the shallow clone');
+}, timeout);
+
+afterAll(() => {
+  if (temporary) rmSync(temporary, { recursive: true, force: true });
+});
+
+it(
+  'lints, bundles and compares the Core package with no adapter installed',
+  async () => {
+    await nxSuccess('run', 'auth-api:lint', '--output-style=static');
+    await nxSuccess('run', 'auth-api:bundle', '--output-style=static');
+    expect(readFileSync(join(workspace, bundle), 'utf8')).toContain(
+      '/tokens/exchange:',
+    );
+    const current = await compare([`--against=${sha}`], 'pass');
+    expect(current.baseline.sha).toBe(sha);
+    expect(current.changes).toEqual([]);
+    write(
+      workspace,
+      'reports/archive.yaml',
+      readFileSync(join(workspace, bundle)),
+    );
+    const archive = await compare(
+      ['--baselineFile=reports/archive.yaml'],
+      'pass',
+    );
+    expect(archive.baseline.file).toBe('reports/archive.yaml');
+    expect(
+      (
+        await compare(
+          [`--against=${empty}`, '--onMissingBaseline=skip-new'],
+          'skipped-new',
+        )
+      ).baseline.sha,
+    ).toBe(empty);
+  },
+  timeout,
+);
+
+it(
+  'reports a required request field only when comparing in the breaking direction',
+  async () => {
+    const ref = 'comparison-base';
+    await git('branch', ref, sha);
+    request('required');
+    const status = await git('status', '--porcelain');
+    const index = await git('ls-files', '--stage');
+    const report = await compare([`--against=${ref}`], 'breaking');
+    expect(report.baseline.sha).toBe(sha);
+    expect(report.changes).toContainEqual(
+      expect.objectContaining({
+        operation: 'POST',
+        path: '/tokens/exchange',
+        rule: 'new-required-request-property',
+        summary: expect.stringContaining('serviceAccountName'),
+      }),
+    );
+    expect(await git('status', '--porcelain')).toBe(status);
+    expect(await git('ls-files', '--stage')).toBe(index);
+    expect(readFileSync(join(workspace, entry))).toEqual(originalEntry);
+    const requiredRevision = await commit('Require the service account');
+    await git('branch', '-f', ref, requiredRevision);
+    expect((await compare([`--against=${ref}`], 'pass')).baseline.sha).toBe(
+      requiredRevision,
+    );
+    request('optional');
+    expect((await compare([`--against=${ref}`], 'pass')).changes).toEqual([]);
+    expect((await compare([`--against=${sha}`], 'pass')).changes).toEqual([]);
+  },
+  timeout,
+);
+
+it(
+  'rejects an unknown SHA, a corrupt artifact and a missing historical reference',
+  async () => {
+    for (const [source, diagnostic] of [
+      [`--against=${'0'.repeat(40)}`, /resolve.*Git baseline/i],
+      [
+        `--against=${brokenSnapshot}`,
+        /Missing tracked baseline file.*token-request/,
+      ],
+      [
+        '--baselineFile=reports/corrupt.yaml',
+        /Expected an OpenAPI|parse|YAML/i,
+      ],
+    ] as const) {
+      write(
+        workspace,
+        'reports/corrupt.yaml',
+        'this is not an OpenAPI document\n',
+      );
+      const { summary } = await compare(
+        [source, '--onMissingBaseline=skip-new'],
+        'error',
+      );
+      expect(summary).toMatch(diagnostic);
+    }
+  },
+  timeout,
+);
+
+it(
+  'suggests fetching history when the selected baseline is absent from a shallow clone',
+  async () => {
+    const clone = join(temporary, 'shallow');
+    await git('clone', '--depth=1', pathToFileURL(workspace).href, clone);
+    rmSync(join(clone, '.npmrc'), { force: true });
+    rmSync(join(clone, 'pnpm-lock.yaml'), { force: true });
+    rmSync(join(clone, 'package-lock.json'), { force: true });
+    json(clone, 'package.json', {
+      name: 'openapi-shallow-fixture',
+      private: true,
+      devDependencies: {
+        nx: nxVersion,
+        '@redocly/cli': '2.97.0',
+        [core]: 'file:../openapi.tgz',
+      },
+    });
+    const cloneNx = await install(clone);
+    const report = await compare(
+      [`--against=${sha}`, '--onMissingBaseline=skip-new'],
+      'error',
+      clone,
+      cloneNx,
+    );
+    expect(report.summary).toMatch(/shallow/i);
+    expect(report.summary).toMatch(/fetch/i);
+  },
+  timeout,
+);
+
+it(
+  'detects deletion independently and tracks preserved identity across a move and explicit rename',
+  async () => {
+    const check = 'openapi-governance:check-deletions';
+    const moved = 'contracts/moved API';
+    request();
+    renameSync(join(workspace, contract), join(workspace, moved));
+    expect(
+      await nxSuccess(
+        'run',
+        check,
+        `--against=${sha}`,
+        '--output-style=static',
+      ),
+    ).toContain('are accounted for');
+    const report = await compare([`--against=${sha}`], 'pass');
+    expect(report.baseline.entry).toBe(entry);
+    const project = read<Record<string, unknown>>(
+      workspace,
+      `${moved}/project.json`,
+    );
+    json(workspace, `${moved}/project.json`, { ...project, name: 'auth-v2' });
+    expect(
+      (
+        await compare(
+          [`--against=${sha}`, '--onMissingBaseline=skip-new'],
+          'error',
+          workspace,
+          nx,
+          'auth-v2',
+        )
+      ).summary,
+    ).toContain('auth-api');
+    const nxJson = read<Record<string, unknown>>(workspace, 'nx.json');
+    json(workspace, 'nx.json', {
+      ...nxJson,
+      plugins: [
+        {
+          plugin: core,
+          options: { breaking: { renames: { 'auth-api': 'auth-v2' } } },
+        },
+      ],
+    });
+    await nxSuccess('run', check, `--against=${sha}`);
+    json(workspace, `${moved}/token-request.json`, {
+      type: 'object',
+      required: ['token', 'serviceAccountName'],
+      properties: {
+        token: { type: 'string' },
+        serviceAccountName: { type: 'string' },
+      },
+    });
+    expect(
+      (
+        await compare(
+          [`--against=${sha}`],
+          'breaking',
+          workspace,
+          nx,
+          'auth-v2',
+        )
+      ).baseline.entry,
+    ).toBe(entry);
+    json(workspace, 'nx.json', nxJson);
+    rmSync(join(workspace, moved), { recursive: true });
+    expect(
+      JSON.parse(await nxSuccess('show', 'projects', '--json')),
+    ).not.toContain('auth-api');
+    const deletion = await run(workspace, runtime, process.execPath, [
+      nx,
+      'run',
+      check,
+      `--against=${sha}`,
+      '--output-style=static',
+    ]);
+    expect(deletion.code, deletion.message).toBe(1);
+    expect(deletion.message).toMatch(/removed or no longer managed.*auth-api/);
+  },
+  timeout,
+);
