@@ -16,9 +16,31 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 
+const scope = '@hao-nx-toolkit/';
 const plugins = ['asyncapi', 'protobuf', 'openapi'];
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const repository = join(import.meta.dirname, '../../..');
+
+function toolkitPackagePaths(paths: string[]): string[] {
+  return paths.filter((path) => {
+    const [, ...packageNames] = ('/' + path).split('/node_modules/');
+    return packageNames.at(-1)?.startsWith(scope);
+  });
+}
+
+it('counts toolkit packages at each install depth', () => {
+  expect(
+    toolkitPackagePaths([
+      '',
+      'node_modules/@hao-nx-toolkit/openapi',
+      'node_modules/@hao-nx-toolkit/openapi/node_modules/minimatch',
+      'node_modules/other/node_modules/@hao-nx-toolkit/protobuf',
+    ]),
+  ).toEqual([
+    'node_modules/@hao-nx-toolkit/openapi',
+    'node_modules/other/node_modules/@hao-nx-toolkit/protobuf',
+  ]);
+});
 
 it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one workspace', async () => {
   const workspace = await realpath(
@@ -36,7 +58,6 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
   });
   const run = (program: string, args: string[], cwd = workspace) =>
     execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
-  const scope = '@hao-nx-toolkit/';
   try {
     const dependencies: Record<string, string> = { nx: nxVersion };
     for (const plugin of plugins) {
@@ -74,8 +95,8 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
     const lock = JSON.parse(
       await readFile(join(workspace, 'package-lock.json'), 'utf8'),
     );
-    const installedToolkitPackages = Object.keys(lock.packages).filter((key) =>
-      key.startsWith('node_modules/' + scope),
+    const installedToolkitPackages = toolkitPackagePaths(
+      Object.keys(lock.packages),
     );
     expect(installedToolkitPackages.sort()).toEqual(
       plugins.map((name) => 'node_modules/' + scope + name).sort(),
