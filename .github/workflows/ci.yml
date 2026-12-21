@@ -242,6 +242,9 @@ jobs:
       - name: Verify npm installation, generation and path handling
         run: pnpm nx run-many -t e2e -p openapi-e2e,openapi-go-e2e --parallel=1 --output-style=static
 
+      - name: Verify native Protobuf plugin invocation on Windows
+        run: pnpm nx run protobuf-e2e:e2e --args='run src/argv.spec.ts' --skip-nx-cache --output-style=static
+
       - name: Install pinned Go gRPC generators
         shell: bash
         run: |
