@@ -226,6 +226,7 @@ it.each(['registry', 'tarball'])(
         await verifyExecutors(workspace, nx);
         await verifyBundles(workspace, nx, local);
         await verifyCompatibility(workspace, nx, (args) => run('git', args));
+        await verifyAddresslessCompatibility(workspace, nx, name);
         await verifyDoctor(workspace, nx);
         await verifyMissingTools(workspace, nx);
         await run(process.execPath, [
@@ -1507,6 +1508,97 @@ async function roundTripModels(
       ...payload,
       orderId: 'ORD-1002',
     });
+  }
+}
+
+async function verifyAddresslessCompatibility(
+  workspace: string,
+  nx: NxRun,
+  plugin: string,
+) {
+  const project = 'addressless-events';
+  await nx([
+    'generate',
+    plugin + ':contract',
+    '--name=' + project,
+    '--format=json',
+    '--no-interactive',
+  ]);
+  const entry = join(workspace, 'contracts/asyncapi', project, 'asyncapi.json');
+  const bundle = join(
+    workspace,
+    'dist/contracts/asyncapi',
+    project,
+    'asyncapi.yaml',
+  );
+  const baseline = 'addressless-baseline.yaml';
+  const compare = () =>
+    nx([
+      'run',
+      project + ':breaking',
+      '--baselineFile=' + baseline,
+      '--format=json',
+      '--output-style=static',
+    ]);
+  for (const address of [undefined, null]) {
+    const eventChannel = {
+      address,
+      servers: [{ $ref: '#/servers/east' }],
+      messages: {
+        updated: {
+          name: 'Updated',
+          payload: {
+            type: 'object',
+            required: ['description'],
+            properties: { description: { type: 'string' } },
+          },
+        },
+      },
+    };
+    const document = {
+      asyncapi: '3.0.0',
+      info: { title: 'Status events', version: '1.0.0' },
+      servers: { east: { host: 'east.example.com:9092', protocol: 'kafka' } },
+      channels: {
+        events: eventChannel,
+        alternate: structuredClone(eventChannel),
+      },
+      operations: {
+        publish: {
+          action: 'send',
+          channel: { $ref: '#/channels/events' },
+          messages: [{ $ref: '#/channels/events/messages/updated' }],
+        },
+      },
+    };
+    await writeFile(entry, JSON.stringify(document));
+    await nx(['run', project + ':bundle', '--output-style=static']);
+    await cp(bundle, join(workspace, baseline));
+
+    const compatible = structuredClone(document);
+    Object.assign(compatible.servers.east, { description: 'Primary broker' });
+    const payload = compatible.channels.events.messages.updated.payload;
+    Object.assign(payload, { description: 'Published status' });
+    Object.assign(payload.properties, { summary: { type: 'string' } });
+    await writeFile(entry, JSON.stringify(compatible));
+    expect((await compare()).stdout).toContain('"status": "pass"');
+
+    const incompatible = structuredClone(document);
+    incompatible.channels.events.messages.updated.payload.properties.description.type =
+      'integer';
+    await writeFile(entry, JSON.stringify(incompatible));
+    await expect(compare()).rejects.toThrow(
+      /payload-type-changed[\s\S]*\/description\/type/,
+    );
+
+    const redirected = structuredClone(document);
+    redirected.operations.publish.channel.$ref = '#/channels/alternate';
+    redirected.operations.publish.messages[0].$ref =
+      '#/channels/alternate/messages/updated';
+    await writeFile(entry, JSON.stringify(redirected));
+    await expect(compare()).rejects.toThrow(
+      'operation-channel-identity-changed',
+    );
   }
 }
 
