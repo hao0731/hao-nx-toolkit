@@ -47,7 +47,11 @@ export function assertContractInputs(
     );
   if (
     !retainsInputs ||
-    inputs?.some((entry) => typeof entry === 'string' && entry.startsWith('!'))
+    inputs?.some((entry) =>
+      typeof entry === 'string'
+        ? entry.startsWith('!')
+        : 'fileset' in entry && entry.fileset.startsWith('!'),
+    )
   ) {
     throw new Error(
       `${label} must retain the inferred Protobuf inputs. Remove the inputs override or use "..." to append additional inputs without exclusions.`,

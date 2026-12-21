@@ -1539,7 +1539,53 @@ message Detail { string value = 1; }
         );
         expect(await workspaceDigest(workspace)).toBe(conflict);
         await writeFile(projectFile, JSON.stringify(originalProject));
+
+        const beforeAdoptionDefaults = await readFile(nxJson, 'utf8');
+        const configureAdoptionDefaults = async (targetDefaults: object) => {
+          await writeFile(
+            nxJson,
+            JSON.stringify({
+              ...JSON.parse(beforeAdoptionDefaults),
+              targetDefaults,
+            }),
+          );
+        };
+        const unsafe = {
+          filter: { projects: ['fixture'] },
+          inputs: ['{projectRoot}/buf.yaml'],
+        };
+        const additive = {
+          filter: { projects: ['fixture'] },
+          inputs: ['...', '{projectRoot}/project.json'],
+        };
+        for (const defaults of [
+          { [packageName + ':bundle']: [unsafe], 'proto-image': [additive] },
+          { 'proto-image': [unsafe] },
+        ]) {
+          await configureAdoptionDefaults(defaults);
+          const before = await workspaceDigest(workspace);
+          await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+            /proto-image.*retain.*inputs/i,
+          );
+          expect(await workspaceDigest(workspace)).toBe(before);
+          const { stdout } = await nx(['show', 'project', 'fixture', '--json']);
+          expect(JSON.parse(stdout).targets['proto-image']).toBeUndefined();
+        }
+        await configureAdoptionDefaults({
+          [packageName + ':bundle']: [additive],
+          'proto-image': [unsafe],
+        });
         await generate('adopt', '--project=fixture');
+        const { stdout: adoptedGraph } = await nx([
+          'show',
+          'project',
+          'fixture',
+          '--json',
+        ]);
+        expect(
+          JSON.parse(adoptedGraph).targets['proto-image'].inputs,
+        ).toContain('{projectRoot}/project.json');
+        await writeFile(nxJson, beforeAdoptionDefaults);
         expect(JSON.parse(await readFile(projectFile, 'utf8'))).toEqual({
           ...originalProject,
           metadata: {

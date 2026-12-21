@@ -2,7 +2,6 @@ import {
   addProjectConfiguration,
   getProjects,
   readJson,
-  readNxJson,
   writeJson,
   type ProjectConfiguration,
   type Tree,
@@ -17,13 +16,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
-import {
-  assertContractTargets,
-  parseProtobufPluginOptions,
-  registrations,
-  scansManifest,
-  type PackageProject,
-} from '../../config/plugin';
 import { readBufWorkspace } from '../../config/workspace';
 import { resolveBuf } from '../../tools/buf';
 import {
@@ -32,6 +24,8 @@ import {
   projectAt,
   relativePath,
 } from '../locations';
+import type { PackageProject } from '../../config/plugin';
+import { preflightContract } from '../contract/preflight';
 import type { AdoptOptions } from './schema';
 
 export function validateSources(
@@ -183,21 +177,7 @@ export default async function adoptGenerator(
   if (previous !== undefined && previous?.config !== config) {
     throw new Error(`Conflicting metadata.protobuf in "${file}".`);
   }
-  const pluginEntries = registrations(readNxJson(tree) ?? {});
-  for (const entry of pluginEntries.length
-    ? pluginEntries
-    : ['@hao-nx-toolkit/protobuf']) {
-    if (scansManifest(entry, file)) {
-      assertContractTargets(
-        projectConfig,
-        manifest,
-        parseProtobufPluginOptions(
-          typeof entry === 'string' ? undefined : entry.options,
-        ),
-        file,
-      );
-    }
-  }
+  preflightContract(tree, file, root, name, projectConfig, manifest);
   validateSources(tree, root, modulePath, hasDependencies);
   if (previous?.config === config) return;
 

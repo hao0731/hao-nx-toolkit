@@ -7,7 +7,7 @@ import {
 } from '@nx/devkit';
 import { lstatSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
-import { contractInputs } from '../config/contract-inputs';
+import { inferredContractTargets } from '../config/contract-targets';
 import { escapeOutputPath } from '../config/nx-output';
 import {
   assertContractTargets,
@@ -170,46 +170,11 @@ export const createNodesV2: CreateNodesV2 = [
         );
         safePath(workspaceRoot, posix.join(root, modulePath));
 
-        const outputPath = posix.join(
-          options.bundleDirectory,
-          name,
-          'schema.binpb',
+        const targets = inferredContractTargets(root, name, options);
+        safePath(
+          workspaceRoot,
+          targets[options.bundleTargetName].options.outputPath,
         );
-        safePath(workspaceRoot, outputPath);
-        const inputs = contractInputs(root);
-        const targets: Record<string, TargetConfiguration> = {
-          [options.lintTargetName]: {
-            executor: plugin + ':lint',
-            cache: true,
-            inputs,
-            outputs: [],
-          },
-          [options.formatCheckTargetName]: {
-            executor: plugin + ':format-check',
-            cache: true,
-            inputs,
-            outputs: [],
-          },
-          [options.formatTargetName]: {
-            executor: plugin + ':format',
-            cache: false,
-            outputs: [],
-          },
-          [options.breakingTargetName]: {
-            executor: plugin + ':breaking',
-            dependsOn: [options.bundleTargetName],
-            cache: false,
-            outputs: [],
-          },
-          [options.bundleTargetName]: {
-            executor: plugin + ':bundle',
-            dependsOn: [options.lintTargetName],
-            cache: true,
-            inputs,
-            options: { outputPath },
-            outputs: ['{workspaceRoot}/' + escapeOutputPath(outputPath)],
-          },
-        };
         assertContractTargets(project, manifest, options, source);
         return [
           [

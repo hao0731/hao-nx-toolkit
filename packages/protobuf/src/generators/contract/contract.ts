@@ -5,6 +5,7 @@ import {
   projectAt,
   relativePath,
 } from '../locations';
+import { preflightContract } from './preflight';
 import type { ContractOptions } from './schema';
 
 const dotted = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
@@ -108,6 +109,7 @@ export default async function contractGenerator(
         `Cannot create contract because "${path}" already exists.`,
       );
   }
+  preflightContract(tree, paths[0], root, name, { tags });
   addProjectConfiguration(tree, name, {
     root,
     projectType: 'library',

@@ -80,3 +80,63 @@ it('refuses to adopt a bundle whose authored inputs discard Protobuf cache input
   ).rejects.toThrow(/bundle.*retain.*inputs/i);
   expect(tree.listChanges()).toEqual(changes);
 });
+
+it('rejects selected executor defaults before touching the native project', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/protobuf'],
+    targetDefaults: {
+      '@hao-nx-toolkit/protobuf:bundle': { inputs: ['{projectRoot}/buf.yaml'] },
+      bundle: { inputs: ['...'] },
+    },
+  });
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/project.json', { name: 'specs' });
+
+  const changes = tree.listChanges();
+  await expect(adopt(tree, { project: 'specs' })).rejects.toThrow(
+    /bundle.*retain.*inputs/i,
+  );
+  expect(tree.listChanges()).toEqual(changes);
+});
+
+it('rejects an object fileset exclusion before adopting', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/package.json', {
+    name: 'specs',
+    nx: {
+      targets: {
+        bundle: { inputs: ['...', { fileset: '!{projectRoot}/proto/**' }] },
+      },
+    },
+  });
+  const changes = tree.listChanges();
+  await expect(adopt(tree, { project: 'specs' })).rejects.toThrow(
+    /bundle.*retain.*inputs/i,
+  );
+  expect(tree.listChanges()).toEqual(changes);
+});
+
+it('rejects defaults selected by a project name token before updating package.json', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/protobuf'],
+    targetDefaults: {
+      bundle: [
+        {
+          filter: { projects: ['name:shipping'] },
+          inputs: ['{projectRoot}/buf.yaml'],
+        },
+      ],
+    },
+  });
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/package.json', { name: 'shipping_contract' });
+
+  const changes = tree.listChanges();
+  await expect(
+    adopt(tree, { name: 'shipping_contract', directory: 'specs' }),
+  ).rejects.toThrow(/bundle.*retain.*inputs/i);
+  expect(tree.listChanges()).toEqual(changes);
+});
