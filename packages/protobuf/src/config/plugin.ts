@@ -93,6 +93,17 @@ export function scansManifest(
   );
 }
 
+export function registrationsForProjectManifest(
+  config: NxJsonConfiguration,
+  file: string,
+) {
+  const configured = registrations(config);
+  const matching = configured.filter((entry) => scansManifest(entry, file));
+  if (configured.length && !matching.length)
+    throw new Error('The Protobuf plugin scope excludes "' + file + '".');
+  return matching;
+}
+
 export interface PackageProject {
   name?: string;
   private?: boolean;

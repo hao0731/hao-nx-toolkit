@@ -1,6 +1,5 @@
 import {
   addProjectConfiguration,
-  type NxJsonConfiguration,
   type ProjectConfiguration,
   type Tree,
   workspaceRoot,
@@ -19,7 +18,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { protobufPlugin } from '../config/plugin';
 import { safePath } from '../executors/contract';
 
 const run = promisify(execFile);
@@ -45,21 +43,13 @@ export function candidateProject(
   return files;
 }
 
-export function validateProspectivePeerGraph(
+export function validateProspectiveProject(
   tree: Tree,
-  nx: NxJsonConfiguration,
   files: Record<string, string | Buffer>,
   name: string,
   root: string,
   validate?: (project: ProjectConfiguration) => void,
-): Promise<void> | undefined {
-  if (
-    !nx.plugins?.some(
-      (entry) =>
-        (typeof entry === 'string' ? entry : entry.plugin) !== protobufPlugin,
-    )
-  )
-    return;
+): Promise<void> {
   return replayGraph(tree, files, { name, root, validate });
 }
 
@@ -144,7 +134,7 @@ async function replayGraph(
     }
   } catch {
     throw new Error(
-      `Cannot configure ${projectCheck ? `"${projectCheck.name}"` : 'Protobuf'} because the prospective Nx graph failed. Check the project's inferred target settings and plugin order.`,
+      `Cannot configure ${projectCheck ? `"${projectCheck.name}"` : 'Protobuf'} because the prospective Nx graph failed. Check project ignore rules, plugin scope, inferred targets, and plugin order.`,
     );
   } finally {
     await rm(scratch, { recursive: true, force: true });

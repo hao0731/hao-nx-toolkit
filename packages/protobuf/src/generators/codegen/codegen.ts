@@ -12,6 +12,7 @@ import { readCodegenManifest } from '../../config/codegen';
 import {
   parseProtobufPluginOptions,
   registrations,
+  registrationsForProjectManifest,
   scansManifest,
 } from '../../config/plugin';
 import {
@@ -38,7 +39,7 @@ import {
 } from '../locations';
 import {
   candidateProject,
-  validateProspectivePeerGraph,
+  validateProspectiveProject,
 } from '../prospective-graph';
 import type { CodegenOptions } from './schema';
 
@@ -195,15 +196,16 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     };
     if (graph) {
       const nx = readNxJson(tree) ?? {};
-      const validation = validateProspectivePeerGraph(
+      const validation = validateProspectiveProject(
         tree,
-        nx,
         { ...candidateProject(tree, name, project), ...files },
         name,
         root,
         (resolved) => {
-          for (const entry of registrations(nx)) {
-            if (!scansManifest(entry, root + '/project.json')) continue;
+          for (const entry of registrationsForProjectManifest(
+            nx,
+            root + '/project.json',
+          )) {
             const {
               checkGeneratedTargetName,
               bundleTargetName,
@@ -228,7 +230,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
           }
         },
       );
-      if (validation) return validation.then(applyScaffold);
+      return validation.then(applyScaffold);
     }
     return applyScaffold();
   };

@@ -19,6 +19,7 @@ import {
   parseProtobufPluginOptions,
   protobufPlugin,
   registrations,
+  registrationsForProjectManifest,
   scansManifest,
   type PackageProject,
 } from '../../config/plugin';
@@ -100,8 +101,7 @@ export function assertProspectiveContract(
   name: string,
   project: ProjectConfiguration,
 ) {
-  for (const entry of registrations(nx)) {
-    if (!scansManifest(entry, source)) continue;
+  for (const entry of registrationsForProjectManifest(nx, source)) {
     const options = parseProtobufPluginOptions(
       typeof entry === 'string' ? undefined : entry.options,
     );

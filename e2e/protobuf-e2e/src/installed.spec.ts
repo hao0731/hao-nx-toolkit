@@ -643,6 +643,86 @@ message Detail { string value = 1; }
           '-qm',
           'Baseline',
         );
+        const visibilityRoot = join(workspace, 'visibility');
+        const nativeRoot = join(visibilityRoot, 'native');
+        await mkdir(nativeRoot, { recursive: true });
+        await writeFile(join(nativeRoot, 'buf.yaml'), 'version: v2\n');
+        await writeFile(
+          join(nativeRoot, 'sample.proto'),
+          'syntax = "proto3"; package example.v1; message Sample {}\n',
+        );
+        const visibilityCases = [
+          [
+            'contract',
+            'visibility-contract',
+            'visibility/contract',
+            'proto-image',
+          ],
+          ['adopt', 'visibility-adopt', 'visibility/native', 'proto-image'],
+          ['codegen', 'visibility-codegen', 'visibility/stubs', 'codegen'],
+        ] as const;
+        const createVisibilityProject = (
+          [generator, name, root]: (typeof visibilityCases)[number],
+          ...options: string[]
+        ) =>
+          generate(
+            generator,
+            '--name=' + name,
+            '--directory=' + root,
+            ...(generator === 'codegen'
+              ? ['--contract=status-api', '--preset=go-grpc']
+              : []),
+            ...options,
+          );
+        const visibilityConfig = await readFile(nxJson, 'utf8');
+        for (const kind of ['.nxignore', '.gitignore', 'scope']) {
+          const rule = join(workspace, kind);
+          if (kind === 'scope') {
+            const config = JSON.parse(visibilityConfig);
+            config.plugins[0].exclude = ['visibility/**'];
+            await writeFile(nxJson, JSON.stringify(config));
+          } else {
+            await writeFile(rule, 'visibility/**\n');
+          }
+          try {
+            const graph = (await nx(['show', 'projects', '--json'])).stdout;
+            const staged = (await git('ls-files', '-s')).stdout;
+            const before = await workspaceDigest(workspace);
+            for (const project of visibilityCases) {
+              for (const options of [['--dry-run'], []]) {
+                await expect(
+                  createVisibilityProject(project, ...options),
+                ).rejects.toThrow(/prospective Nx graph failed/);
+                expect(await workspaceDigest(workspace)).toBe(before);
+                expect((await git('ls-files', '-s')).stdout).toBe(staged);
+                expect((await nx(['show', 'projects', '--json'])).stdout).toBe(
+                  graph,
+                );
+              }
+            }
+          } finally {
+            if (kind === 'scope') await writeFile(nxJson, visibilityConfig);
+            else await rm(rule);
+          }
+        }
+        for (const project of visibilityCases) {
+          const [generator, name, root, target] = project;
+          await createVisibilityProject(project);
+          const { stdout } = await nx(['show', 'project', name, '--json']);
+          expect(JSON.parse(stdout)).toMatchObject({
+            name,
+            root,
+            targets: {
+              [target]: {
+                executor:
+                  packageName +
+                  ':' +
+                  (generator === 'codegen' ? 'codegen' : 'bundle'),
+              },
+            },
+          });
+        }
+        await rm(visibilityRoot, { recursive: true });
         const activeNx = await readFile(nxJson, 'utf8');
         const dormantNx = JSON.parse(activeNx);
         delete dormantNx.plugins;

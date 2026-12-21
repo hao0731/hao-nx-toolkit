@@ -17,7 +17,7 @@ import {
 } from './preflight';
 import {
   candidateProject,
-  validateProspectivePeerGraph,
+  validateProspectiveProject,
 } from '../prospective-graph';
 import type { ContractOptions } from './schema';
 
@@ -135,9 +135,8 @@ export default async function contractGenerator(
   };
   if (graph) {
     const nx = readNxJson(tree) ?? {};
-    await validateProspectivePeerGraph(
+    await validateProspectiveProject(
       tree,
-      nx,
       { ...candidateProject(tree, name, project), ...files },
       name,
       root,

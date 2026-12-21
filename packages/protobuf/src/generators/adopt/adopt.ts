@@ -33,7 +33,7 @@ import {
 } from '../contract/preflight';
 import {
   candidateProject,
-  validateProspectivePeerGraph,
+  validateProspectiveProject,
 } from '../prospective-graph';
 import type { AdoptOptions } from './schema';
 
@@ -226,9 +226,8 @@ export default async function adoptGenerator(
       : created;
   if (graph) {
     const nx = readNxJson(tree) ?? {};
-    await validateProspectivePeerGraph(
+    await validateProspectiveProject(
       tree,
-      nx,
       usePackage || tree.isFile(file)
         ? { [file]: JSON.stringify(configuration) }
         : candidateProject(tree, name, created),
