@@ -6,14 +6,17 @@ import {
   type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
+import { lstatSync } from 'node:fs';
 import { stringify } from 'yaml';
-import { isPinnedGenerator, readLocalTemplate } from '../../config/template';
+import { loadCodegen } from '../../tools/codegen-identity';
+import { readLocalTemplate } from '../../config/template';
 import { readCodegenManifest } from '../../config/codegen';
 import {
   parseProtobufPluginOptions,
   registrations,
   registrationsForProjectManifest,
   scansManifest,
+  workspaceCodegenRuntime,
 } from '../../config/plugin';
 import {
   assertCodegenTarget,
@@ -73,6 +76,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     config: 'buf.gen.yaml',
     outputDirectory,
     generatedMode,
+    workingDirectory: options.workingDirectory,
   };
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
   const { outputPath } = readCodegenManifest(
@@ -141,11 +145,17 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       `Cannot scaffold "${name}" over existing project, settings or output files.`,
     );
   }
-  const cache = readLocalTemplate(
-    templateText,
-    'buf.gen.yaml',
-    outputDirectory,
-  ).plugins.every(isPinnedGenerator);
+  const runtime = workspaceCodegenRuntime(readNxJson(tree) ?? {}, root);
+  const { cache } = loadCodegen(
+    tree.root,
+    root,
+    (file) =>
+      file === root + '/protobuf.codegen.json' ? manifestText : templateText,
+    runtime,
+    (absolute, relative) =>
+      lstatSync(absolute, { throwIfNoEntry: false })?.isDirectory() === true ||
+      tree.children(relative).length > 0,
+  );
   preflightGeneratedTargets(
     tree,
     name,

@@ -1,4 +1,6 @@
 import type { NxJsonConfiguration, ProjectConfiguration } from '@nx/devkit';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { minimatch } from 'minimatch';
 import { posix } from 'node:path';
 import {
@@ -6,7 +8,7 @@ import {
   isCachedContractExecutor,
   protobufPlugin,
 } from './contract-inputs';
-import { readLocalRuntime } from './codegen';
+import { readRuntime } from './codegen';
 import { relativePath } from '../generators/locations';
 
 const defaults = {
@@ -28,7 +30,7 @@ export function parseProtobufPluginOptions(raw?: unknown) {
     throw new Error('Protobuf plugin options must be an object.');
   }
   const input = (raw ?? {}) as Record<string, unknown>;
-  readLocalRuntime(input.runtime, 'Protobuf plugin');
+  const runtime = readRuntime(input.runtime, 'Protobuf plugin');
   const targetNames = { ...defaults };
   for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
     const value = input[key] ?? defaults[key];
@@ -56,7 +58,7 @@ export function parseProtobufPluginOptions(raw?: unknown) {
       'Choose a Protobuf bundleDirectory below the workspace outside reserved directories.',
     );
   }
-  return { ...targetNames, bundleDirectory };
+  return { ...targetNames, bundleDirectory, runtime };
 }
 
 export { protobufPlugin };
@@ -104,6 +106,31 @@ export function registrationsForProjectManifest(
   if (configured.length && !matching.length)
     throw new Error('The Protobuf plugin scope excludes "' + file + '".');
   return matching;
+}
+
+export function workspaceCodegenRuntime(
+  nx: NxJsonConfiguration,
+  root: string,
+  files: readonly string[] = ['project.json'],
+) {
+  const selected = registrations(nx).filter((entry) =>
+    files.some((file) => scansManifest(entry, posix.join(root, file))),
+  );
+  if (selected.length > 1) {
+    throw new Error(
+      `Multiple Protobuf plugin registrations match "${root}". Narrow the include and exclude patterns.`,
+    );
+  }
+  const [entry] = selected;
+  return typeof entry === 'object'
+    ? parseProtobufPluginOptions(entry.options).runtime
+    : undefined;
+}
+
+export function codegenProjectFiles(workspace: string, root: string) {
+  return ['project.json', 'package.json'].filter((name) =>
+    existsSync(join(workspace, root, name)),
+  );
 }
 
 export interface PackageProject {

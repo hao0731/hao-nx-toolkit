@@ -59,7 +59,6 @@ const imagePattern =
 const platformPattern = /^linux\/(?:amd64|arm64)$/;
 const bufPathPattern = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.-]+)+$/;
 
-const exec = promisify(execFile);
 const commandTimeout = 30_000;
 const generateTimeout = 300_000;
 
@@ -76,7 +75,7 @@ async function docker(
   signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const { stdout } = await exec('docker', args, {
+    const { stdout } = await promisify(execFile)('docker', args, {
       encoding: 'utf8',
       timeout,
       signal,

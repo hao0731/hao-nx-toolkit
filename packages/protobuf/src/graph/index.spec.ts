@@ -386,3 +386,69 @@ it('infers an uncached target for a native executable path with declared workspa
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+it('infers an uncached Docker generation target without looking for host tools', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-docker-graph-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'gen'));
+    writeFileSync(join(workspaceRoot, 'gen/project.json'), '{"name":"stubs"}');
+    writeFileSync(
+      join(workspaceRoot, 'gen/protobuf.codegen.json'),
+      JSON.stringify({
+        contract: 'api',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'committed',
+      }),
+    );
+    writeFileSync(
+      join(workspaceRoot, 'gen/buf.gen.yaml'),
+      'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+    );
+    const [[, result]] = await createNodesV2[1](
+      ['gen/project.json'],
+      { runtime: { type: 'docker', image: 'missing-fixture:1' } },
+      { workspaceRoot, nxJsonConfiguration: {} },
+    );
+    expect(result.projects?.gen.targets?.codegen).toMatchObject({
+      cache: false,
+      outputs: ['{workspaceRoot}/gen/generated'],
+    });
+    expect(result.projects?.gen.targets?.['check-generated']?.cache).toBe(
+      false,
+    );
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('rejects explicitly nested Docker invocations from self-contained Docker templates', () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-nested-docker-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'gen'));
+    writeFileSync(join(workspaceRoot, 'gen/project.json'), '{"name":"stubs"}');
+    writeFileSync(
+      join(workspaceRoot, 'gen/protobuf.codegen.json'),
+      JSON.stringify({
+        contract: 'api',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'committed',
+        runtime: { type: 'docker', image: 'fixture:1' },
+      }),
+    );
+    writeFileSync(
+      join(workspaceRoot, 'gen/buf.gen.yaml'),
+      'version: v2\nplugins: [{local: [/usr/bin/docker, run, foo], out: generated}]\n',
+    );
+    expect(() =>
+      createNodesV2[1](
+        ['gen/project.json'],
+        {},
+        { workspaceRoot, nxJsonConfiguration: {} },
+      ),
+    ).toThrow(/nested Docker/i);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});

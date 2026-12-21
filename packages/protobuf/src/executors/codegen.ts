@@ -1,5 +1,7 @@
 import type { ExecutorContext, TargetConfiguration } from '@nx/devkit';
+import { execFileSync, spawn } from 'node:child_process';
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -21,13 +23,16 @@ import {
   generatorTool,
   isPinnedGenerator,
 } from '../config/template';
+import { codegenProjectFiles, workspaceCodegenRuntime } from '../config/plugin';
+import { runDockerGeneration } from '../runtime/docker';
 import { resolveProtobufContract } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
 import {
   checkLocalGenerator,
   findLocalGenerator,
 } from '../tools/local-generators';
-import { runBuf, safePath } from './contract';
+import { readBufVersion, resolveBuf } from '../tools/buf';
+import { safePath } from './contract';
 
 export default async function codegen(
   _options: object,
@@ -43,12 +48,21 @@ export async function checkGenerated(
   return generate(context, true);
 }
 
-function generate(context: ExecutorContext, checkOnly: boolean) {
+async function generate(context: ExecutorContext, checkOnly: boolean) {
   const { root, projectName, projectGraph } = context;
   const project = projectName && projectGraph?.nodes[projectName]?.data;
   if (!project || !projectGraph)
     throw new Error('Select a Protobuf generated project.');
-  const settings = loadCodegen(root, project.root);
+  const settings = loadCodegen(
+    root,
+    project.root,
+    undefined,
+    workspaceCodegenRuntime(
+      context.nxJsonConfiguration,
+      project.root,
+      codegenProjectFiles(root, project.root),
+    ),
+  );
   const contract = resolveProtobufContract(projectGraph, settings.contract);
   const image = safePath(root, contract.bundle.output);
   const output = settings.output;
@@ -56,7 +70,13 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
     throw new Error('check-generated requires committed Protobuf output.');
   }
   if (!checkOnly) assertGeneratedOwnership(output);
+  const { runtime } = settings;
   const plugins = settings.template.plugins.map((plugin) => {
+    if (runtime.type === 'docker') {
+      return 'protoc_builtin' in plugin && plugin.protoc_path === undefined
+        ? { ...plugin, protoc_path: 'protoc' }
+        : plugin;
+    }
     if ('protoc_builtin' in plugin) {
       if (plugin.protoc_path !== undefined) return plugin;
       const executable = findLocalGenerator(root, 'protoc');
@@ -74,7 +94,9 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
     checkLocalGenerator(tool, executable, settings.cwd ?? root);
     return { ...plugin, local: [executable, ...plugin.local.slice(1)] };
   });
-  const knownOutput = settings.template.plugins.every(isPinnedGenerator);
+  const knownOutput =
+    runtime.type === 'local' &&
+    settings.template.plugins.every(isPinnedGenerator);
   const staging = checkOnly
     ? mkdtempSync(join(tmpdir(), 'protobuf-drift-'))
     : acquireStaging(output);
@@ -85,17 +107,44 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
     mkdirSync(work);
     const template = join(staging, 'buf.gen.yaml');
     writeFileSync(template, JSON.stringify({ ...settings.template, plugins }));
-    if (
-      !runBuf(root, settings.cwd ?? work, [
-        'generate',
-        image,
-        '--template',
-        template,
-        '--output',
-        work,
-      ])
-    ) {
-      return { success: false };
+    const controller = new AbortController();
+    const abort = () =>
+      controller.abort(new Error('Buf generation cancelled.'));
+    process.on('SIGINT', abort);
+    process.on('SIGTERM', abort);
+    try {
+      if (runtime.type === 'docker') {
+        const imagePath = join(staging, 'schema.binpb');
+        copyFileSync(image, imagePath);
+        await runDockerGeneration(
+          runtime,
+          { imagePath, templatePath: template, outputBase: work },
+          controller.signal,
+        );
+      } else {
+        const timeout = setTimeout(() => {
+          controller.abort(
+            new Error('Buf generation timed out after 300 seconds.'),
+          );
+        }, 300_000);
+        try {
+          const generated = await generateLocally(
+            root,
+            settings.cwd ?? work,
+            image,
+            template,
+            work,
+            controller.signal,
+          );
+          if (!generated) return { success: false };
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      controller.signal.throwIfAborted();
+    } finally {
+      process.off('SIGINT', abort);
+      process.off('SIGTERM', abort);
     }
     const relativeOutput = settings.outputPath.slice(project.root.length + 1);
     const candidate = join(work, ...relativeOutput.split('/'));
@@ -163,6 +212,74 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
   } finally {
     if (!preserveStaging) rmSync(staging, { recursive: true, force: true });
   }
+}
+
+function generateLocally(
+  root: string,
+  cwd: string,
+  image: string,
+  template: string,
+  output: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const buf = resolveBuf(root);
+  readBufVersion(root);
+  signal.throwIfAborted();
+  const windows = process.platform === 'win32';
+  const child = spawn(
+    buf.executable,
+    [
+      ...buf.args,
+      'generate',
+      image,
+      '--template',
+      template,
+      '--output',
+      output,
+      '--disable-symlinks',
+    ],
+    {
+      cwd,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      detached: !windows,
+      windowsHide: true,
+    },
+  );
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      if (child.pid === undefined) return;
+      try {
+        // Buf starts child processes for local generators. Terminate the whole invocation.
+        if (windows) {
+          execFileSync(
+            'taskkill.exe',
+            ['/PID', String(child.pid), '/T', '/F'],
+            {
+              stdio: 'ignore',
+              timeout: 10_000,
+              windowsHide: true,
+            },
+          );
+        } else {
+          process.kill(-child.pid, 'SIGKILL');
+        }
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    child.once('error', reject);
+    child.once('close', (code, terminationSignal) => {
+      signal.removeEventListener('abort', stop);
+      if (signal.aborted) {
+        reject(signal.reason);
+      } else {
+        if (terminationSignal)
+          console.error(`Buf generate terminated with ${terminationSignal}.`);
+        resolve(code === 0);
+      }
+    });
+  });
 }
 
 function acquireStaging(output: string) {

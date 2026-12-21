@@ -152,3 +152,36 @@ it('reports the native working directory and leaves custom commands unverified',
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('reports self-contained Docker generation without checking container tools on the host', () => {
+  const tree = createTreeWithEmptyWorkspace();
+  addProjectConfiguration(tree, 'stubs', { root: 'stubs' });
+  tree.write(
+    'stubs/protobuf.codegen.json',
+    JSON.stringify({
+      contract: 'api',
+      config: 'buf.gen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'committed',
+      runtime: { type: 'docker', image: 'toolchain:1' },
+    }),
+  );
+  tree.write(
+    'stubs/buf.gen.yaml',
+    'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+  );
+  const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  try {
+    doctor(tree);
+    expect(info.mock.calls.flat().join(' ')).toContain('runtime docker');
+    expect(info.mock.calls.flat().join(' ')).toContain('toolchain:1');
+    expect(
+      [...info.mock.calls, ...warn.mock.calls].some(([message]) =>
+        String(message).startsWith('protoc-gen-go:'),
+      ),
+    ).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

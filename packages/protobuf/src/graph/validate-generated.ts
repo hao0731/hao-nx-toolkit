@@ -1,8 +1,13 @@
-import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
+import type {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { hasInputExclusion } from '../config/contract-inputs';
 import { codegenManifest, overlaps } from '../config/codegen';
+import { codegenProjectFiles, workspaceCodegenRuntime } from '../config/plugin';
 import { escapeOutputPath } from '../config/nx-output';
 import { protobufBundleExecutor } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
@@ -90,6 +95,7 @@ export function codegenTarget(
     '{projectRoot}/project.json',
     '{projectRoot}/package.json',
     '{workspaceRoot}/package.json',
+    '{workspaceRoot}/nx.json',
     ...[
       'pnpm-lock.yaml',
       'package-lock.json',
@@ -154,9 +160,20 @@ export function validateCodegenTarget(
   workspaceRoot: string,
   name: string,
   projects: Record<string, ProjectConfiguration>,
+  nx: NxJsonConfiguration,
 ): void {
   const project = projects[name];
-  const settings = loadCodegen(workspaceRoot, project.root);
+  const settings = loadCodegen(
+    workspaceRoot,
+    project.root,
+    undefined,
+    workspaceCodegenRuntime(
+      nx,
+      project.root,
+      codegenProjectFiles(workspaceRoot, project.root),
+    ),
+  );
+
   const target = Object.values(project.targets ?? {}).filter(
     (item) => item.executor === codegenExecutor,
   );

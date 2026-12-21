@@ -174,3 +174,59 @@ it('rejects a generated project root that would contain an existing image', () =
   );
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('records the workspace directory for a relative Buf plugin when scaffolding', () => {
+  const tree = workspace();
+  const template =
+    'version: v2\nplugins: [{local: "./bin/plugin", out: generated}]\n';
+  tree.write('tools/buf.gen.yaml', template);
+  tree.write('tools/bin/plugin', 'fixture');
+  codegen(tree, {
+    name: 'custom',
+    contract: 'status',
+    preset: 'custom',
+    template: 'tools/buf.gen.yaml',
+    workingDirectory: 'tools',
+  });
+  const root = 'libs/generated/protobuf/custom';
+  expect(
+    parse(tree.read(root + '/protobuf.codegen.json', 'utf8') ?? ''),
+  ).toMatchObject({ workingDirectory: 'tools' });
+  expect(tree.read(root + '/buf.gen.yaml', 'utf8')).toBe(template);
+});
+
+it.each([
+  ['./bin/plugin', undefined, undefined, /requires workingDirectory/],
+  ['./bin/plugin', 'missing', undefined, /existing workspace directory/],
+  ['./bin/plugin', 'other/.. /tools', undefined, /invalid workingDirectory/],
+  [
+    'docker',
+    undefined,
+    { type: 'docker', image: 'fixture:1' },
+    /nested Docker/,
+  ],
+] as const)(
+  'refuses an invalid execution setup before scaffolding',
+  (plugin, workingDirectory, runtime, message) => {
+    const tree = workspace();
+    if (runtime)
+      updateNxJson(tree, {
+        plugins: [{ plugin: '@hao-nx-toolkit/protobuf', options: { runtime } }],
+      });
+    tree.write(
+      'tools/native.yaml',
+      'version: v2\nplugins: [{local: "' + plugin + '", out: generated}]\n',
+    );
+    const before = tree.listChanges();
+    expect(() =>
+      codegen(tree, {
+        name: 'custom',
+        contract: 'status',
+        preset: 'custom',
+        template: 'tools/native.yaml',
+        workingDirectory,
+      }),
+    ).toThrow(message);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

@@ -1,3 +1,4 @@
+import { readDockerRuntime } from '../runtime/docker';
 import { checkProjectName, relativePath } from '../generators/locations';
 
 export const codegenManifest = 'protobuf.codegen.json';
@@ -15,11 +16,18 @@ export function readCodegenManifest(
     additionalInputs: inputs,
     runtime,
   } = JSON.parse(source);
-  readLocalRuntime(runtime, label);
+  const executionRuntime = readRuntime(runtime, label);
   const workingDirectory =
     cwd === undefined
       ? undefined
       : relativePath(cwd, `${label} workingDirectory`);
+  if (
+    workingDirectory !== undefined &&
+    workingDirectory !== '.' &&
+    !workingDirectory.split('/').every(portableOutputSegment)
+  ) {
+    throw new Error(`${label} uses an invalid workingDirectory path.`);
+  }
   if (
     workingDirectory
       ?.split('/')
@@ -79,6 +87,7 @@ export function readCodegenManifest(
     );
   }
   return {
+    runtime: executionRuntime,
     workingDirectory,
     additionalInputs,
     contract: contract as string,
@@ -101,8 +110,16 @@ function containsPath(parent: string, entry: string): boolean {
   return comparable === normalized || comparable.startsWith(normalized + '/');
 }
 
-export function readLocalRuntime(input: unknown, label: string): void {
+export function readRuntime(input: unknown, label: string) {
   if (input === undefined) return;
+  if (
+    input &&
+    typeof input === 'object' &&
+    'type' in input &&
+    input.type === 'docker'
+  ) {
+    return readDockerRuntime(input);
+  }
   if (
     !input ||
     typeof input !== 'object' ||
@@ -111,8 +128,9 @@ export function readLocalRuntime(input: unknown, label: string): void {
     input.type !== 'local' ||
     Object.keys(input).length !== 1
   ) {
-    throw new Error(`${label} runtime must be an object with type "local".`);
+    throw new Error(`${label} runtime must have type "local" or "docker".`);
   }
+  return { type: 'local' as const };
 }
 
 function readAdditionalInputs(input: unknown, label: string): string[] {

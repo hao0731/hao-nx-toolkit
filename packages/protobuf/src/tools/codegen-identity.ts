@@ -17,10 +17,20 @@ export function loadCodegen(
   workspace: string,
   root: string,
   read = (file: string) => readFileSync(safePath(workspace, file), 'utf8'),
+  defaultRuntime?: ReturnType<typeof import('../config/codegen').readRuntime>,
+  isDirectory = (path: string, _relative: string) =>
+    lstatSync(path, { throwIfNoEntry: false })?.isDirectory(),
 ) {
   const filename = posix.join(root, codegenManifest);
   const source = read(filename);
   const settings = readCodegenManifest(source, filename, root);
+  const runtime = settings.runtime ??
+    defaultRuntime ?? { type: 'local' as const };
+  if (runtime.type === 'docker' && settings.workingDirectory !== undefined) {
+    throw new Error(
+      `${filename} Docker runtime uses /work and does not accept workingDirectory.`,
+    );
+  }
   const templatePath = posix.join(root, settings.template);
   const templateSource = read(templatePath);
   const { outputPath } = settings;
@@ -31,7 +41,8 @@ export function loadCodegen(
       : safePath(workspace, settings.workingDirectory);
   if (
     cwd !== undefined &&
-    !lstatSync(cwd, { throwIfNoEntry: false })?.isDirectory()
+    settings.workingDirectory !== undefined &&
+    !isDirectory(cwd, settings.workingDirectory)
   ) {
     throw new Error(
       `${filename} workingDirectory must be an existing workspace directory.`,
@@ -43,6 +54,19 @@ export function loadCodegen(
     settings.output,
   );
   if (
+    runtime.type === 'docker' &&
+    template.plugins.some(
+      (plugin) =>
+        !('protoc_builtin' in plugin) &&
+        /^docker(?:\.exe)?$/i.test(win32.basename(plugin.local[0])),
+    )
+  ) {
+    throw new Error(
+      `${filename} cannot run a nested Docker command in the Docker runtime.`,
+    );
+  }
+  if (
+    runtime.type === 'local' &&
     cwd === undefined &&
     template.plugins.some((plugin) => {
       const path =
@@ -62,12 +86,16 @@ export function loadCodegen(
   }
   return {
     ...settings,
+    runtime,
     cwd,
     templateFile: settings.template,
     source,
     templateSource,
     template,
-    cache: cwd === undefined && template.plugins.every(isPinnedGenerator),
+    cache:
+      runtime.type === 'local' &&
+      cwd === undefined &&
+      template.plugins.every(isPinnedGenerator),
     output,
   };
 }

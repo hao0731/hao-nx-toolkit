@@ -10,6 +10,8 @@ import { inferredContractTargets } from '../config/contract-targets';
 import {
   assertContractTargets,
   parseProtobufPluginOptions,
+  codegenProjectFiles,
+  workspaceCodegenRuntime,
   type PackageProject,
 } from '../config/plugin';
 import { readBufWorkspace } from '../config/workspace';
@@ -22,7 +24,7 @@ import { codegenTarget, driftTarget } from './validate-generated';
 
 export const createNodesV2: CreateNodesV2 = [
   '**/{project.json,package.json}',
-  (files, rawOptions, { workspaceRoot }) => {
+  (files, rawOptions, { workspaceRoot, nxJsonConfiguration }) => {
     const options = parseProtobufPluginOptions(rawOptions);
     const roots = new Map<
       string,
@@ -61,7 +63,18 @@ export const createNodesV2: CreateNodesV2 = [
               'Declare a separate Protobuf generated project below the workspace root.',
             );
           }
-          const settings = loadCodegen(workspaceRoot, root);
+          const settings = loadCodegen(
+            workspaceRoot,
+            root,
+            undefined,
+            options.runtime ??
+              workspaceCodegenRuntime(
+                nxJsonConfiguration,
+                root,
+                codegenProjectFiles(workspaceRoot, root),
+              ),
+          );
+
           const target = options.codegenTargetName;
           if (
             project.targets?.[target] ||

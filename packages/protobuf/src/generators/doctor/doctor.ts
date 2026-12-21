@@ -1,7 +1,8 @@
-import { getProjects, logger, type Tree } from '@nx/devkit';
+import { getProjects, logger, readNxJson, type Tree } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join, posix, resolve } from 'node:path';
+import { workspaceCodegenRuntime } from '../../config/plugin';
 import { overlaps } from '../../config/codegen';
 import { assertGeneratedOwnership } from '../../config/generated-files';
 import { readBufWorkspace } from '../../config/workspace';
@@ -84,20 +85,33 @@ export default function doctor(tree: Tree): void {
     if (!tree.exists(posix.join(project.root, 'protobuf.codegen.json')))
       continue;
     report(name, () => {
-      const settings = loadCodegen(tree.root, project.root, (file) => {
-        safePath(tree.root, file);
-        const source = tree.read(file, 'utf8');
-        if (source === null) throw new Error(`Missing ${file}.`);
-        return source;
-      });
-      const { outputPath } = settings;
+      const settings = loadCodegen(
+        tree.root,
+        project.root,
+        (file) => {
+          safePath(tree.root, file);
+          const source = tree.read(file, 'utf8');
+          if (source === null) throw new Error(`Missing ${file}.`);
+          return source;
+        },
+        workspaceCodegenRuntime(
+          readNxJson(tree) ?? {},
+          project.root,
+          ['project.json', 'package.json'].filter((file) =>
+            tree.isFile(posix.join(project.root, file)),
+          ),
+        ),
+      );
+      const { outputPath, runtime } = settings;
       const custom = new Set<string>();
       for (const plugin of settings.template.plugins) {
         const entry = generatorTool(plugin);
         if ('protoc_builtin' in plugin || entry === 'protoc-gen-grpc-java') {
           tools.add('javac');
         }
-        if (isPinnedGenerator(plugin)) {
+        if (runtime.type === 'docker') {
+          custom.add(`${entry}: container tool not verified`);
+        } else if (isPinnedGenerator(plugin)) {
           tools.add(entry);
           if (entry === 'protoc-gen-go' || entry === 'protoc-gen-go-grpc') {
             tools.add('go');
@@ -119,13 +133,17 @@ export default function doctor(tree: Tree): void {
       }
       assertGeneratedOwnership(safePath(tree.root, outputPath));
       return [
-        'runtime local',
-        `working directory "${settings.workingDirectory ?? '(temporary)'}"`,
+        runtime.type === 'docker'
+          ? `runtime docker image ${runtime.image} (not probed)`
+          : 'runtime local',
+        `working directory "${runtime.type === 'docker' ? '/work' : (settings.workingDirectory ?? '(temporary)')}"`,
         `template "${settings.templateFile}"`,
         `output "${outputPath}"`,
         settings.cache
           ? 'cache enabled'
-          : 'cache disabled for custom commands or working directory',
+          : runtime.type === 'docker'
+            ? 'cache disabled for Docker runtime'
+            : 'cache disabled for custom commands or working directory',
         ...custom,
       ].join(', ');
     });

@@ -23,6 +23,10 @@
       "type": "string",
       "description": "Workspace-relative Buf v2 file required for the custom preset."
     },
+    "workingDirectory": {
+      "type": "string",
+      "description": "Workspace-relative directory for native Buf commands."
+    },
     "outputDirectory": {
       "type": "string",
       "default": "generated",

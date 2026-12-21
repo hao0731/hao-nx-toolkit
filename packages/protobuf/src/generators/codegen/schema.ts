@@ -6,5 +6,6 @@ export interface CodegenOptions {
   preset: 'go-grpc' | 'java-grpc' | 'custom';
   template?: string;
   outputDirectory?: string;
+  workingDirectory?: string;
   generatedMode?: 'committed' | 'ephemeral';
 }
