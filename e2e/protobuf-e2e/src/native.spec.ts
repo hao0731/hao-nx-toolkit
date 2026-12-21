@@ -4,17 +4,30 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 const repository = join(import.meta.dirname, '../../..');
 const plugin = '@hao-nx-toolkit/protobuf';
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
+
+async function generatedFiles(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => {
+      const file = relative(root, join(entry.parentPath, entry.name));
+      expect(entry.isFile(), file).toBe(true);
+      return file;
+    })
+    .sort();
+}
 
 it.skipIf(process.platform === 'win32')(
   'uses Go and Node tools with native Buf settings from a packed plugin',
@@ -174,10 +187,20 @@ it.skipIf(process.platform === 'win32')(
       const stubs =
         'generated/example.com/shop/libs/generated/protobuf/inventory-rpc-go/generated/shop/inventory/v1';
       const goOutput = join(root, goProject, stubs);
-      for (const file of ['inventory.pb.go', 'inventory_grpc.pb.go']) {
-        expect(await readFile(join(goOutput, file))).toEqual(
-          await readFile(join(parity, stubs, file)),
+      const bufOutputRoot = join(parity, 'generated');
+      const nxOutputRoot = join(root, goProject, 'generated');
+      const expectedFiles = await generatedFiles(bufOutputRoot);
+      const actualFiles = await generatedFiles(nxOutputRoot);
+      expect(actualFiles).toContain('.protobuf-generated.json');
+      expect(
+        actualFiles.filter((file) => file !== '.protobuf-generated.json'),
+      ).toEqual(expectedFiles);
+      for (const file of expectedFiles) {
+        expect(await readFile(join(nxOutputRoot, file)), file).toEqual(
+          await readFile(join(bufOutputRoot, file)),
         );
+      }
+      for (const file of ['inventory.pb.go', 'inventory_grpc.pb.go']) {
         await cp(join(goOutput, file), join(root, tools, 'generated', file));
       }
       await run('go', ['test', './generated'], join(root, tools));

@@ -1,7 +1,8 @@
 # Generate TypeScript with Protobuf on Windows
 
-Buf can start the JavaScript entrypoint with Node on Windows and macOS. This
-works in a custom Buf template without a package-manager command shim.
+Buf can start the JavaScript entrypoint with Node from a custom template.
+The example uses Node directly and has been verified on macOS. Windows
+verification is pending the CI run.
 
 Install `@bufbuild/protoc-gen-es` as a development dependency and
 `@bufbuild/protobuf` as a runtime dependency. Choose compatible versions. Set
