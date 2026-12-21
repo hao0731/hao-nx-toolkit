@@ -4,11 +4,11 @@ import {
   type TargetConfiguration,
   type TargetDependencyConfig,
 } from '@nx/devkit';
-import { posix } from 'node:path';
 import { workspacePath } from '../config/files';
 import { templateInputs } from '../config/template';
 import {
   codegenManifest,
+  overlaps,
   parseGeneratedConfiguration,
   projectOutput,
 } from '../config/generated';
@@ -159,10 +159,4 @@ export function checkGeneratedTarget(
         ' must retain the AsyncAPI codegen executor, bundle prerequisite, and exact output.',
     );
   }
-}
-
-export function overlaps(first: string, second: string): boolean {
-  const a = posix.normalize(first).toLowerCase();
-  const b = posix.normalize(second).toLowerCase();
-  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
 }

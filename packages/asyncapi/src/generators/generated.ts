@@ -11,6 +11,7 @@ import { posix } from 'node:path';
 import {
   codegenManifest,
   generatedSchema,
+  overlaps,
   projectOutput,
   type GeneratedConfiguration,
 } from '../config/generated';
@@ -70,7 +71,7 @@ export async function addGeneratedProject(
   if (
     existing ||
     [...projects.values()].some(
-      ({ root: other }) => other === root || other.startsWith(root + '/'),
+      ({ root: other }) => other !== '.' && overlaps(root, other),
     ) ||
     tree.exists(root) ||
     tree.children(root).length

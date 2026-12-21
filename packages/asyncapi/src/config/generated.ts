@@ -135,3 +135,9 @@ export function projectOutput(
     throw new Error('Create the generated project below the workspace root.');
   return posix.join(root, config.outputDirectory);
 }
+
+export function overlaps(first: string, second: string): boolean {
+  const a = posix.normalize(first).toLowerCase();
+  const b = posix.normalize(second).toLowerCase();
+  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+}

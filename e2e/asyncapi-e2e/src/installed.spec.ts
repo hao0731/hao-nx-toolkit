@@ -204,7 +204,7 @@ it.each(['registry', 'tarball'])(
           '--name=events',
           '--no-interactive',
         ]);
-        await nx([
+        const modelArgs = [
           'generate',
           name + ':models',
           '--name=events-go',
@@ -212,7 +212,11 @@ it.each(['registry', 'tarball'])(
           '--language=go',
           '--package=events',
           '--no-interactive',
+        ];
+        await verifyRejectedGeneratedDirectory(workspace, nx, modelArgs, [
+          'contracts/asyncapi/events/models',
         ]);
+        await nx(modelArgs);
         await nx(['run', 'events-go:codegen', '--output-style=static']);
         expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
       }
@@ -845,6 +849,24 @@ type FixtureRun = (
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
 
+async function verifyRejectedGeneratedDirectory(
+  workspace: string,
+  nx: NxRun,
+  args: string[],
+  directories: string[],
+): Promise<void> {
+  const before = await snapshot(workspace);
+  const graph = await nx(['show', 'projects', '--json']);
+  for (const directory of directories) {
+    await expect(nx([...args, '--directory=' + directory])).rejects.toThrow(
+      /directory is in use/,
+    );
+    expect(await snapshot(workspace)).toBe(before);
+    const current = await nx(['show', 'projects', '--json']);
+    expect(JSON.parse(current.stdout)).toEqual(JSON.parse(graph.stdout));
+  }
+}
+
 async function verifyModels(
   workspace: string,
   nx: NxRun,
@@ -914,6 +936,17 @@ async function verifyModels(
     '--name=sample-ports',
     '--template=tools/ports',
   ];
+  await verifyRejectedGeneratedDirectory(
+    workspace,
+    nx,
+    [
+      'generate',
+      '@hao-nx-toolkit/asyncapi:template',
+      ...templateArgs,
+      '--no-interactive',
+    ],
+    ['contracts/asyncapi/order-events/ports', 'contracts/asyncapi'],
+  );
   await generate('template', ...templateArgs, '--dry-run');
   const portManifest = join(
     workspace,

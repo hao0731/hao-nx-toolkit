@@ -8,13 +8,13 @@ import { posix } from 'node:path';
 import { templateInputs } from '../config/template';
 import {
   codegenManifest,
+  overlaps,
   parseGeneratedConfiguration,
 } from '../config/generated';
 import {
   assertDriftTarget,
   checkGeneratedTarget,
   generatedTarget,
-  overlaps,
 } from './generated';
 import { discoverInputs, workspacePath } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
