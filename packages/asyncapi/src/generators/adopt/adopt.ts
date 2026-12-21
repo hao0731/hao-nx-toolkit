@@ -211,7 +211,6 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   };
   await validateProjectWrites(
     tree,
-    nx,
     name,
     root,
     registered

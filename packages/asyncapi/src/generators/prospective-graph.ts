@@ -1,8 +1,4 @@
-import {
-  type NxJsonConfiguration,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { type ProjectConfiguration, type Tree } from '@nx/devkit';
 import { execFile } from 'node:child_process';
 import {
   cp,
@@ -15,17 +11,8 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  posix,
-  relative,
-  sep,
-} from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { asyncapiPlugin, matchesPluginManifest } from '../config/plugin';
 import { isDiskWorkspace } from './output-preflight';
 import { checkLocation } from './paths';
 
@@ -33,43 +20,19 @@ const run = promisify(execFile);
 
 export async function validateProjectWrites<T>(
   tree: Tree,
-  nx: NxJsonConfiguration,
   project: string,
   root: string,
   expectedTargets: ReadonlyArray<readonly [string, string]>,
   write: (candidate: Tree) => T,
 ): Promise<T> {
-  if (
-    !nx.plugins?.some(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) !==
-        asyncapiPlugin,
-    ) ||
-    !isDiskWorkspace(tree)
-  ) {
-    return write(tree);
-  }
-  return validateWrites(tree, write, async (files, candidate) => {
-    const registration = nx.plugins?.find(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
-        asyncapiPlugin,
-    );
-    const infer =
-      registration &&
-      ['project.json', 'package.json'].some((file) => {
-        const manifest = posix.join(root, file);
-        return (
-          candidate.isFile(manifest) &&
-          matchesPluginManifest(manifest, registration)
-        );
-      });
-    await validateGraph(tree.root, files, {
+  if (!isDiskWorkspace(tree)) return write(tree);
+  return validateWrites(tree, write, (files) =>
+    validateGraph(tree.root, files, {
       name: project,
       root,
-      executors: infer ? expectedTargets : [],
-    });
-  });
+      executors: expectedTargets,
+    }),
+  );
 }
 
 type ProjectExpectation = {
@@ -195,7 +158,7 @@ async function validateGraph(
     } catch {
       const subject = expectation ? `"${expectation.name}"` : 'AsyncAPI';
       throw new Error(
-        `Cannot configure ${subject} because the prospective Nx project graph is invalid. Review the project's inferred targets, plugin order, and targetDefaults.`,
+        `Cannot configure ${subject} because the prospective Nx project graph is invalid. Review the project's ignore rules, plugin scope, inferred targets, and targetDefaults.`,
       );
     }
   } finally {

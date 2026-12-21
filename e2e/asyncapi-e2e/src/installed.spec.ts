@@ -304,6 +304,100 @@ it(
   300_000,
 );
 
+it(
+  'rejects AsyncAPI generators that would create projects hidden from Nx',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      const ignore = join(workspace, '.nxignore');
+      const gitignore = join(workspace, '.gitignore');
+      const config = join(workspace, 'nx.json');
+      const initialConfig = await readFile(config, 'utf8');
+      const contract = [
+        'generate',
+        pluginName + ':contract',
+        '--name=visible-events',
+        '--no-interactive',
+      ];
+      const contractRoot = 'contracts/asyncapi/visible-events';
+      const governance = [...governanceArgs, '--skipInstall'];
+      await writeFile(ignore, 'asyncapi-governance/**\n');
+      await run('git', ['init', '-q']);
+      await run('git', ['add', '.nxignore', 'nx.json']);
+      const index = async () =>
+        (await run('git', ['ls-files', '--stage'])).stdout;
+      const show = async () =>
+        (await nx(['show', 'projects', '--json'])).stdout;
+      const rejectsWithoutWrites = async (args: string[]) => {
+        const graph = await show();
+        const before = await snapshot(workspace);
+        const staged = await index();
+        await expect(nx(args)).rejects.toThrow(/prospective Nx project graph/);
+        expect(await snapshot(workspace)).toBe(before);
+        expect(await index()).toBe(staged);
+        expect(await show()).toBe(graph);
+      };
+      const checkTarget = async (name: string, target: string) => {
+        const { stdout } = await nx(['show', 'project', name, '--json']);
+        expect(JSON.parse(stdout).targets[target].executor).toBe(
+          pluginName + ':' + target,
+        );
+      };
+
+      await rejectsWithoutWrites(governance);
+      await writeFile(ignore, contractRoot + '/**\n');
+      await rejectsWithoutWrites([...contract, '--dry-run']);
+      await rejectsWithoutWrites(contract);
+      await writeFile(ignore, '');
+      await writeFile(
+        config,
+        JSON.stringify({
+          ...JSON.parse(initialConfig),
+          plugins: [{ plugin: pluginName, exclude: [contractRoot + '/**'] }],
+        }),
+      );
+      await rejectsWithoutWrites(contract);
+      await writeFile(config, initialConfig);
+      await nx(contract);
+      await checkTarget('visible-events', 'bundle');
+
+      const native = 'native/events';
+      await mkdir(join(workspace, native), { recursive: true });
+      await writeFile(
+        join(workspace, native, 'asyncapi.yaml'),
+        await readFile(join(workspace, contractRoot, 'asyncapi.yaml')),
+      );
+      await writeFile(gitignore, native + '/project.json\n');
+      await rejectsWithoutWrites([
+        'generate',
+        pluginName + ':adopt',
+        '--name=native-events',
+        '--directory=' + native,
+        '--entry=asyncapi.yaml',
+        '--no-interactive',
+      ]);
+
+      const models = [
+        'generate',
+        pluginName + ':models',
+        '--name=visible-models',
+        '--contract=visible-events',
+        '--language=go',
+        '--package=events',
+        '--no-interactive',
+      ];
+      const generated = 'libs/generated/asyncapi/visible-models';
+      await writeFile(ignore, generated + '/asyncapi.codegen.json\n');
+      await rejectsWithoutWrites(models);
+      await writeFile(ignore, '');
+      await nx(models);
+      await checkTarget('visible-models', 'codegen');
+
+      await nx(governance);
+      await checkTarget('asyncapi-governance', 'check-deletions');
+    }),
+  300_000,
+);
+
 async function verifySinglePluginPreflight(
   workspace: string,
   nx: InstalledWorkspace['nx'],

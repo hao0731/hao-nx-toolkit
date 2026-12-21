@@ -147,7 +147,6 @@ export default async function initGenerator(
     : createGovernance
       ? await validateProjectWrites(
           tree,
-          updated,
           governance,
           governance,
           [[target, governanceExecutor]],

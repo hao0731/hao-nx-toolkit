@@ -118,7 +118,6 @@ export async function addGeneratedProject(
   }
   return validateProjectWrites(
     tree,
-    nx,
     name,
     root,
     inferred

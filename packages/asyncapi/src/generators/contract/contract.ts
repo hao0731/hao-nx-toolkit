@@ -199,7 +199,6 @@ export default async function contract(tree: Tree, options: ContractOptions) {
 
   await validateProjectWrites(
     tree,
-    nx,
     name,
     root,
     plugin
