@@ -536,10 +536,14 @@ async function verifyContracts(
   const manifest = {
     name: 'legacy-events',
     private: true,
+    keywords: ['shipping'],
     scripts: { test: 'echo retained', lint: 'echo package-lint-retained' },
     nx: {
       tags: ['scope:shared', 'role:production'],
-      metadata: { owner: 'shipping' },
+      metadata: {
+        owner: 'shipping',
+        asyncapiBreaking: { onMissingBaseline: 'skip-new' },
+      },
       targets: { verify: { command: 'echo retained' }, lint: { cache: true } },
     },
   };
@@ -585,6 +589,46 @@ async function verifyContracts(
   const renamedLint = JSON.parse(nxConfigBytes);
   renamedLint.plugins[0].options = { lintTargetName: 'event-lint' };
   await writeFile(nxConfigPath, JSON.stringify(renamedLint));
+  if (nxVersion.startsWith('24.')) {
+    const target = '@hao-nx-toolkit/asyncapi:bundle';
+    const projects = JSON.parse(
+      (await nx(['show', 'projects', '--json'])).stdout,
+    );
+    for (const selector of [
+      'tag:npm:private',
+      'tag:npm:shipping',
+      'name:leg.cy-events',
+    ]) {
+      await writeFile(
+        nxConfigPath,
+        JSON.stringify({
+          ...renamedLint,
+          targetDefaults: {
+            ...renamedLint.targetDefaults,
+            [target]: [{ filter: { projects: [selector] }, inputs: [] }],
+          },
+        }),
+      );
+      const before = await snapshot(workspace);
+      await expect(generate('adopt', ...adopt)).rejects.toThrow(
+        /legacy-events:bundle must retain the inferred AsyncAPI inputs/,
+      );
+      expect(await snapshot(workspace)).toBe(before);
+      expect(
+        JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+      ).toEqual(projects);
+    }
+    renamedLint.targetDefaults = {
+      ...renamedLint.targetDefaults,
+      [target]: [
+        {
+          filter: { projects: ['tag:npm:private', 'name:leg.cy-events'] },
+          inputs: ['...', '{projectRoot}/package.json'],
+        },
+      ],
+    };
+    await writeFile(nxConfigPath, JSON.stringify(renamedLint));
+  }
 
   await generate('adopt', ...adopt, '--dry-run');
   expect(
@@ -596,7 +640,7 @@ async function verifyContracts(
     ...manifest,
     nx: {
       ...manifest.nx,
-      metadata: { owner: 'shipping', asyncapi: { entry: 'events.yaml' } },
+      metadata: { ...manifest.nx.metadata, asyncapi: { entry: 'events.yaml' } },
     },
   });
   await expect(access(join(legacy, 'project.json'))).rejects.toMatchObject({
@@ -611,6 +655,50 @@ async function verifyContracts(
   expect(
     (await nx(['run', 'legacy-events:lint', '--output-style=static'])).stdout,
   ).toContain('package-lint-retained');
+
+  const graph = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+  const legacyProject = graph.nodes['legacy-events'].data;
+  expect(legacyProject.metadata).toMatchObject({
+    asyncapi: { entry: 'events.yaml' },
+  });
+  if (nxVersion.startsWith('24.')) {
+    expect(legacyProject.targets.bundle.inputs).toEqual(
+      expect.arrayContaining([
+        '{workspaceRoot}/services/legacy/events.yaml',
+        '{projectRoot}/package.json',
+      ]),
+    );
+  }
+  const bundle = 'dist/contracts/asyncapi/legacy-events/asyncapi.yaml';
+  expect(
+    local('@hao-nx-toolkit/asyncapi/devkit').resolveAsyncApiContract(
+      graph,
+      'legacy-events',
+    ),
+  ).toEqual({
+    protocol: 'asyncapi',
+    name: 'legacy-events',
+    root: 'services/legacy',
+    entry: 'services/legacy/events.yaml',
+    bundle: { target: 'bundle', output: bundle },
+  });
+  await nx(['run', 'legacy-events:bundle', '--output-style=static']);
+  expect(await readFile(join(workspace, bundle), 'utf8')).toContain(
+    'StatusChanged',
+  );
+  await generate(
+    'models',
+    '--name=legacy-events-go',
+    '--contract=legacy-events',
+    '--language=go',
+    '--package=legacy',
+  );
+  await nx(['run', 'legacy-events-go:codegen', '--output-style=static']);
+  const modelRoot = join(workspace, 'libs/generated/asyncapi/legacy-events-go');
+  expect(
+    await readFile(join(modelRoot, 'generated/StatusChanged.go'), 'utf8'),
+  ).toContain('type StatusChanged struct');
+  await rm(modelRoot, { recursive: true });
 
   await writeFile(entry, valid.replace('action: send', 'action: publish'));
   await expect(generate('adopt', ...adopt)).rejects.toMatchObject({
@@ -627,6 +715,7 @@ async function verifyContracts(
     stderr: expect.stringContaining('path is in use'),
   });
   expect(await readFile(join(legacy, 'package.json'), 'utf8')).toBe(configured);
+  await writeFile(entry, valid);
   // The later fixture tests expect the default target names.
   const restored = JSON.parse(configured);
   delete restored.scripts.lint;
@@ -987,10 +1076,16 @@ async function verifyGeneratedDefaults(
   const original = await readFile(path, 'utf8');
   const config = JSON.parse(original);
   const graph = JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+  const name = args.find((arg) => arg.startsWith('--name='))?.slice(7);
+  if (!name) throw new Error('Expected a named generation fixture.');
+  const selector = 'name:.' + name.slice(1);
   for (const override of [
     { outputs: [] },
     { dependsOn: [] },
     { continuous: true, cache: false },
+    ...(nxVersion.startsWith('24.')
+      ? [[{ filter: { projects: [selector] }, outputs: [] }]]
+      : []),
   ]) {
     config.targetDefaults = {
       ...JSON.parse(original).targetDefaults,
@@ -1008,9 +1103,14 @@ async function verifyGeneratedDefaults(
   }
   config.targetDefaults = {
     ...JSON.parse(original).targetDefaults,
-    '@hao-nx-toolkit/asyncapi:codegen': {
-      inputs: ['...', '{projectRoot}/project.json'],
-    },
+    '@hao-nx-toolkit/asyncapi:codegen': nxVersion.startsWith('24.')
+      ? [
+          {
+            filter: { projects: [selector] },
+            inputs: ['...', '{projectRoot}/project.json'],
+          },
+        ]
+      : { inputs: ['...', '{projectRoot}/project.json'] },
   };
   await writeFile(path, JSON.stringify(config));
   await nx([...args, '--dry-run']);
@@ -1896,8 +1996,19 @@ async function verifyCompatibility(
       )
     ).stdout,
   ).toContain('skipped-new');
+  expect(
+    (
+      await nx([
+        'run',
+        'legacy-events:breaking',
+        '--against=' + emptyBaseline,
+        '--format=json',
+        '--output-style=static',
+      ])
+    ).stdout,
+  ).toContain('skipped-new');
   await git(['read-tree', previousHistory]);
-  await git(['add', 'nx.json', historicalRoot, payload]);
+  await git(['add', 'nx.json', historicalRoot, payload, 'services/legacy']);
   await commit('Original contract');
   const base = (await git(['rev-parse', 'HEAD'])).stdout;
   const index = (await git(['ls-files', '--stage'])).stdout;
@@ -1953,6 +2064,15 @@ async function verifyCompatibility(
       ...args,
     ]);
   expect((await check()).stdout).toContain('asyncapi-governance: pass');
+  const packagePath = join(workspace, 'services/legacy/package.json');
+  const packageBytes = await readFile(packagePath, 'utf8');
+  const packageManifest = JSON.parse(packageBytes);
+  delete packageManifest.nx.metadata.asyncapi;
+  await writeFile(packagePath, JSON.stringify(packageManifest));
+  await expect(check()).rejects.toThrow(
+    /contract-removed \/projects\/legacy-events/,
+  );
+  await writeFile(packagePath, packageBytes);
   config.metadata = {};
   await writeFile(projectFile, JSON.stringify(config));
   await expect(check()).rejects.toThrow('contract-removed');

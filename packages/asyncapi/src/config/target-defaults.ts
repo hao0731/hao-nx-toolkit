@@ -25,19 +25,22 @@ function matchesProject(project: ProjectIdentity, selectors: string[]) {
     const match = (candidate: string, value: string) =>
       candidate === value || posix.matchesGlob(candidate, value);
     const name = project.name ?? '';
+    const isGlob = (value: string) => /[[|*{}()]/.test(value);
     const nameMatches = (value: string) =>
-      match(name, value) ||
-      (!/[[\]?*{}()]/.test(value) &&
-        new RegExp(
-          '(?<![@a-zA-Z0-9-])' +
-            value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
-            '(?![@a-zA-Z0-9-])',
-          'i',
-        ).test(name));
+      name === value ||
+      (isGlob(value)
+        ? match(name, value)
+        : new RegExp(
+            '(?<![@a-zA-Z0-9-])' + value + '(?![@a-zA-Z0-9-])',
+            'i',
+          ).test(name));
     const matches =
       ['*', 'tag:*', 'name:*', 'directory:*'].includes(pattern) ||
       (pattern.startsWith('tag:')
-        ? project.tags?.some((tag) => match(tag, pattern.slice(4)))
+        ? project.tags?.some((tag) => {
+            const value = pattern.slice(4);
+            return tag === value || (isGlob(value) && match(tag, value));
+          })
         : pattern.startsWith('directory:')
           ? match(project.root, pattern.slice(10))
           : pattern.startsWith('name:')

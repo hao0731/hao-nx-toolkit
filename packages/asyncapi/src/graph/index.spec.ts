@@ -130,3 +130,35 @@ it('adds a dependency on the project owning a shared payload referenced by a con
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+it.each([
+  ['contract identity', { asyncapi: { entry: 'events.yaml' } }],
+  [
+    'breaking check settings',
+    {
+      asyncapi: { entry: 'events.yaml' },
+      asyncapiBreaking: { onMissingBaseline: 'skip-new' },
+    },
+  ],
+])('publishes %s for a package.json Nx project', async (_field, metadata) => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-package-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'events'));
+    writeFileSync(
+      join(workspaceRoot, 'events/events.yaml'),
+      'asyncapi: 3.0.0\n',
+    );
+    const file = 'events/package.json';
+    writeFileSync(
+      join(workspaceRoot, file),
+      JSON.stringify({ name: 'events', nx: { metadata } }),
+    );
+    const [result] = await createNodesV2[1]([file], undefined, {
+      workspaceRoot,
+      nxJsonConfiguration: {},
+    });
+    expect(result?.[1].projects?.events.metadata).toMatchObject(metadata);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});

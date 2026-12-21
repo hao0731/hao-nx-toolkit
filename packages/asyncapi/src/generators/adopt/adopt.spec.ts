@@ -181,3 +181,49 @@ it.each(['tag:*', 'directory:*', 'name:*'])(
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('matches an Nx non-glob name token containing a dot before writing', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'native/project.json', { name: 'native' });
+  tree.write('native/events.yaml', 'asyncapi: 3.0.0');
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/asyncapi'],
+    targetDefaults: {
+      bundle: [{ filter: { projects: ['name:nat.ve'] }, inputs: [] }],
+    },
+  });
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, { project: 'native', entry: 'events.yaml' }),
+  ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it.each([
+  [{ private: true }, 'tag:npm:private'],
+  [{}, 'tag:npm:public'],
+  [{ keywords: ['events'] }, 'tag:npm:events'],
+])('checks Nx package tags before adopting %j', async (fields, selector) => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'package.json', {
+    name: 'workspace',
+    workspaces: ['packages/*'],
+  });
+  writeJson(tree, 'packages/native/package.json', {
+    name: 'native',
+    nx: {},
+    ...fields,
+  });
+  tree.write('packages/native/events.yaml', 'asyncapi: 3.0.0');
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/asyncapi'],
+    targetDefaults: {
+      bundle: [{ filter: { projects: [selector] }, inputs: [] }],
+    },
+  });
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, { project: 'native', entry: 'events.yaml' }),
+  ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
+  expect(tree.listChanges()).toEqual(before);
+});

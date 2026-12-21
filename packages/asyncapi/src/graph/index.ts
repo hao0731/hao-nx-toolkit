@@ -190,7 +190,27 @@ export const createNodesV2: CreateNodesV2 = [
           ...(kind === 'bundle' ? { options: { output } } : {}),
         };
       }
-      return [[source, { projects: { [root]: { targets } } }]];
+      // Nx's package plugin constructs its own metadata. Pass through the
+      // AsyncAPI declarations used by executors and graph consumers.
+      const packageBreaking = manifest.nx?.metadata?.asyncapiBreaking;
+      return [
+        [
+          source,
+          {
+            projects: {
+              [root]: {
+                metadata: {
+                  asyncapi: metadata,
+                  ...(packageBreaking !== undefined && {
+                    asyncapiBreaking: packageBreaking,
+                  }),
+                },
+                targets,
+              },
+            },
+          },
+        ],
+      ];
     });
   },
 ];

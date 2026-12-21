@@ -108,10 +108,31 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   const tags = newProject
     ? ['scope:shared', 'role:production']
     : (existing?.tags ?? config.tags);
-  preflightContractDefaults(nx, { name, root, tags }, targetOptions, [
-    manifest?.nx?.targets,
-    project?.targets,
-  ]);
+  // getProjects intentionally excludes the tags Nx derives from package.json.
+  // Include them when evaluating defaults against the prospective graph node.
+  const inferredTags = manifest
+    ? [
+        manifest.private ? 'npm:private' : 'npm:public',
+        ...(Array.isArray(manifest.keywords)
+          ? manifest.keywords.map((keyword: string) => 'npm:' + keyword)
+          : []),
+      ]
+    : [];
+  preflightContractDefaults(
+    nx,
+    {
+      name,
+      root,
+      tags: [
+        ...(tags ?? []),
+        ...(manifest?.nx?.tags ?? []),
+        ...(project?.tags ?? []),
+        ...inferredTags,
+      ],
+    },
+    targetOptions,
+    [manifest?.nx?.targets, project?.targets],
+  );
 
   const entry = validateContractFilePath(options.entry);
   const previous = config.metadata?.asyncapi ?? existing?.metadata?.asyncapi;
