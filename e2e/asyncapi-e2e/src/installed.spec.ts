@@ -286,7 +286,9 @@ it.each(['registry', 'tarball'] as const)(
         );
       },
     ),
-  300_000,
+  // The tarball path runs model generation, bundling and Git history checks
+  // in one workspace. Each individual CLI invocation still has a 120s limit.
+  420_000,
 );
 
 it(
