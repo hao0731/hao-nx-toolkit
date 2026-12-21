@@ -61,6 +61,10 @@ it.each([
     'version: v2\nclean: true\nplugins: [{local: node, out: "generated/.. /manual"}]',
     /invalid plugin output/i,
   ],
+  [
+    'version: v2\nplugins: [{protoc_builtin: java, protoc_path: [protoc, "--descriptor_set_out=manual.binpb"], out: generated}]',
+    /unsupported protoc_path argument/,
+  ],
 ])(
   'refuses an unsafe custom template without changing the tree',
   (template, diagnostic) => {

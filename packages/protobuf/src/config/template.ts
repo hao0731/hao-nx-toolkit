@@ -7,6 +7,13 @@ export const goPlugins = {
   'protoc-gen-go-grpc': '1.6.1',
 } as const;
 
+// Buf manages staged outputs, but protoc flags can write additional files directly.
+const safeProtocArguments = new Set([
+  '--experimental_allow_proto3_optional',
+  '--experimental_editions',
+  '--fatal_warnings',
+]);
+
 export function readLocalTemplate(
   source: string,
   label: string,
@@ -44,6 +51,14 @@ export function readLocalTemplate(
       if (value !== undefined && !isArguments(command)) {
         throw new Error(
           `${label} requires an executable path for protoc_path.`,
+        );
+      }
+      if (
+        isArguments(command) &&
+        command.slice(1).some((argument) => !safeProtocArguments.has(argument))
+      ) {
+        throw new Error(
+          `${label} has an unsupported protoc_path argument. Use only ${[...safeProtocArguments].join(', ')}.`,
         );
       }
       return {

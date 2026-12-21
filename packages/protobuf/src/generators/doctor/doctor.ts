@@ -1,7 +1,7 @@
 import { getProjects, logger, readNxJson, type Tree } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
-import { delimiter, join, posix, resolve } from 'node:path';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, extname, resolve, posix } from 'node:path';
 import { workspaceCodegenRuntime } from '../../config/plugin';
 import { overlaps } from '../../config/codegen';
 import { assertGeneratedOwnership } from '../../config/generated-files';
@@ -9,6 +9,10 @@ import { readBufWorkspace } from '../../config/workspace';
 import { safePath } from '../../executors/contract';
 import { validateSources } from '../adopt/adopt';
 import { generatorTool, isPinnedGenerator } from '../../config/template';
+import {
+  checkLocalGenerator,
+  findLocalGenerator,
+} from '../../tools/local-generators';
 import { loadCodegen } from '../../tools/codegen-identity';
 import { readBufVersion } from '../../tools/buf';
 
@@ -31,22 +35,29 @@ function version(root: string, executable: string, args: string[]): string {
   }).trim();
 }
 
-function findGrpcJava(root: string): string {
+function customToolAvailable(cwd: string, entry: string): boolean {
   const windows = process.platform === 'win32';
-  const program = 'protoc-gen-grpc-java' + (windows ? '.exe' : '');
-  for (const directory of (process.env.PATH ?? '')
-    .split(delimiter)
-    .filter(Boolean)) {
-    const path = join(resolve(root, directory), program);
-    try {
-      accessSync(path, windows ? constants.F_OK : constants.X_OK);
-      return `found at ${path} (verify version against the pinned distribution)`;
-    } catch {
-      // Continue checking the remaining PATH entries.
-    }
-  }
-  throw new Error(
-    `${program} is missing from PATH. Install protoc-gen-grpc-java 1.81.0.`,
+  const paths = /[\\/]/.test(entry)
+    ? [resolve(cwd, entry)]
+    : (process.env.PATH ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .map((directory) => resolve(cwd, directory, entry));
+  const extensions = windows
+    ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : [];
+  return paths.some((file) =>
+    [
+      file,
+      ...(extname(file) ? [] : extensions.map((extension) => file + extension)),
+    ].some((candidate) => {
+      try {
+        accessSync(candidate, windows ? constants.F_OK : constants.X_OK);
+        return statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    }),
   );
 }
 
@@ -103,21 +114,29 @@ export default function doctor(tree: Tree): void {
         ),
       );
       const { outputPath, runtime } = settings;
-      const custom = new Set<string>();
+      const diagnostics = new Set<string>();
+      const pinned = new Set<string>();
       for (const plugin of settings.template.plugins) {
-        const entry = generatorTool(plugin);
+        const protoc =
+          'protoc_builtin' in plugin ? plugin.protoc_path : undefined;
+        const entry = Array.isArray(protoc)
+          ? protoc[0]
+          : (protoc ?? generatorTool(plugin));
         if ('protoc_builtin' in plugin || entry === 'protoc-gen-grpc-java') {
           tools.add('javac');
         }
         if (runtime.type === 'docker') {
-          custom.add(`${entry}: container tool not verified`);
+          diagnostics.add(`${entry}: container tool not verified`);
         } else if (isPinnedGenerator(plugin)) {
-          tools.add(entry);
+          pinned.add(entry);
           if (entry === 'protoc-gen-go' || entry === 'protoc-gen-go-grpc') {
             tools.add('go');
           }
         } else {
-          custom.add(`${entry}: custom tool not verified`);
+          const status = customToolAvailable(settings.cwd ?? tree.root, entry)
+            ? 'custom tool not verified'
+            : 'unavailable (custom tool not verified)';
+          diagnostics.add(`${entry}: ${status}`);
         }
       }
       for (const [otherName, other] of projects) {
@@ -132,6 +151,18 @@ export default function doctor(tree: Tree): void {
         }
       }
       assertGeneratedOwnership(safePath(tree.root, outputPath));
+      for (const entry of pinned) {
+        report(`${name} ${entry}`, () => {
+          const cwd =
+            entry === 'protoc' ? tree.root : (settings.cwd ?? tree.root);
+          const executable = findLocalGenerator(cwd, entry);
+          const actual = checkLocalGenerator(entry, executable, cwd);
+          return (
+            actual ??
+            `found at ${executable} (verify version against the pinned distribution)`
+          );
+        });
+      }
       return [
         runtime.type === 'docker'
           ? `runtime docker image ${runtime.image} (not probed)`
@@ -144,16 +175,13 @@ export default function doctor(tree: Tree): void {
           : runtime.type === 'docker'
             ? 'cache disabled for Docker runtime'
             : 'cache disabled for custom commands or working directory',
-        ...custom,
+        ...diagnostics,
       ].join(', ');
     });
   }
   for (const tool of tools) {
-    // grpc-java implements the protoc plugin protocol and has no version flag.
     report(tool, () =>
-      tool === 'protoc-gen-grpc-java'
-        ? findGrpcJava(tree.root)
-        : version(tree.root, tool, [tool === 'go' ? 'version' : '--version']),
+      version(tree.root, tool, [tool === 'go' ? 'version' : '--version']),
     );
   }
 }

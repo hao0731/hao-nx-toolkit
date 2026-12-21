@@ -113,15 +113,22 @@ export function workspaceCodegenRuntime(
   root: string,
   files: readonly string[] = ['project.json'],
 ) {
-  const selected = registrations(nx).filter((entry) =>
-    files.some((file) => scansManifest(entry, posix.join(root, file))),
-  );
+  const selected = (nx.plugins ?? [])
+    .map((entry, index) => ({ entry, index }))
+    .filter(
+      ({ entry }) =>
+        (typeof entry === 'string' ? entry : entry.plugin) === protobufPlugin &&
+        files.some((file) => scansManifest(entry, posix.join(root, file))),
+    );
   if (selected.length > 1) {
+    const locations = selected
+      .map(({ index }) => `plugins[${index}]`)
+      .join(', ');
     throw new Error(
-      `Multiple Protobuf plugin registrations match "${root}". Narrow the include and exclude patterns.`,
+      `Multiple Protobuf plugin registrations match "${root}" in nx.json ${locations}. Narrow the include and exclude patterns.`,
     );
   }
-  const [entry] = selected;
+  const entry = selected[0]?.entry;
   return typeof entry === 'object'
     ? parseProtobufPluginOptions(entry.options).runtime
     : undefined;

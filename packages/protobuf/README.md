@@ -141,7 +141,12 @@ The generator copies the workspace-relative template into the new project's
 `buf.gen.yaml`. Edit that copy to choose your tools and generation options.
 Use Buf v2 with an executable name, an executable path, or an array with the
 executable followed by arguments. Java message generation also accepts a
-`protoc_path` string or array on a `protoc_builtin: java` entry.
+`protoc_path` string or array on a `protoc_builtin: java` entry. For example,
+`protoc_path: [./tools/protoc, --fatal_warnings]` enables fatal warnings when
+using the specified executable. The supported arguments are `--fatal_warnings`,
+`--experimental_editions`, and `--experimental_allow_proto3_optional`. Flags
+such as `--descriptor_set_out` and argument files can write outside Buf's staged
+output and are rejected.
 
 ### Use tools managed by your project
 
@@ -208,6 +213,7 @@ files outside the output directory. If you need to compare the result with
 direct Buf generation, use the same template and working directory, pass the
 contract image, and select a separate output base with `--output`.
 
+See [Node code generation](../../docs/protobuf-node.md) for a Windows and POSIX example.
 See [Docker code generation](../../docs/protobuf-runtime.md) for the container
 workflow.
 

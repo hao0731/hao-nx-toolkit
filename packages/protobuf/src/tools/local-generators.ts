@@ -59,4 +59,5 @@ export function checkLocalGenerator(
       `Expected ${program} ${version}, but "${executable}" reported "${output}".`,
     );
   }
+  return output;
 }

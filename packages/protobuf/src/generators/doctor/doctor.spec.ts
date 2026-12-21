@@ -1,4 +1,4 @@
-import { addProjectConfiguration, logger } from '@nx/devkit';
+import { addProjectConfiguration, logger, updateNxJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -117,6 +117,9 @@ it('reports the native working directory and leaves custom commands unverified',
   const root = mkdtempSync(join(tmpdir(), 'protobuf-doctor-native-'));
   Object.defineProperty(tree, 'root', { value: root });
   mkdirSync(join(root, 'tool chain'));
+  writeFileSync(join(root, 'tool chain', 'my-protoc'), '#!/bin/sh\nexit 2\n', {
+    mode: 0o755,
+  });
   addProjectConfiguration(tree, 'stubs', { root: 'stubs' });
   tree.write(
     'stubs/protobuf.codegen.json',
@@ -130,7 +133,15 @@ it('reports the native working directory and leaves custom commands unverified',
   );
   tree.write(
     'stubs/buf.gen.yaml',
-    'version: v2\nplugins: [{local: [go, tool, protoc-gen-go], out: generated}]\n',
+    [
+      'version: v2',
+      'plugins:',
+      '  - local: [go, tool, protoc-gen-go]',
+      '    out: generated',
+      '  - protoc_builtin: java',
+      '    protoc_path: [./my-protoc, --fatal_warnings]',
+      '    out: generated/java',
+    ].join('\n'),
   );
   const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
   const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
@@ -143,7 +154,9 @@ it('reports the native working directory and leaves custom commands unverified',
       .join(' ');
     expect(diagnostics).toContain('runtime local');
     expect(diagnostics).toContain('working directory "tool chain"');
-    expect(diagnostics).toContain('go: custom tool not verified');
+    expect(diagnostics).toContain('go: unavailable');
+    expect(diagnostics).toContain('./my-protoc: custom tool not verified');
+    expect(diagnostics).not.toContain('--fatal_warnings');
     expect(diagnostics).toContain('cache disabled');
     expect(tree.listChanges()).toEqual(before);
   } finally {
@@ -181,6 +194,78 @@ it('reports self-contained Docker generation without checking container tools on
         String(message).startsWith('protoc-gen-go:'),
       ),
     ).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it.skipIf(process.platform === 'win32')(
+  'reports a version mismatch for the pinned tool used by each generated project',
+  () => {
+    const tree = createTreeWithEmptyWorkspace();
+    const root = mkdtempSync(join(tmpdir(), 'protobuf-doctor-version-'));
+    Object.defineProperty(tree, 'root', { value: root });
+    addProjectConfiguration(tree, 'stubs', { root: 'stubs' });
+    tree.write(
+      'stubs/protobuf.codegen.json',
+      JSON.stringify({
+        contract: 'api',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'committed',
+      }),
+    );
+    tree.write(
+      'stubs/buf.gen.yaml',
+      'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+    );
+    writeFileSync(
+      join(root, 'protoc-gen-go'),
+      '#!/bin/sh\nprintf "%s\\n" "protoc-gen-go v1.30.0"\n',
+      { mode: 0o755 },
+    );
+    vi.stubEnv('PATH', root);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      doctor(tree);
+      expect(warn.mock.calls.flat().join(' ')).toMatch(
+        /stubs.*Expected protoc-gen-go 1\.36\.11.*reported.*1\.30\.0/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it('identifies conflicting workspace registrations by their nx.json entries', () => {
+  const tree = createTreeWithEmptyWorkspace();
+  addProjectConfiguration(tree, 'stubs', { root: 'stubs' });
+  tree.write(
+    'stubs/protobuf.codegen.json',
+    JSON.stringify({
+      contract: 'api',
+      config: 'buf.gen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'committed',
+    }),
+  );
+  updateNxJson(tree, {
+    plugins: [
+      '@hao-nx-toolkit/protobuf',
+      '@nx/js/typescript',
+      { plugin: '@hao-nx-toolkit/protobuf', include: ['stubs/project.json'] },
+    ],
+  });
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  try {
+    doctor(tree);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(
+      /stubs.*nx\.json plugins\[0\].*plugins\[2\]/,
+    );
   } finally {
     vi.restoreAllMocks();
   }
