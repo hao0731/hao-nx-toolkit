@@ -80,3 +80,16 @@ it('rejects governance outside the plugin scope before writing', async () => {
   ).rejects.toThrow(/include asyncapi-governance\/project.json/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('rejects reuse of a governance project excluded by the plugin configuration', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  const options = { governance: true, skipInstall: true, skipFormat: true };
+  await init(tree, options);
+  updateNxJson(tree, { plugins: [{ plugin, include: ['contracts/**'] }] });
+  const before = tree.listChanges();
+
+  await expect(init(tree, options)).rejects.toThrow(
+    /include asyncapi-governance\/project.json/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

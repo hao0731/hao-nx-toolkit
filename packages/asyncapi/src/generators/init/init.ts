@@ -5,6 +5,8 @@ import {
   formatFiles,
   readJson,
   type GeneratorCallback,
+  type ProjectConfiguration,
+  type ProjectGraph,
   readNxJson,
   updateNxJson,
   writeJson,
@@ -14,8 +16,12 @@ import {
   matchesPluginManifest,
   readAsyncApiPluginOptions,
 } from '../../config/plugin';
+import { assertGovernanceTarget } from '../../config/contract-targets';
 import { preflightGovernanceDefaults } from '../../config/target-defaults';
-import { validateProjectWrites } from '../prospective-graph';
+import {
+  validateProjectWrites,
+  validateRegistrationWrites,
+} from '../prospective-graph';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { asyncapiPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
@@ -48,8 +54,14 @@ export default async function initGenerator(
     if (!declared.length) pending[name] = version;
   }
 
+  const graph = options.governance
+    ? await effectiveWorkspaceGraph(tree)
+    : undefined;
+  const existingGovernance =
+    graph?.nodes[governance]?.data ?? getProjects(tree).get(governance);
   const createGovernance =
-    options.governance && (await needsGovernanceProject(tree));
+    options.governance &&
+    needsGovernanceProject(tree, existingGovernance, graph);
   if (createGovernance) {
     await preflightBundle(
       tree,
@@ -66,7 +78,8 @@ export default async function initGenerator(
         plugins: [...plugins, { plugin: asyncapiPlugin }],
       };
   const governanceTags = ['scope:shared', 'role:production'];
-  if (createGovernance) {
+  const target = readAsyncApiPluginOptions(updated).checkDeletionsTargetName;
+  if (options.governance) {
     const registration = updated.plugins?.find(
       (plugin) =>
         (typeof plugin === 'string' ? plugin : plugin.plugin) ===
@@ -77,11 +90,24 @@ export default async function initGenerator(
       throw new Error(
         `Cannot create ${governance} without its deletion check. Update the AsyncAPI plugin scope to include ${file}.`,
       );
-    preflightGovernanceDefaults(
-      updated,
-      { name: governance, root: governance, tags: governanceTags },
-      readAsyncApiPluginOptions(updated).checkDeletionsTargetName,
-    );
+    if (!createGovernance && registered && graph) {
+      const configuration = existingGovernance?.targets?.[target];
+      if (configuration?.executor !== asyncapiPlugin + ':check-deletions')
+        throw new Error(
+          `Project "${governance}" must retain its AsyncAPI deletion check "${target}".`,
+        );
+      assertGovernanceTarget(governance, target, configuration);
+    } else if (createGovernance || !graph) {
+      preflightGovernanceDefaults(
+        updated,
+        {
+          name: governance,
+          root: governance,
+          tags: existingGovernance?.tags ?? governanceTags,
+        },
+        target,
+      );
+    }
   }
   const configure = (candidate: Tree) => {
     if (createGovernance) {
@@ -99,21 +125,35 @@ export default async function initGenerator(
       ? addDependenciesToPackageJson(candidate, {}, pending)
       : undefined;
   };
-  const install = createGovernance
-    ? await validateProjectWrites(
+  const governanceExecutor = asyncapiPlugin + ':check-deletions';
+  const install = !registered
+    ? await validateRegistrationWrites(
         tree,
-        updated,
-        governance,
-        governance,
-        [
-          [
-            readAsyncApiPluginOptions(updated).checkDeletionsTargetName,
-            asyncapiPlugin + ':check-deletions',
-          ],
-        ],
         configure,
+        options.governance
+          ? {
+              name: governance,
+              root: governance,
+              executors: [[target, governanceExecutor]],
+              validate: (project) =>
+                assertGovernanceTarget(
+                  governance,
+                  target,
+                  project.targets![target],
+                ),
+            }
+          : undefined,
       )
-    : configure(tree);
+    : createGovernance
+      ? await validateProjectWrites(
+          tree,
+          updated,
+          governance,
+          governance,
+          [[target, governanceExecutor]],
+          configure,
+        )
+      : configure(tree);
   if (!options.skipFormat && (!registered || createGovernance || install)) {
     await formatFiles(tree, { sortRootTsconfigPaths: false });
   }
@@ -122,10 +162,11 @@ export default async function initGenerator(
 
 const governance = 'asyncapi-governance';
 
-async function needsGovernanceProject(tree: Tree): Promise<boolean> {
-  const graph = await effectiveWorkspaceGraph(tree);
-  const existing =
-    graph?.nodes[governance]?.data ?? getProjects(tree).get(governance);
+function needsGovernanceProject(
+  tree: Tree,
+  existing: ProjectConfiguration | undefined,
+  graph: ProjectGraph | undefined,
+): boolean {
   if (
     existing?.root === governance &&
     existing.metadata?.asyncapiGovernance === true

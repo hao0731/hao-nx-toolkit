@@ -292,6 +292,7 @@ it(
     withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
       await verifySinglePluginPreflight(workspace, nx, run);
       await nx(governanceArgs);
+      await verifyRegistrationLifecycle(workspace, nx, run);
       await verifyTargetDefaultsBeforeAdoption(workspace, nx, pluginName);
       await verifyBundlePathPreflight(workspace, nx, pluginName);
       await verifyProspectiveScaffold(workspace, nx, pluginName);
@@ -401,6 +402,109 @@ async function verifySinglePluginPreflight(
     );
   } finally {
     await writeFile(config, initial);
+  }
+}
+
+async function verifyRegistrationLifecycle(
+  workspace: string,
+  nx: InstalledWorkspace['nx'],
+  run: InstalledWorkspace['run'],
+) {
+  const config = join(workspace, 'nx.json');
+  const initial = JSON.parse(await readFile(config, 'utf8'));
+  const configure = (next: object) =>
+    writeFile(config, JSON.stringify({ ...initial, ...next }));
+  const init = [
+    'generate',
+    pluginName + ':init',
+    '--skipInstall',
+    '--skipFormat',
+    '--no-interactive',
+  ];
+  const show = async () => (await nx(['show', 'projects', '--json'])).stdout;
+  const index = async () => (await run('git', ['ls-files', '--stage'])).stdout;
+  const assertRejected = async (args: string[], error: RegExp) => {
+    const graph = await show();
+    const before = await snapshot(workspace);
+    const staged = await index();
+    await expect(nx(args)).rejects.toThrow(error);
+    expect(await snapshot(workspace)).toBe(before);
+    expect(await index()).toBe(staged);
+    expect(await show()).toBe(graph);
+  };
+  const checkDeletions = async () =>
+    JSON.parse(
+      (await nx(['show', 'project', 'asyncapi-governance', '--json'])).stdout,
+    ).targets['check-deletions'];
+
+  const governanceFile = join(workspace, 'asyncapi-governance/project.json');
+  const originalGovernance = await readFile(governanceFile, 'utf8');
+  await nx([
+    'generate',
+    pluginName + ':contract',
+    '--name=dormant-events',
+    '--no-interactive',
+  ]);
+  try {
+    await configure({
+      plugins: [],
+      targetDefaults: { [pluginName + ':bundle']: { inputs: [] } },
+    });
+    await assertRejected(
+      [...init, '--dry-run'],
+      /prospective Nx project graph/,
+    );
+    await assertRejected(init, /prospective Nx project graph/);
+    await configure({
+      plugins: [],
+      targetDefaults: { 'check-deletions': { cache: true } },
+    });
+    await assertRejected(
+      [...governanceArgs, '--skipInstall'],
+      /uncached|prospective Nx project graph/,
+    );
+    await configure({
+      plugins: [{ plugin: pluginName, include: ['contracts/**'] }],
+    });
+    await assertRejected(
+      [...governanceArgs, '--skipInstall'],
+      /include asyncapi-governance\/project.json/,
+    );
+    await writeFile(
+      governanceFile,
+      JSON.stringify({
+        ...JSON.parse(originalGovernance),
+        targets: { 'check-deletions': { cache: false } },
+      }),
+    );
+    await configure({
+      plugins: [],
+      targetDefaults: { 'check-deletions': { cache: true } },
+    });
+    await nx([...governanceArgs, '--skipInstall']);
+    const { stdout } = await nx([
+      'show',
+      'project',
+      'dormant-events',
+      '--json',
+    ]);
+    expect(JSON.parse(stdout).targets.bundle.executor).toBe(
+      pluginName + ':bundle',
+    );
+    expect(await checkDeletions()).toMatchObject({
+      executor: pluginName + ':check-deletions',
+      cache: false,
+    });
+    const after = await snapshot(workspace);
+    await nx([...governanceArgs, '--skipInstall']);
+    expect(await snapshot(workspace)).toBe(after);
+  } finally {
+    await rm(join(workspace, 'contracts/asyncapi/dormant-events'), {
+      recursive: true,
+      force: true,
+    });
+    await writeFile(governanceFile, originalGovernance);
+    await configure({});
   }
 }
 

@@ -49,6 +49,55 @@ export async function validateProjectWrites<T>(
   ) {
     return write(tree);
   }
+  return validateWrites(tree, write, async (files, candidate) => {
+    const registration = nx.plugins?.find(
+      (plugin) =>
+        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
+        asyncapiPlugin,
+    );
+    const infer =
+      registration &&
+      ['project.json', 'package.json'].some((file) => {
+        const manifest = posix.join(root, file);
+        return (
+          candidate.isFile(manifest) &&
+          matchesPluginManifest(manifest, registration)
+        );
+      });
+    await validateGraph(tree.root, files, {
+      name: project,
+      root,
+      executors: infer ? expectedTargets : [],
+    });
+  });
+}
+
+type ProjectExpectation = {
+  name: string;
+  root: string;
+  executors: ReadonlyArray<readonly [string, string]>;
+  validate?: (project: ProjectConfiguration) => void;
+};
+
+export async function validateRegistrationWrites<T>(
+  tree: Tree,
+  write: (candidate: Tree) => T,
+  expectation?: ProjectExpectation,
+): Promise<T> {
+  if (!isDiskWorkspace(tree)) return write(tree);
+  return validateWrites(tree, write, (files) =>
+    validateGraph(tree.root, files, expectation),
+  );
+}
+
+async function validateWrites<T>(
+  tree: Tree,
+  write: (candidate: Tree) => T,
+  validate: (
+    files: Iterable<Parameters<Tree['write']>>,
+    candidate: Tree,
+  ) => Promise<void>,
+): Promise<T> {
   const files = new Map<string, Parameters<Tree['write']>>();
   const candidate = Object.create(tree) as Tree;
   candidate.write = (...args) => {
@@ -68,26 +117,7 @@ export async function validateProjectWrites<T>(
   candidate.isFile = (file) => files.has(file) || tree.isFile(file);
   const result = write(candidate);
   if (!files.size) return result;
-  const registration = nx.plugins.find(
-    (plugin) =>
-      (typeof plugin === 'string' ? plugin : plugin.plugin) === asyncapiPlugin,
-  );
-  const infer =
-    registration &&
-    ['project.json', 'package.json'].some((file) => {
-      const manifest = posix.join(root, file);
-      return (
-        (files.has(manifest) || tree.isFile(manifest)) &&
-        matchesPluginManifest(manifest, registration)
-      );
-    });
-  await validateGraph(
-    tree.root,
-    files.values(),
-    project,
-    root,
-    infer ? expectedTargets : [],
-  );
+  await validate(files.values(), candidate);
   for (const args of files.values()) tree.write(...args);
   return result;
 }
@@ -95,9 +125,7 @@ export async function validateProjectWrites<T>(
 async function validateGraph(
   workspace: string,
   files: Iterable<Parameters<Tree['write']>>,
-  project: string,
-  root: string,
-  expectedTargets: ReadonlyArray<readonly [string, string]>,
+  expectation?: ProjectExpectation,
 ): Promise<void> {
   const local = createRequire(join(workspace, 'package.json'));
   const cli = local.resolve('nx/bin/nx.js');
@@ -132,37 +160,42 @@ async function validateGraph(
       await writeFile(destination, content);
     }
     try {
-      const { stdout } = await run(
-        process.execPath,
-        [cli, 'show', 'project', project, '--json'],
-        {
-          cwd: scratch,
-          env: {
-            ...process.env,
-            NX_WORKSPACE_ROOT_PATH: scratch,
-            NX_DAEMON: 'false',
-            NX_NO_CLOUD: 'true',
-            NX_CACHE_PROJECT_GRAPH: 'false',
-            NX_WORKSPACE_DATA_DIRECTORY: join(scratch, '.nx', 'workspace-data'),
-            NX_CACHE_DIRECTORY: join(scratch, '.nx', 'cache'),
-          },
-          maxBuffer: 2 * 1024 * 1024,
-          timeout: 60_000,
+      const args = expectation
+        ? ['show', 'project', expectation.name, '--json']
+        : ['show', 'projects', '--json'];
+      const { stdout } = await run(process.execPath, [cli, ...args], {
+        cwd: scratch,
+        env: {
+          ...process.env,
+          NX_WORKSPACE_ROOT_PATH: scratch,
+          NX_DAEMON: 'false',
+          NX_NO_CLOUD: 'true',
+          NX_CACHE_PROJECT_GRAPH: 'false',
+          NX_WORKSPACE_DATA_DIRECTORY: join(scratch, '.nx', 'workspace-data'),
+          NX_CACHE_DIRECTORY: join(scratch, '.nx', 'cache'),
         },
-      );
-      const actual = JSON.parse(stdout) as ProjectConfiguration;
-      if (
-        actual.name !== project ||
-        actual.root !== root ||
-        expectedTargets.some(
-          ([target, executor]) =>
-            actual.targets?.[target]?.executor !== executor,
+        maxBuffer: 2 * 1024 * 1024,
+        timeout: 60_000,
+      });
+      if (expectation) {
+        const actual = JSON.parse(stdout) as ProjectConfiguration;
+        if (
+          actual.name !== expectation.name ||
+          actual.root !== expectation.root ||
+          expectation.executors.some(
+            ([target, executor]) =>
+              actual.targets?.[target]?.executor !== executor,
+          )
         )
-      )
-        throw new Error('The prospective project or executor does not match.');
+          throw new Error(
+            'The prospective project or executor does not match.',
+          );
+        expectation.validate?.(actual);
+      }
     } catch {
+      const subject = expectation ? `"${expectation.name}"` : 'AsyncAPI';
       throw new Error(
-        `Cannot configure "${project}" because the prospective Nx project graph is invalid. Review the project's inferred targets, plugin order, and targetDefaults.`,
+        `Cannot configure ${subject} because the prospective Nx project graph is invalid. Review the project's inferred targets, plugin order, and targetDefaults.`,
       );
     }
   } finally {
