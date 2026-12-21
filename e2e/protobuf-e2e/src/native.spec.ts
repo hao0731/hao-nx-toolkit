@@ -19,9 +19,10 @@ const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 it.skipIf(process.platform === 'win32')(
   'uses Go and Node tools with native Buf settings from a packed plugin',
   async () => {
-    const root = await realpath(
+    const scratch = await realpath(
       await mkdtemp(join(tmpdir(), 'toolkit-native-buf-')),
     );
+    const root = join(scratch, 'workspace');
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) => !key.startsWith('NX_') && key !== 'NODE_PATH',
@@ -47,6 +48,13 @@ it.skipIf(process.platform === 'win32')(
     const task = (target: string) =>
       nx(['run', target, '--output-style=static']);
     try {
+      // Exercise installation under a parent pnpm workspace, like a nested TMPDIR.
+      await writeFile(join(scratch, 'package.json'), '{"private":true}');
+      await writeFile(
+        join(scratch, 'pnpm-workspace.yaml'),
+        "packages:\n  - 'packages/*'\n",
+      );
+      await mkdir(root);
       await run(
         'pnpm',
         ['pack', '--out', join(root, 'protobuf.tgz')],
@@ -262,6 +270,10 @@ it.skipIf(process.platform === 'win32')(
             typescript: '5.9.3',
           },
         });
+        if (manager === 'pnpm') {
+          // Keep pnpm installs local to the consumer, excluding ancestor workspaces.
+          await writeFile(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\n');
+        }
         await run(
           manager,
           manager === 'npm'
@@ -287,6 +299,7 @@ it.skipIf(process.platform === 'win32')(
           directory,
           [
             directory + '/package.json',
+            ...(manager === 'pnpm' ? [directory + '/pnpm-workspace.yaml'] : []),
             directory +
               (manager === 'npm' ? '/package-lock.json' : '/pnpm-lock.yaml'),
           ],
@@ -366,7 +379,7 @@ it.skipIf(process.platform === 'win32')(
         await task(projectName + ':check-generated');
       }
     } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+      await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
     }
   },
   360_000,

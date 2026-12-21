@@ -18,8 +18,9 @@ export function loadCodegen(
   root: string,
   read = (file: string) => readFileSync(safePath(workspace, file), 'utf8'),
   defaultRuntime?: ReturnType<typeof import('../config/codegen').readRuntime>,
-  isDirectory = (path: string, _relative: string) =>
-    lstatSync(path, { throwIfNoEntry: false })?.isDirectory(),
+  isDirectory: (path: string, relative: string) => boolean | undefined = (
+    path,
+  ) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(),
 ) {
   const filename = posix.join(root, codegenManifest);
   const source = read(filename);
