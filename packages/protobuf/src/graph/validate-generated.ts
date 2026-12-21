@@ -1,6 +1,8 @@
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import { posix } from 'node:path';
-import { overlaps } from '../config/codegen';
+import { isDeepStrictEqual } from 'node:util';
+import { hasInputExclusion } from '../config/contract-inputs';
+import { codegenManifest, overlaps } from '../config/codegen';
 import { escapeOutputPath } from '../config/nx-output';
 import { protobufBundleExecutor } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
@@ -53,6 +55,85 @@ export function codegenRuntime(root: string): string {
   return `node --no-warnings -e "const p=require('node:path');const r=p.dirname(require.resolve('${plugin}/package.json'));process.stdout.write(require(p.join(r,'dist/tools/codegen-identity.js')).codegenIdentity(process.cwd(),Buffer.from('${encoded}','base64').toString('utf8')))"`;
 }
 
+type CodegenSettings = { contract: string; cache: boolean; outputPath: string };
+
+export function codegenTarget(
+  root: string,
+  { contract, cache, outputPath }: CodegenSettings,
+  bundle: string,
+): TargetConfiguration & { executor: string } {
+  const prerequisites: TargetConfiguration['dependsOn'] = [
+    {
+      projects: [contract],
+      target: bundle,
+      params: 'ignore',
+    },
+  ];
+  const inputs: NonNullable<TargetConfiguration['inputs']> = [
+    '{projectRoot}/' + codegenManifest,
+    '{projectRoot}/project.json',
+    '{projectRoot}/package.json',
+    '{workspaceRoot}/package.json',
+    ...[
+      'pnpm-lock.yaml',
+      'package-lock.json',
+      'npm-shrinkwrap.json',
+      'yarn.lock',
+      'bun.lock',
+      'bun.lockb',
+    ].map((file) => '{workspaceRoot}/' + file),
+    { externalDependencies: [plugin, '@bufbuild/buf'] },
+    { dependentTasksOutputFiles: '**/schema.binpb' },
+    { runtime: codegenRuntime(root) },
+    { env: 'NODE_OPTIONS' },
+    { env: 'NODE_PATH' },
+    { env: 'BUF_CACHE_DIR' },
+  ];
+  return {
+    executor: codegenExecutor,
+    cache,
+    inputs,
+    outputs: ['{workspaceRoot}/' + escapeOutputPath(outputPath)],
+    dependsOn: prerequisites,
+  };
+}
+
+export function assertCodegenTarget(
+  label: string,
+  target: TargetConfiguration | undefined,
+  root: string,
+  settings: CodegenSettings,
+  bundle: string | undefined,
+): asserts bundle is string {
+  if (
+    target?.executor !== codegenExecutor ||
+    target.continuous ||
+    (!settings.cache && target.cache !== false) ||
+    !bundle ||
+    target.outputs?.length !== 1 ||
+    target.outputs[0] !==
+      '{workspaceRoot}/' + escapeOutputPath(settings.outputPath) ||
+    !codegenTarget(root, settings, bundle).inputs?.every((required) =>
+      target.inputs?.some((input) => isDeepStrictEqual(input, required)),
+    ) ||
+    hasInputExclusion(target.inputs) ||
+    !target.dependsOn?.some(
+      (item) =>
+        typeof item === 'object' &&
+        Array.isArray(item.projects) &&
+        item.projects.length === 1 &&
+        item.projects[0] === settings.contract &&
+        item.target === bundle &&
+        item.params === 'ignore' &&
+        !item.dependencies,
+    )
+  ) {
+    throw new Error(
+      `${label} must retain the inferred non-continuous Protobuf codegen target, output, inputs and bundle dependency. Check target overrides and plugin registration.`,
+    );
+  }
+}
+
 export function validateCodegenTarget(
   workspaceRoot: string,
   name: string,
@@ -69,39 +150,13 @@ export function validateCodegenTarget(
   const bundle = Object.entries(parent?.targets ?? {}).find(
     ([, candidate]) => candidate.executor === protobufBundleExecutor,
   )?.[0];
-  if (
-    target.length !== 1 ||
-    (!settings.cache && target[0].cache !== false) ||
-    !bundle ||
-    target[0].outputs?.length !== 1 ||
-    target[0].outputs[0] !==
-      '{workspaceRoot}/' + escapeOutputPath(settings.outputPath) ||
-    !target[0].inputs?.some(
-      (item) =>
-        typeof item === 'object' &&
-        'runtime' in item &&
-        item.runtime === codegenRuntime(project.root),
-    ) ||
-    !target[0].inputs.some(
-      (item) =>
-        typeof item === 'object' &&
-        'dependentTasksOutputFiles' in item &&
-        item.dependentTasksOutputFiles === '**/schema.binpb',
-    ) ||
-    !target[0].dependsOn?.some(
-      (item) =>
-        typeof item === 'object' &&
-        Array.isArray(item.projects) &&
-        item.projects.length === 1 &&
-        item.projects[0] === settings.contract &&
-        item.target === bundle &&
-        item.params === 'ignore',
-    )
-  ) {
-    throw new Error(
-      `${name} must retain the inferred Protobuf codegen output, inputs and bundle dependency. Check target overrides and plugin registration.`,
-    );
-  }
+  assertCodegenTarget(
+    name,
+    target.length === 1 ? target[0] : undefined,
+    project.root,
+    settings,
+    bundle,
+  );
   if (settings.generatedMode === 'committed') {
     const drift = project.metadata?.protobufDriftTarget as string | undefined;
     assertDriftTarget(

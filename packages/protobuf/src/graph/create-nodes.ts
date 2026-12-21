@@ -3,12 +3,10 @@ import {
   type CreateNodesV2,
   type CreateNodesResult,
   type ProjectConfiguration,
-  type TargetConfiguration,
 } from '@nx/devkit';
 import { lstatSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { inferredContractTargets } from '../config/contract-targets';
-import { escapeOutputPath } from '../config/nx-output';
 import {
   assertContractTargets,
   parseProtobufPluginOptions,
@@ -20,9 +18,7 @@ import { checkProjectName } from '../generators/locations';
 
 import { codegenManifest } from '../config/codegen';
 import { loadCodegen } from '../tools/codegen-identity';
-import { codegenRuntime, driftTarget } from './validate-generated';
-
-const plugin = '@hao-nx-toolkit/protobuf';
+import { codegenTarget, driftTarget } from './validate-generated';
 
 export const createNodesV2: CreateNodesV2 = [
   '**/{project.json,package.json}',
@@ -87,33 +83,6 @@ export const createNodesV2: CreateNodesV2 = [
               `Rename Protobuf target "${drift}" to preserve the existing target at "${root}".`,
             );
           }
-          const prerequisites: TargetConfiguration['dependsOn'] = [
-            {
-              projects: [settings.contract],
-              target: options.bundleTargetName,
-              params: 'ignore',
-            },
-          ];
-          const inputs: NonNullable<TargetConfiguration['inputs']> = [
-            '{projectRoot}/' + codegenManifest,
-            '{projectRoot}/project.json',
-            '{projectRoot}/package.json',
-            '{workspaceRoot}/package.json',
-            ...[
-              'pnpm-lock.yaml',
-              'package-lock.json',
-              'npm-shrinkwrap.json',
-              'yarn.lock',
-              'bun.lock',
-              'bun.lockb',
-            ].map((file) => '{workspaceRoot}/' + file),
-            { externalDependencies: [plugin, '@bufbuild/buf'] },
-            { dependentTasksOutputFiles: '**/schema.binpb' },
-            { runtime: codegenRuntime(root) },
-            { env: 'NODE_OPTIONS' },
-            { env: 'NODE_PATH' },
-            { env: 'BUF_CACHE_DIR' },
-          ];
           return [
             [
               projectFile ?? packageFile ?? root,
@@ -127,16 +96,11 @@ export const createNodesV2: CreateNodesV2 = [
                         : {}),
                     },
                     targets: {
-                      [target]: {
-                        executor: plugin + ':codegen',
-                        cache: settings.cache,
-                        inputs,
-                        outputs: [
-                          '{workspaceRoot}/' +
-                            escapeOutputPath(settings.outputPath),
-                        ],
-                        dependsOn: prerequisites,
-                      },
+                      [target]: codegenTarget(
+                        root,
+                        settings,
+                        options.bundleTargetName,
+                      ),
                       ...(settings.generatedMode === 'committed'
                         ? {
                             [drift]: driftTarget(

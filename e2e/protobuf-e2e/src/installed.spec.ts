@@ -291,10 +291,52 @@ it.each(['tarball', 'nx add'])(
         } finally {
           await writeFile(nxJson, beforeCodegenDefaults);
         }
+        for (const [mode, override] of [
+          ['ephemeral', { inputs: ['{projectRoot}/protobuf.codegen.json'] }],
+          ['committed', { outputs: [] }],
+          ['ephemeral', { dependsOn: [] }],
+          ['committed', { continuous: true, cache: false }],
+        ] as const) {
+          await writeFile(
+            nxJson,
+            JSON.stringify({
+              ...JSON.parse(beforeCodegenDefaults),
+              targetDefaults: { [packageName + ':codegen']: override },
+            }),
+          );
+          const before = await workspaceDigest(workspace);
+          await expect(
+            generate('codegen', ...generatedProject, '--generatedMode=' + mode),
+          ).rejects.toThrow(/status-go:codegen.*retain/);
+          expect(await workspaceDigest(workspace)).toBe(before);
+          const graph = await nx(['show', 'projects', '--json']);
+          expect(JSON.parse(graph.stdout)).not.toContain('status-go');
+        }
+        await writeFile(
+          nxJson,
+          JSON.stringify({
+            ...JSON.parse(beforeCodegenDefaults),
+            targetDefaults: {
+              [packageName + ':codegen']: {
+                inputs: ['...', '{projectRoot}/extra.txt'],
+              },
+            },
+          }),
+        );
         const beforeCodegen = await workspaceDigest(workspace);
         await generate('codegen', ...generatedProject, '--dry-run');
         expect(await workspaceDigest(workspace)).toBe(beforeCodegen);
         await generate('codegen', ...generatedProject);
+        const generatedGraph = await nx([
+          'show',
+          'project',
+          'status-go',
+          '--json',
+        ]);
+        expect(
+          JSON.parse(generatedGraph.stdout).targets.codegen.inputs,
+        ).toContain('{projectRoot}/extra.txt');
+        await writeFile(nxJson, beforeCodegenDefaults);
         const generatedRoot = join(
           workspace,
           'libs/generated/protobuf/status-go',
@@ -1616,6 +1658,46 @@ message Detail { string value = 1; }
           const { stdout } = await nx(['show', 'project', 'fixture', '--json']);
           expect(JSON.parse(stdout).targets['proto-image']).toBeUndefined();
         }
+        const { stdout: projectList } = await nx([
+          'show',
+          'projects',
+          '--json',
+        ]);
+        const otherProjects = (JSON.parse(projectList) as string[])
+          .filter((name) => name !== 'fixture')
+          .map((name) => '!' + name);
+        for (const selector of ['tag:*', 'directory:*', 'name:*']) {
+          await configureAdoptionDefaults({
+            'proto-image': [
+              {
+                filter: { projects: [selector, ...otherProjects] },
+                inputs: [],
+              },
+            ],
+          });
+          const before = await workspaceDigest(workspace);
+          await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+            /proto-image.*retain.*inputs/i,
+          );
+          expect(await workspaceDigest(workspace)).toBe(before);
+          const { stdout } = await nx(['show', 'project', 'fixture', '--json']);
+          expect(JSON.parse(stdout).targets['proto-image']).toBeUndefined();
+        }
+        await configureAdoptionDefaults({
+          [packageName + ':bundle']: [
+            {
+              filter: { projects: ['fixture'] },
+              continuous: true,
+              cache: false,
+            },
+          ],
+        });
+        const beforeContinuousAdopt = await workspaceDigest(workspace);
+        await expect(generate('adopt', '--project=fixture')).rejects.toThrow(
+          /proto-image.*non-continuous/,
+        );
+        expect(await workspaceDigest(workspace)).toBe(beforeContinuousAdopt);
+
         await configureAdoptionDefaults({
           [packageName + ':bundle']: [additive],
           'proto-image': [unsafe],

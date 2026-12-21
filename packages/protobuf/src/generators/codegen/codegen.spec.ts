@@ -101,3 +101,38 @@ it('rejects a cacheable drift default before scaffolding a committed project', (
     tree.exists('libs/generated/protobuf/stubs/protobuf.codegen.json'),
   ).toBe(true);
 });
+
+it('rejects codegen defaults that discard mandatory inputs before writing', () => {
+  const tree = workspace();
+  updateNxJson(tree, {
+    targetDefaults: {
+      '@hao-nx-toolkit/protobuf:codegen': {
+        inputs: ['{projectRoot}/protobuf.codegen.json'],
+      },
+    },
+  });
+  const before = tree.listChanges();
+  expect(() =>
+    codegen(tree, {
+      name: 'stubs',
+      contract: 'status',
+      preset: 'go-grpc',
+      generatedMode: 'ephemeral',
+    }),
+  ).toThrow(/stubs:codegen.*retain/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('rejects a continuous codegen default before writing', () => {
+  const tree = workspace();
+  updateNxJson(tree, {
+    targetDefaults: {
+      codegen: { continuous: true, cache: false },
+    },
+  });
+  const before = tree.listChanges();
+  expect(() =>
+    codegen(tree, { name: 'stubs', contract: 'status', preset: 'go-grpc' }),
+  ).toThrow(/stubs:codegen.*non-continuous/);
+  expect(tree.listChanges()).toEqual(before);
+});

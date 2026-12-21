@@ -140,3 +140,18 @@ it('rejects defaults selected by a project name token before updating package.js
   ).rejects.toThrow(/bundle.*retain.*inputs/i);
   expect(tree.listChanges()).toEqual(changes);
 });
+
+it('rejects a continuous bundle default before adopting', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    targetDefaults: {
+      bundle: { continuous: true, cache: false },
+    },
+  });
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, { name: 'specs', directory: 'specs' }),
+  ).rejects.toThrow(/specs:bundle.*non-continuous/);
+  expect(tree.listChanges()).toEqual(before);
+});

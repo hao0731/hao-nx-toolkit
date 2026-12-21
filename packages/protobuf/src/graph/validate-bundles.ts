@@ -34,6 +34,9 @@ export function validateBundles(
     for (const [target, config] of targets) {
       if (!config.executor?.startsWith(protobufPlugin + ':')) continue;
       const executor = config.executor.slice(protobufPlugin.length + 1);
+      if (config.continuous) {
+        throw new Error(`${name}:${target} must remain non-continuous.`);
+      }
       if (isCachedContractExecutor(executor) && config.cache === true) {
         assertContractInputs(config.inputs, project.root, `${name}:${target}`);
       }

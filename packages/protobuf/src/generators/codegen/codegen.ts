@@ -6,14 +6,19 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { stringify } from 'yaml';
-import { readLocalTemplate } from '../../config/template';
+import { isPinnedGenerator, readLocalTemplate } from '../../config/template';
 import { readCodegenManifest } from '../../config/codegen';
 import {
   parseProtobufPluginOptions,
   registrations,
   scansManifest,
 } from '../../config/plugin';
-import { assertDriftTarget, driftTarget } from '../../graph/validate-generated';
+import {
+  assertCodegenTarget,
+  codegenTarget,
+  assertDriftTarget,
+  driftTarget,
+} from '../../graph/validate-generated';
 import {
   matchingDefaults,
   mergeContractTarget,
@@ -134,9 +139,18 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       );
     }
   }
-  if (generatedMode === 'committed') {
-    preflightDrift(tree, name, root, contract);
-  }
+  const cache = readLocalTemplate(
+    templateText,
+    'buf.gen.yaml',
+    outputDirectory,
+  ).plugins.every(isPinnedGenerator);
+  preflightGeneratedTargets(
+    tree,
+    name,
+    root,
+    { contract, cache, outputPath },
+    generatedMode,
+  );
   const scaffold = () => {
     addProjectConfiguration(tree, name, { root, projectType: 'library' });
     for (const [path, data] of Object.entries(files)) tree.write(path, data);
@@ -158,20 +172,43 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
   });
 }
 
-function preflightDrift(
+function preflightGeneratedTargets(
   tree: Tree,
   name: string,
   root: string,
-  contract: string,
+  settings: Parameters<typeof codegenTarget>[1],
+  mode: 'committed' | 'ephemeral',
 ) {
+  const { contract } = settings;
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
   for (const entry of entries.length ? entries : [protobufPlugin]) {
     if (!scansManifest(entry, root + '/project.json')) continue;
-    const { checkGeneratedTargetName, bundleTargetName } =
+    const { checkGeneratedTargetName, bundleTargetName, codegenTargetName } =
       parseProtobufPluginOptions(
         typeof entry === 'string' ? undefined : entry.options,
       );
+    let generated = codegenTarget(root, settings, bundleTargetName);
+    for (const layer of matchingDefaults(
+      nx.targetDefaults ?? {},
+      codegenTargetName,
+      {
+        name,
+        root,
+        tags: [],
+        plugin: protobufPlugin,
+        executor: generated.executor,
+      },
+    ))
+      generated = mergeContractTarget(generated, layer);
+    assertCodegenTarget(
+      `${name}:${codegenTargetName}`,
+      generated,
+      root,
+      settings,
+      bundleTargetName,
+    );
+    if (mode !== 'committed') continue;
     let target = driftTarget(contract, bundleTargetName);
     const defaults = matchingDefaults(
       nx.targetDefaults ?? {},

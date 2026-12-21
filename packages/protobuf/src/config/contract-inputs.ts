@@ -45,16 +45,19 @@ export function assertContractInputs(
     contractInputs(root).every((input) =>
       inputs?.some((entry) => isDeepStrictEqual(input, entry)),
     );
-  if (
-    !retainsInputs ||
-    inputs?.some((entry) =>
-      typeof entry === 'string'
-        ? entry.startsWith('!')
-        : 'fileset' in entry && entry.fileset.startsWith('!'),
-    )
-  ) {
+  if (!retainsInputs || hasInputExclusion(inputs)) {
     throw new Error(
       `${label} must retain the inferred Protobuf inputs. Remove the inputs override or use "..." to append additional inputs without exclusions.`,
     );
   }
+}
+
+export function hasInputExclusion(inputs: Inputs | undefined) {
+  return (
+    inputs?.some((entry) =>
+      typeof entry === 'string'
+        ? entry.startsWith('!')
+        : 'fileset' in entry && entry.fileset.startsWith('!'),
+    ) ?? false
+  );
 }
