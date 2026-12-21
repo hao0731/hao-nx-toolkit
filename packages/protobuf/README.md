@@ -31,7 +31,7 @@ Adopt accepts a project directory containing `buf.yaml` and one module. It check
 
 The `lint` executor applies the contract's Buf lint rules. Run `format-check` to report formatting differences with a failing exit code. Run `format` to write Buf's canonical formatting to the source files.
 
-The `bundle` executor builds a binary Buf image with imports and source locations. Its default output is `dist/contracts/protobuf/<projectName>/schema.binpb`. Set `outputPath` in the target's options to use another workspace-relative `.binpb` file outside project roots. If Buf fails to build, the previous image remains available. A contract with dependencies needs an existing `buf.lock`. Update that lockfile explicitly with `buf dep update` from the contract root and review it before retrying.
+The `bundle` executor builds a binary Buf image with imports and source locations. Its default output is `dist/contracts/protobuf/<projectName>/schema.binpb`. Set `bundleDirectory` in the plugin options in `nx.json` to choose a workspace-relative directory outside project roots. Each contract writes `<bundleDirectory>/<projectName>/schema.binpb`. If Buf fails to build, the previous image remains available. A contract with dependencies needs an existing `buf.lock`. Update that lockfile explicitly with `buf dep update` from the contract root and review it before retrying.
 
 ## Inferred Protobuf tasks
 
