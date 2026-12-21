@@ -346,3 +346,43 @@ it('rejects an authored codegen manifest whose resolved output is reserved', asy
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+it('infers an uncached target for a native executable path with declared workspace inputs', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-native-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'gen'));
+    mkdirSync(join(workspaceRoot, 'tool chain'));
+    writeFileSync(join(workspaceRoot, 'gen/project.json'), '{"name":"stubs"}');
+    writeFileSync(
+      join(workspaceRoot, 'gen/protobuf.codegen.json'),
+      JSON.stringify({
+        contract: 'api',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'committed',
+        workingDirectory: 'tool chain',
+        runtime: { type: 'local' },
+        additionalInputs: ['{workspaceRoot}/tool chain/go.mod'],
+      }),
+    );
+    writeFileSync(
+      join(workspaceRoot, 'gen/buf.gen.yaml'),
+      'version: v2\nplugins: [{local: ["./my tool", "--flag"], out: generated}]\n',
+    );
+    const [[, result]] = await createNodesV2[1](
+      ['gen/project.json'],
+      {},
+      { workspaceRoot, nxJsonConfiguration: {} },
+    );
+    expect(result.projects?.gen.targets?.codegen).toMatchObject({
+      cache: false,
+      inputs: expect.arrayContaining([
+        '{projectRoot}/buf.gen.yaml',
+        '{workspaceRoot}/tool chain/go.mod',
+      ]),
+      outputs: ['{workspaceRoot}/gen/generated'],
+    });
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});

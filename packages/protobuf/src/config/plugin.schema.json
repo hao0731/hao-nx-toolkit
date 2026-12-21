@@ -4,6 +4,13 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "type": { "const": "local" } },
+      "required": ["type"],
+      "description": "Run Buf in the local environment."
+    },
     "lintTargetName": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",

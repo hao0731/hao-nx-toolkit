@@ -150,7 +150,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     tree,
     name,
     root,
-    { contract, cache, outputPath },
+    { contract, cache, outputPath, templateFile: manifest.config },
     generatedMode,
   );
   const project = { root, projectType: 'library' as const };
@@ -217,7 +217,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
               name + ':' + codegenTargetName,
               resolved.targets?.[codegenTargetName],
               root,
-              { contract, cache, outputPath },
+              { contract, cache, outputPath, templateFile: manifest.config },
               bundleTargetName,
             );
             if (generatedMode === 'committed')

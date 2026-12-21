@@ -6,6 +6,7 @@ import {
   isCachedContractExecutor,
   protobufPlugin,
 } from './contract-inputs';
+import { readLocalRuntime } from './codegen';
 import { relativePath } from '../generators/locations';
 
 const defaults = {
@@ -27,6 +28,7 @@ export function parseProtobufPluginOptions(raw?: unknown) {
     throw new Error('Protobuf plugin options must be an object.');
   }
   const input = (raw ?? {}) as Record<string, unknown>;
+  readLocalRuntime(input.runtime, 'Protobuf plugin');
   const targetNames = { ...defaults };
   for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
     const value = input[key] ?? defaults[key];

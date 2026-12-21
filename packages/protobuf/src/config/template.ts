@@ -1,5 +1,5 @@
-import { posix } from 'node:path';
 import { relativePath } from '../generators/locations';
+import { portableOutputSegment } from './codegen';
 import { parseYamlConfig } from './yaml';
 
 export const goPlugins = {
@@ -28,38 +28,43 @@ export function readLocalTemplate(
       throw new Error(`Invalid plugin in ${label}.`);
     }
     const plugin = value as Record<string, unknown>;
-    if ('remote' in plugin || 'protoc_path' in plugin) {
-      throw new Error(`${label} requires local tools resolved from PATH.`);
+    if ('remote' in plugin) {
+      throw new Error(`${label} requires local tools.`);
     }
     const out = relativePath(plugin.out as string, `${label} plugin out`);
     if (out !== output && !out.startsWith(output + '/')) {
       throw new Error(`${label} plugin out must stay inside "${output}".`);
     }
-    if (posix.normalize(out) !== out)
+    if (!out.split('/').every(portableOutputSegment))
       throw new Error(`Invalid plugin output in ${label}.`);
     const command = plugin.local;
     if (plugin.protoc_builtin === 'java' && !('local' in plugin)) {
-      return { ...plugin, protoc_builtin: 'java' as const, out };
+      const value = plugin.protoc_path;
+      const command = typeof value === 'string' ? [value] : value;
+      if (value !== undefined && !isArguments(command)) {
+        throw new Error(
+          `${label} requires an executable path for protoc_path.`,
+        );
+      }
+      return {
+        ...plugin,
+        protoc_builtin: 'java' as const,
+        ...(value !== undefined
+          ? { protoc_path: value as string | [string, ...string[]] }
+          : {}),
+        out,
+      };
     }
     const local = typeof command === 'string' ? [command] : command;
     if (
       !('protoc_builtin' in plugin) &&
-      Array.isArray(local) &&
-      typeof local[0] === 'string' &&
-      /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(local[0]) &&
-      local.every(
-        (argument) => typeof argument === 'string' && !argument.includes('\0'),
-      )
+      !('protoc_path' in plugin) &&
+      isArguments(local)
     ) {
-      const [program, ...args] = local as [string, ...string[]];
-      return {
-        ...plugin,
-        local: [program, ...args] as [string, ...string[]],
-        out,
-      };
+      return { ...plugin, local, out };
     }
     throw new Error(
-      `${label} requires a local executable name from PATH or protoc_builtin: java.`,
+      `${label} requires a local executable or protoc_builtin: java.`,
     );
   });
   return { ...template, plugins };
@@ -74,10 +79,25 @@ export function generatorTool(plugin: TemplatePlugin): string {
 }
 
 export function isPinnedGenerator(plugin: TemplatePlugin): boolean {
-  if ('protoc_builtin' in plugin) return true;
+  if ('protoc_builtin' in plugin) return plugin.protoc_path === undefined;
   const [program, ...args] = plugin.local;
   return (
     args.length === 0 &&
     (Object.hasOwn(goPlugins, program) || program === 'protoc-gen-grpc-java')
   );
+}
+
+function isArguments(value: unknown): value is [string, ...string[]] {
+  return (
+    Array.isArray(value) &&
+    typeof value[0] === 'string' &&
+    value[0].trim().length > 0 &&
+    value.every(
+      (argument) => typeof argument === 'string' && !argument.includes('\0'),
+    )
+  );
+}
+
+export function executableFromPath(program: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(program);
 }

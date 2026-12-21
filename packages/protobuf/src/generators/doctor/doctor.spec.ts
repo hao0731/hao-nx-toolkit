@@ -111,3 +111,44 @@ it('reports required locks and unmanaged output without changing the tree', () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('reports the native working directory and leaves custom commands unverified', () => {
+  const tree = createTreeWithEmptyWorkspace();
+  const root = mkdtempSync(join(tmpdir(), 'protobuf-doctor-native-'));
+  Object.defineProperty(tree, 'root', { value: root });
+  mkdirSync(join(root, 'tool chain'));
+  addProjectConfiguration(tree, 'stubs', { root: 'stubs' });
+  tree.write(
+    'stubs/protobuf.codegen.json',
+    JSON.stringify({
+      contract: 'api',
+      config: 'buf.gen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'committed',
+      workingDirectory: 'tool chain',
+    }),
+  );
+  tree.write(
+    'stubs/buf.gen.yaml',
+    'version: v2\nplugins: [{local: [go, tool, protoc-gen-go], out: generated}]\n',
+  );
+  const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  vi.stubEnv('PATH', root);
+  try {
+    const before = tree.listChanges();
+    doctor(tree);
+    const diagnostics = [...info.mock.calls, ...warn.mock.calls]
+      .flat()
+      .join(' ');
+    expect(diagnostics).toContain('runtime local');
+    expect(diagnostics).toContain('working directory "tool chain"');
+    expect(diagnostics).toContain('go: custom tool not verified');
+    expect(diagnostics).toContain('cache disabled');
+    expect(tree.listChanges()).toEqual(before);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

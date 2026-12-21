@@ -16,7 +16,11 @@ import {
   isProtobufGenerated,
   ownershipFile,
 } from '../config/generated-files';
-import { generatorTool } from '../config/template';
+import {
+  executableFromPath,
+  generatorTool,
+  isPinnedGenerator,
+} from '../config/template';
 import { resolveProtobufContract } from '../devkit/contract';
 import { loadCodegen } from '../tools/codegen-identity';
 import {
@@ -53,13 +57,24 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
   }
   if (!checkOnly) assertGeneratedOwnership(output);
   const plugins = settings.template.plugins.map((plugin) => {
-    const tool = generatorTool(plugin);
-    const executable = findLocalGenerator(root, tool);
-    checkLocalGenerator(tool, executable, root);
-    if ('protoc_builtin' in plugin)
+    if ('protoc_builtin' in plugin) {
+      if (plugin.protoc_path !== undefined) return plugin;
+      const executable = findLocalGenerator(root, 'protoc');
+      checkLocalGenerator('protoc', executable, root);
       return { ...plugin, protoc_path: executable };
+    }
+    const tool = generatorTool(plugin);
+    if (
+      !executableFromPath(tool) ||
+      (settings.cwd && !isPinnedGenerator(plugin))
+    ) {
+      return plugin;
+    }
+    const executable = findLocalGenerator(settings.cwd ?? root, tool);
+    checkLocalGenerator(tool, executable, settings.cwd ?? root);
     return { ...plugin, local: [executable, ...plugin.local.slice(1)] };
   });
+  const knownOutput = settings.template.plugins.every(isPinnedGenerator);
   const staging = checkOnly
     ? mkdtempSync(join(tmpdir(), 'protobuf-drift-'))
     : acquireStaging(output);
@@ -70,16 +85,33 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
     mkdirSync(work);
     const template = join(staging, 'buf.gen.yaml');
     writeFileSync(template, JSON.stringify({ ...settings.template, plugins }));
-    if (!runBuf(root, work, ['generate', image, '--template', template]))
+    if (
+      !runBuf(root, settings.cwd ?? work, [
+        'generate',
+        image,
+        '--template',
+        template,
+        '--output',
+        work,
+      ])
+    ) {
       return { success: false };
-    const candidate = join(
-      work,
-      ...settings.outputPath.slice(project.root.length + 1).split('/'),
-    );
+    }
+    const relativeOutput = settings.outputPath.slice(project.root.length + 1);
+    const candidate = join(work, ...relativeOutput.split('/'));
+    if (
+      generatedFiles(work).some(
+        (file) => !file.startsWith(relativeOutput + '/'),
+      )
+    ) {
+      throw new Error(
+        'Buf wrote files outside the declared Protobuf output directory.',
+      );
+    }
     const files = generatedFiles(candidate);
     if (
       !files.length ||
-      (settings.cache &&
+      (knownOutput &&
         files.some((file) => !isProtobufGenerated(candidate, file)))
     ) {
       throw new Error(
@@ -89,7 +121,7 @@ function generate(context: ExecutorContext, checkOnly: boolean) {
     writeFileSync(
       join(candidate, ownershipFile),
       JSON.stringify(
-        settings.cache
+        knownOutput
           ? { files }
           : {
               files,

@@ -1,13 +1,14 @@
-import { getProjects, logger, readJson, type Tree } from '@nx/devkit';
+import { getProjects, logger, type Tree } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join, posix, resolve } from 'node:path';
-import { overlaps, readCodegenManifest } from '../../config/codegen';
+import { overlaps } from '../../config/codegen';
 import { assertGeneratedOwnership } from '../../config/generated-files';
 import { readBufWorkspace } from '../../config/workspace';
 import { safePath } from '../../executors/contract';
 import { validateSources } from '../adopt/adopt';
-import { parseYamlConfig } from '../../config/yaml';
+import { generatorTool, isPinnedGenerator } from '../../config/template';
+import { loadCodegen } from '../../tools/codegen-identity';
 import { readBufVersion } from '../../tools/buf';
 
 function report(label: string, check: () => string): void {
@@ -27,50 +28,6 @@ function version(root: string, executable: string, args: string[]): string {
     timeout: 10_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
-}
-
-function templateTools(tree: Tree, root: string): string[] {
-  const manifest = readJson(tree, posix.join(root, 'protobuf.codegen.json'));
-  const config = manifest.config;
-  if (
-    typeof config !== 'string' ||
-    !config ||
-    config.includes('\\') ||
-    posix.isAbsolute(config) ||
-    config.split('/').includes('..') ||
-    config.includes(':')
-  )
-    throw new Error(
-      'Use a buf.gen.yaml path relative to the generated project.',
-    );
-  const path = posix.join(root, config);
-  const source = tree.read(path, 'utf8');
-  if (!source) throw new Error(`Missing ${path}.`);
-  const template = parseYamlConfig(source, path);
-  if (template.version !== 'v2' || !Array.isArray(template.plugins)) {
-    throw new Error(`Expected a Buf v2 template with plugins in ${path}.`);
-  }
-  const tools = new Set<string>();
-  for (const plugin of template.plugins) {
-    if (!plugin || typeof plugin !== 'object')
-      throw new Error(`Invalid plugin in ${path}.`);
-    if ('remote' in plugin)
-      throw new Error(`Replace remote plugins in ${path} with local tools.`);
-    const local = Array.isArray(plugin.local) ? plugin.local[0] : plugin.local;
-    if (local === 'protoc-gen-go' || local === 'protoc-gen-go-grpc') {
-      tools.add('go');
-      tools.add(local);
-    }
-    if (local === 'protoc-gen-grpc-java') {
-      tools.add('javac');
-      tools.add(local);
-    }
-    if (plugin.protoc_builtin === 'java') {
-      tools.add('protoc');
-      tools.add('javac');
-    }
-  }
-  return [...tools];
 }
 
 function findGrpcJava(root: string): string {
@@ -127,14 +84,28 @@ export default function doctor(tree: Tree): void {
     if (!tree.exists(posix.join(project.root, 'protobuf.codegen.json')))
       continue;
     report(name, () => {
-      templateTools(tree, project.root).forEach((tool) => tools.add(tool));
-      const manifest = posix.join(project.root, 'protobuf.codegen.json');
-      const source = tree.read(manifest, 'utf8');
-      const { outputPath } = readCodegenManifest(
-        source ?? '',
-        manifest,
-        project.root,
-      );
+      const settings = loadCodegen(tree.root, project.root, (file) => {
+        safePath(tree.root, file);
+        const source = tree.read(file, 'utf8');
+        if (source === null) throw new Error(`Missing ${file}.`);
+        return source;
+      });
+      const { outputPath } = settings;
+      const custom = new Set<string>();
+      for (const plugin of settings.template.plugins) {
+        const entry = generatorTool(plugin);
+        if ('protoc_builtin' in plugin || entry === 'protoc-gen-grpc-java') {
+          tools.add('javac');
+        }
+        if (isPinnedGenerator(plugin)) {
+          tools.add(entry);
+          if (entry === 'protoc-gen-go' || entry === 'protoc-gen-go-grpc') {
+            tools.add('go');
+          }
+        } else {
+          custom.add(`${entry}: custom tool not verified`);
+        }
+      }
       for (const [otherName, other] of projects) {
         if (
           otherName !== name &&
@@ -147,7 +118,16 @@ export default function doctor(tree: Tree): void {
         }
       }
       assertGeneratedOwnership(safePath(tree.root, outputPath));
-      return 'Buf v2 generation template uses local plugins and owns its output.';
+      return [
+        'runtime local',
+        `working directory "${settings.workingDirectory ?? '(temporary)'}"`,
+        `template "${settings.templateFile}"`,
+        `output "${outputPath}"`,
+        settings.cache
+          ? 'cache enabled'
+          : 'cache disabled for custom commands or working directory',
+        ...custom,
+      ].join(', ');
     });
   }
   for (const tool of tools) {

@@ -55,11 +55,23 @@ export function codegenRuntime(root: string): string {
   return `node --no-warnings -e "const p=require('node:path');const r=p.dirname(require.resolve('${plugin}/package.json'));process.stdout.write(require(p.join(r,'dist/tools/codegen-identity.js')).codegenIdentity(process.cwd(),Buffer.from('${encoded}','base64').toString('utf8')))"`;
 }
 
-type CodegenSettings = { contract: string; cache: boolean; outputPath: string };
+type CodegenSettings = {
+  contract: string;
+  cache: boolean;
+  outputPath: string;
+  templateFile?: string;
+  additionalInputs?: string[];
+};
 
 export function codegenTarget(
   root: string,
-  { contract, cache, outputPath }: CodegenSettings,
+  {
+    contract,
+    cache,
+    outputPath,
+    templateFile,
+    additionalInputs,
+  }: CodegenSettings,
   bundle: string,
 ): TargetConfiguration & { executor: string } {
   const prerequisites: TargetConfiguration['dependsOn'] = [
@@ -71,6 +83,10 @@ export function codegenTarget(
   ];
   const inputs: NonNullable<TargetConfiguration['inputs']> = [
     '{projectRoot}/' + codegenManifest,
+    ...(templateFile
+      ? ['{projectRoot}/' + escapeOutputPath(templateFile)]
+      : []),
+    ...(additionalInputs ?? []),
     '{projectRoot}/project.json',
     '{projectRoot}/package.json',
     '{workspaceRoot}/package.json',
@@ -84,7 +100,7 @@ export function codegenTarget(
     ].map((file) => '{workspaceRoot}/' + file),
     { externalDependencies: [plugin, '@bufbuild/buf'] },
     { dependentTasksOutputFiles: '**/schema.binpb' },
-    { runtime: codegenRuntime(root) },
+    ...(cache ? [{ runtime: codegenRuntime(root) }] : []),
     { env: 'NODE_OPTIONS' },
     { env: 'NODE_PATH' },
     { env: 'BUF_CACHE_DIR' },

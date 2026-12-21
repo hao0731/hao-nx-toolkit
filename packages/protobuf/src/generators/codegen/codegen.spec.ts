@@ -57,6 +57,10 @@ it.each([
     'version: v2\nplugins: [{local: node, out: ../contracts/status}]',
     /relative path inside the workspace/,
   ],
+  [
+    'version: v2\nclean: true\nplugins: [{local: node, out: "generated/.. /manual"}]',
+    /invalid plugin output/i,
+  ],
 ])(
   'refuses an unsafe custom template without changing the tree',
   (template, diagnostic) => {
