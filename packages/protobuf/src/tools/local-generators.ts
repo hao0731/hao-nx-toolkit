@@ -44,8 +44,17 @@ export function checkLocalGenerator(
     program === 'protoc'
       ? '35.1'
       : goPlugins[program as keyof typeof goPlugins];
-  const banner = program === 'protoc' ? 'libprotoc' : program;
-  if (output !== `${banner} v${version}` && output !== `${banner} ${version}`) {
+  const banners = [program === 'protoc' ? 'libprotoc' : program];
+  // Go plugins can report the executable basename, including the Windows suffix.
+  if (program !== 'protoc' && executable.toLowerCase().endsWith('.exe')) {
+    banners.push(program + '.exe');
+  }
+  if (
+    !banners.some(
+      (banner) =>
+        output === `${banner} v${version}` || output === `${banner} ${version}`,
+    )
+  ) {
     throw new Error(
       `Expected ${program} ${version}, but "${executable}" reported "${output}".`,
     );
