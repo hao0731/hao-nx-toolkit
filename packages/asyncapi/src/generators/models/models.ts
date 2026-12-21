@@ -9,6 +9,7 @@ import { addGeneratedProject } from '../generated';
 type Options = Pick<ModelConfiguration, 'contract' | 'language' | 'package'> &
   Partial<Pick<ModelConfiguration, 'outputDirectory' | 'generatedMode'>> & {
     name: string;
+    tags?: string;
     directory?: string;
     consumer?: string;
   };

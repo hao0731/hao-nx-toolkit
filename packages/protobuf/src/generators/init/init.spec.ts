@@ -63,3 +63,18 @@ it('rejects a continuous deletion check before creating governance', async () =>
   ).rejects.toThrow(/governance.*must remain uncached and run to completion/i);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('only writes user-supplied tags on new governance projects', async () => {
+  for (const tags of [undefined, 'team:shop, role:ci, team:shop']) {
+    const tree = createTreeWithEmptyWorkspace();
+    await init(tree, {
+      governance: true,
+      skipInstall: true,
+      skipFormat: true,
+      tags,
+    });
+    const project = readJson(tree, 'protobuf-governance/project.json');
+    if (tags) expect(project.tags).toEqual(['team:shop', 'role:ci']);
+    else expect(project).not.toHaveProperty('tags');
+  }
+});

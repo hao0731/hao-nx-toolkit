@@ -28,6 +28,7 @@ it.each([
     await expect(
       models(tree, {
         name: 'event-models',
+        tags: 'role:production',
         contract: 'events',
         language: 'go',
         package: 'events',

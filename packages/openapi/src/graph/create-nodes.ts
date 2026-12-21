@@ -155,9 +155,6 @@ export const createNodesV2: CreateNodesV2 = [
                         manifest.nx?.projectType ?? ('library' as const),
                     }
                   : {}),
-                ...(!projectFile && !manifest.nx
-                  ? { tags: ['type:contract', 'protocol:openapi'] }
-                  : {}),
                 ...(!explicit || !projectFile ? { metadata: { openapi } } : {}),
                 targets: {
                   [options.lintTargetName]: {

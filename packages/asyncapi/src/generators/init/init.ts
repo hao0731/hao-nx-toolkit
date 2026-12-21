@@ -26,6 +26,7 @@ import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { asyncapiPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
 import type { InitGeneratorSchema } from './schema';
+import { projectTags } from '../tags';
 
 export default async function initGenerator(
   tree: Tree,
@@ -77,7 +78,7 @@ export default async function initGenerator(
         ...nx,
         plugins: [...plugins, { plugin: asyncapiPlugin }],
       };
-  const governanceTags = ['scope:shared', 'role:production'];
+  const governanceTags = createGovernance ? projectTags(options.tags) : {};
   const target = readAsyncApiPluginOptions(updated).checkDeletionsTargetName;
   if (options.governance) {
     const registration = updated.plugins?.find(
@@ -103,7 +104,7 @@ export default async function initGenerator(
         {
           name: governance,
           root: governance,
-          tags: existingGovernance?.tags ?? governanceTags,
+          tags: existingGovernance?.tags ?? governanceTags.tags,
         },
         target,
       );
@@ -113,7 +114,7 @@ export default async function initGenerator(
     if (createGovernance) {
       addProjectConfiguration(candidate, governance, {
         root: governance,
-        tags: governanceTags,
+        ...governanceTags,
         metadata: { asyncapiGovernance: true },
       });
     }

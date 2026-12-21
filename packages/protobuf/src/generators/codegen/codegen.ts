@@ -50,6 +50,7 @@ import {
 } from '../prospective-graph';
 import { otherCodegenOutputs } from '../../graph/validate-bundles';
 import type { CodegenOptions } from './schema';
+import { projectTags } from '../tags';
 
 export default function codegen(tree: Tree, options: CodegenOptions) {
   const { name, contract, preset, generatedMode = 'committed' } = options;
@@ -128,9 +129,11 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     ...Object.keys(files),
   ];
   for (const path of [...configPaths, outputPath]) checkLocation(tree, path);
+  const tagOptions = projectTags(options.tags);
   const existing = projectAt(tree, name, root);
   if (
     existing &&
+    (tagOptions.tags ?? []).every((tag) => existing.tags?.includes(tag)) &&
     Object.entries(files).every(
       ([path, data]) => tree.isFile(path) && tree.read(path, 'utf8') === data,
     )
@@ -167,8 +170,9 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     root,
     { contract, cache, outputPath, templateFile: manifest.config },
     generatedMode,
+    tagOptions.tags ?? [],
   );
-  const project = { root, projectType: 'library' as const };
+  const project = { root, projectType: 'library' as const, ...tagOptions };
   const scaffold = () => {
     addProjectConfiguration(tree, name, project);
     for (const [path, data] of Object.entries(files)) tree.write(path, data);
@@ -294,6 +298,7 @@ function preflightGeneratedTargets(
   root: string,
   settings: Parameters<typeof codegenTarget>[1],
   mode: 'committed' | 'ephemeral',
+  tags: string[],
 ) {
   const { contract } = settings;
   const nx = readNxJson(tree) ?? {};
@@ -311,7 +316,7 @@ function preflightGeneratedTargets(
       {
         name,
         root,
-        tags: [],
+        tags,
         plugin: protobufPlugin,
         executor: generated.executor,
       },
@@ -332,7 +337,7 @@ function preflightGeneratedTargets(
       {
         name,
         root,
-        tags: [],
+        tags,
         plugin: protobufPlugin,
         executor: target.executor,
       },

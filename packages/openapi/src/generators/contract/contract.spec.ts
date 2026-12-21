@@ -15,10 +15,12 @@ describe('OpenAPI contract generator', () => {
 
     await contractGenerator(tree, { name: 'shipping-api', layout: 'single' });
 
+    expect(readProjectConfiguration(tree, 'shipping-api')).not.toHaveProperty(
+      'tags',
+    );
     expect(readProjectConfiguration(tree, 'shipping-api')).toMatchObject({
       root,
       projectType: 'library',
-      tags: ['type:contract', 'protocol:openapi'],
       metadata: {
         openapi: { entry: 'openapi.yaml', redoclyConfig: 'redocly.yaml' },
       },
@@ -127,7 +129,7 @@ describe('OpenAPI contract generator', () => {
 
     expect(readProjectConfiguration(tree, 'shipping-api')).toMatchObject({
       root: 'contracts/shared specs/shipping',
-      tags: ['type:contract', 'protocol:openapi', 'scope:shipping'],
+      tags: ['scope:shipping', 'protocol:openapi'],
     });
     expect(
       parse(

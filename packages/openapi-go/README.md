@@ -50,6 +50,11 @@ pnpm nx g @hao-nx-toolkit/openapi-go:connect --consumer=storefront \
 
 After changing `codegenTargetName` or the native output filename, rerun `connect` for each connected Consumer target. The generator replaces prerequisites and inputs it recorded when connecting the targets. Run `doctor` to find stale connections and the commands to refresh them. If a connection predates this tracking or has manually configured entries, review the entries reported by `connect`, remove obsolete ones from the Consumer configuration, and rerun the command.
 
+## Nx project tags
+
+To assign Nx tags, pass `--tags=team:shipping,scope:orders` when you create a project
+with `server`, `client`, or `models`. Omit `--tags` to leave the field unset.
+
 ## Configure generation
 
 The generated `openapi-go.json` contains the `contract` project name, project-relative `config` path (`oapi-codegen.yaml`), project-relative `outputDirectory`, and `generatedMode`. Edit generator settings in the native YAML. Its `output` must name a Go file in the dedicated output directory. Keep the output outside nested projects and other generated directories. Choose a workspace-relative output path that does not start with `!` or contain parentheses, since Nx 23.2 cannot safely cache those paths. The package ships the manifest schema at `dist/config/openapi-go.schema.json`.

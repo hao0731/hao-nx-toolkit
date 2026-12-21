@@ -13,6 +13,9 @@ it('creates a standalone proto3 contract in its protocol directory', async () =>
   expect(tree.read('contracts/protobuf/stock-api/buf.yaml', 'utf8')).toContain(
     'version: v2',
   );
+  expect(readProjectConfiguration(tree, 'stock-api')).not.toHaveProperty(
+    'tags',
+  );
   expect(readProjectConfiguration(tree, 'stock-api')).toMatchObject({
     metadata: { protobuf: { config: 'buf.yaml' } },
   });

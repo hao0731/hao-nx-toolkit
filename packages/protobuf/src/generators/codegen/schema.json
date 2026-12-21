@@ -2,6 +2,10 @@
   "$schema": "https://json-schema.org/schema",
   "type": "object",
   "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
     "contract": {
       "type": "string",
       "description": "Nx Protobuf contract project name."

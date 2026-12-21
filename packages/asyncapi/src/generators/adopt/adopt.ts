@@ -30,10 +30,12 @@ import { discoverContractFiles } from '../../config/files';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { validateAdoption } from './preflight';
 import { validateProjectWrites } from '../prospective-graph';
+import { projectTags } from '../tags';
 
 export interface AdoptOptions {
   name?: string;
   project?: string;
+  tags?: string;
   directory?: string;
   entry: string;
   ruleset?: string;
@@ -126,10 +128,8 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
     }
   }
   const newProject = !tree.isFile(file);
-  const tags =
-    !existing && newProject
-      ? ['scope:shared', 'role:production']
-      : (existing?.tags ?? config.tags);
+  const tagOptions = !existing && newProject ? projectTags(options.tags) : {};
+  const tags = existing?.tags ?? config.tags ?? tagOptions.tags;
   // getProjects intentionally excludes the tags Nx derives from package.json.
   // Include them when evaluating defaults against the prospective graph node.
   const inferredTags = manifest
@@ -206,7 +206,7 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   const next = { ...config, metadata };
   const created = {
     root,
-    ...(!existing ? { projectType: 'library' as const, tags } : {}),
+    ...(!existing ? { projectType: 'library' as const, ...tagOptions } : {}),
     metadata,
   };
   await validateProjectWrites(

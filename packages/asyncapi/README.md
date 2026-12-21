@@ -53,9 +53,13 @@ This command creates a second contract in JSON.
 pnpm nx generate @hao-nx-toolkit/asyncapi:contract --name=shipping-events --layout=modular --format=json
 ```
 
-The default directory is `contracts/asyncapi/<name>`. Pass `--tags` as a
-comma-separated list to select the project's classification. Projects default to `scope:shared` and
-`role:production`.
+The default directory is `contracts/asyncapi/<name>`.
+
+## Nx project tags
+
+To assign Nx tags, pass `--tags=team:shipping,scope:orders` when you create a project
+with `contract`, `adopt`, `models`, `template`, or `init --governance`. Omit `--tags` to leave the field unset.
+Adopting an existing project preserves its tags.
 
 ## Adopt an existing contract
 

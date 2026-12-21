@@ -20,6 +20,7 @@ import {
 import { readOpenApiPluginOptions } from '../../devkit';
 import { validateContractBundle } from '../preflight';
 import type { AdoptGeneratorSchema } from './schema';
+import { projectTags } from '../tags';
 
 const defaultConfig = 'extends:\n  - recommended\n';
 
@@ -207,7 +208,7 @@ export default async function adoptGenerator(
     addProjectConfiguration(tree, name, {
       root,
       projectType: 'library',
-      tags: ['type:contract', 'protocol:openapi'],
+      ...projectTags(options.tags),
       metadata,
     });
   } else if (!isDeepStrictEqual(config.metadata, metadata)) {

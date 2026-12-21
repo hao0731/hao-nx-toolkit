@@ -168,14 +168,12 @@ export async function scaffoldGeneratedProject(
     });
   };
   const tags = [
-    ...new Set([
-      'type:generated',
-      'protocol:openapi',
-      ...(options.tags ?? '')
+    ...new Set(
+      (options.tags ?? '')
         .split(',')
         .map((tag) => tag.trim())
         .filter(Boolean),
-    ]),
+    ),
   ];
 
   validateLocation(tree, root, 'directory');
@@ -275,7 +273,11 @@ export async function scaffoldGeneratedProject(
     ...plannedIgnore,
   ]);
   const applyConnection = await connect();
-  addProjectConfiguration(tree, name, { root, projectType: 'library', tags });
+  addProjectConfiguration(tree, name, {
+    root,
+    projectType: 'library',
+    ...(tags.length ? { tags } : {}),
+  });
   writeJson(tree, manifestPath, manifest);
   tree.write(configPath, stringify(native));
   applyIgnore();

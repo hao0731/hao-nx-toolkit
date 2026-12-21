@@ -20,6 +20,7 @@ import {
   validateProspectiveProject,
 } from '../prospective-graph';
 import type { ContractOptions } from './schema';
+import { projectTags } from '../tags';
 
 const dotted = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
 
@@ -55,17 +56,7 @@ export default async function contractGenerator(
       'Set --javaPackage to a Java package such as com.example.api.v1.',
     );
   }
-  if (options.tags !== undefined && typeof options.tags !== 'string') {
-    throw new Error('Set --tags to a comma-separated list.');
-  }
-  const tags = [
-    ...new Set(
-      (options.tags ?? '')
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ),
-  ];
+  const tagOptions = projectTags(options.tags);
   const config = 'buf.yaml';
   const files = {
     [`${root}/${config}`]:
@@ -106,7 +97,7 @@ export default async function contractGenerator(
     if (
       existing.projectType === 'library' &&
       existing.metadata?.protobuf?.config === config &&
-      tags.every((tag) => existing.tags?.includes(tag)) &&
+      (tagOptions.tags ?? []).every((tag) => existing.tags?.includes(tag)) &&
       Object.entries(files).every(
         ([path, data]) => tree.isFile(path) && tree.read(path, 'utf8') === data,
       )
@@ -123,14 +114,14 @@ export default async function contractGenerator(
       );
   }
   const graph = await effectiveWorkspaceGraph(tree);
-  await preflightContract(tree, paths[0], root, name, { tags }, {}, [], {
+  await preflightContract(tree, paths[0], root, name, tagOptions, {}, [], {
     graph,
     creating: true,
   });
   const project: ProjectConfiguration = {
     root,
     projectType: 'library',
-    tags,
+    ...tagOptions,
     metadata: { protobuf: { config } },
   };
   if (graph) {

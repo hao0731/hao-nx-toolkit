@@ -165,3 +165,18 @@ it.each(['openapi-governance/project.json', 'nx.json', 'package.json'])(
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('only writes user-supplied tags on new governance projects', async () => {
+  for (const tags of [undefined, 'team:shop, role:ci, team:shop']) {
+    const tree = createTreeWithEmptyWorkspace();
+    await initGenerator(tree, {
+      governance: true,
+      skipInstall: true,
+      skipFormat: true,
+      tags,
+    });
+    const project = readJson(tree, 'openapi-governance/project.json');
+    if (tags) expect(project.tags).toEqual(['team:shop', 'role:ci']);
+    else expect(project).not.toHaveProperty('tags');
+  }
+});

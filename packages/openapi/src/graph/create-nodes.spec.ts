@@ -170,6 +170,13 @@ describe('Core project inference', () => {
     ).toEqual(['contracts/json', 'contracts/yaml', 'contracts/yml']);
   });
 
+  it('infers targets without assigning tags to a standalone contract', async () => {
+    write('contracts/shipping/openapi.yaml', 'openapi: 3.0.3');
+    const inferred = await projects({ include: ['contracts/**'] });
+    expect(inferred['contracts/shipping']?.targets?.bundle).toBeDefined();
+    expect(inferred['contracts/shipping']).not.toHaveProperty('tags');
+  });
+
   it('uses the explicit package project metadata and its scoped name', async () => {
     write('contracts/shipping/package.json', {
       name: '@demo/shipping',

@@ -36,6 +36,7 @@ import {
   validateProspectiveProject,
 } from '../prospective-graph';
 import type { AdoptOptions } from './schema';
+import { projectTags } from '../tags';
 
 export function validateSources(
   tree: Tree,
@@ -194,12 +195,14 @@ export default async function adoptGenerator(
           ...(manifest.keywords ?? []).map((keyword) => 'npm:' + keyword),
         ]
       : [];
+  const tagOptions =
+    !existing && !tree.isFile(file) ? projectTags(options.tags) : {};
   await preflightContract(
     tree,
     file,
     root,
     name,
-    projectConfig,
+    { ...projectConfig, ...tagOptions },
     manifest,
     npmTags,
     { graph },
@@ -209,7 +212,7 @@ export default async function adoptGenerator(
 
   const metadata = { ...current.metadata, protobuf: { config } };
   const type = !existing ? { projectType: 'library' as const } : {};
-  const created = { root, ...type, metadata };
+  const created = { root, ...type, ...tagOptions, metadata };
   const configuration = usePackage
     ? {
         ...manifest,

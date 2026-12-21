@@ -157,6 +157,7 @@ it('preflights defaults filtered by the tags assigned to an unmanaged directory'
       name: 'legacy',
       directory: 'legacy',
       entry: 'asyncapi.yaml',
+      tags: 'role:production',
     }),
   ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
   expect(tree.listChanges()).toEqual(before);

@@ -8,10 +8,22 @@ it('adds AsyncAPI metadata at the default contract location', async () => {
   await contract(tree, { name: 'shipping-events' });
   const project = 'contracts/asyncapi/shipping-events/project.json';
   expect(tree.exists(project)).toBe(true);
+  expect(readJson(tree, project)).not.toHaveProperty('tags');
   expect(readJson(tree, project).metadata.asyncapi).toEqual({
     entry: 'asyncapi.yaml',
     ruleset: '.spectral.yaml',
   });
+});
+
+it('preserves user-defined tag taxonomies without adding classifications', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  await contract(tree, {
+    name: 'orders',
+    tags: 'scope:shop, role:api, scope:shop, lang:java, ',
+  });
+  expect(readJson(tree, 'contracts/asyncapi/orders/project.json').tags).toEqual(
+    ['scope:shop', 'role:api', 'lang:java'],
+  );
 });
 
 it('rejects an occupied directory without partially writing a scaffold', async () => {

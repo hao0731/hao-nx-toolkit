@@ -190,6 +190,7 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
         const info = JSON.parse(
           (await nx(['show', 'project', name, '--json'])).stdout,
         );
+        expect(info.tags ?? []).toEqual([]);
         expect(info.targets[protocol + '-bundle'].executor).toBe(
           scope + protocol + ':bundle',
         );
@@ -445,12 +446,14 @@ async function verifyAffected(
     await generate('asyncapi', 'models', [
       '--contract=events',
       '--name=events-' + language,
+      ...(go ? ['--tags=team:shop,role:sdk'] : []),
       '--language=' + language,
       '--package=' + (go ? 'events' : 'com.example.events'),
     ]);
     await generate('protobuf', 'codegen', [
       '--contract=inventory',
       '--name=inventory-' + language,
+      ...(go ? ['--tags=team:shop,role:sdk'] : []),
       '--preset=' + language + '-grpc',
     ]);
   }
@@ -472,6 +475,26 @@ async function verifyAffected(
         modelImport: 'example.com/shop/events',
       }),
   ]);
+
+  for (const [protocol, name] of [
+    ['asyncapi', 'events-go'],
+    ['asyncapi', 'events-java'],
+    ['asyncapi', 'events-ports'],
+    ['protobuf', 'inventory-go'],
+    ['protobuf', 'inventory-java'],
+  ]) {
+    const file = join(
+      workspace,
+      'libs/generated',
+      protocol,
+      name,
+      'project.json',
+    );
+    const project = JSON.parse(await readFile(file, 'utf8'));
+    if (name.endsWith('-go'))
+      expect(project.tags).toEqual(['team:shop', 'role:sdk']);
+    else expect(project).not.toHaveProperty('tags');
+  }
 
   const consumers = {
     order: ['events-go', 'events-ports', 'inventory-go'],

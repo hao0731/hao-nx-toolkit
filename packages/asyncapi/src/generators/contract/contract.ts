@@ -22,6 +22,7 @@ import { validateProjectWrites } from '../prospective-graph';
 import { preflightBundle } from '../output-preflight';
 import { stringify } from 'yaml';
 import { checkLocation, projectName, relativePath } from '../paths';
+import { projectTags } from '../tags';
 
 export interface ContractOptions {
   name: string;
@@ -42,37 +43,7 @@ export default async function contract(tree: Tree, options: ContractOptions) {
     throw new Error('format must be yaml or json.');
   if (layout !== 'single' && layout !== 'modular')
     throw new Error('layout must be single or modular.');
-  const suppliedTags = (options.tags ?? '')
-    .split(',')
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-  const classification = suppliedTags.filter((tag) =>
-    /^(scope|kind|lang):/.test(tag),
-  );
-  if (
-    classification.length > 1 ||
-    classification.some(
-      (tag) =>
-        ![
-          'scope:shared',
-          'kind:workspace',
-          'lang:golang',
-          'lang:typescript',
-        ].includes(tag),
-    )
-  ) {
-    throw new Error('Choose one supported classification tag.');
-  }
-  const tags = [
-    ...new Set([
-      classification[0] ?? 'scope:shared',
-      'role:production',
-      ...suppliedTags,
-    ]),
-  ];
-  if (tags.some((tag) => tag.startsWith('role:') && tag !== 'role:production'))
-    throw new Error('Contracts use the role:production tag.');
-
+  const tagOptions = projectTags(options.tags);
   const entry = `asyncapi.${format}`;
   const ruleset = '.spectral.yaml';
   const schemaPath = `schemas/status.${format}`;
@@ -138,7 +109,7 @@ export default async function contract(tree: Tree, options: ContractOptions) {
       existing.root === root &&
       existing.metadata?.asyncapi?.entry === entry &&
       existing.metadata.asyncapi.ruleset === ruleset &&
-      tags.every((tag) => existing.tags?.includes(tag)) &&
+      (tagOptions.tags ?? []).every((tag) => existing.tags?.includes(tag)) &&
       [...files].every(
         ([path, value]) =>
           tree.isFile(path) && tree.read(path, 'utf8') === value,
@@ -190,7 +161,7 @@ export default async function contract(tree: Tree, options: ContractOptions) {
       );
     }
     if (plugin)
-      preflightContractDefaults(nx, { name, root, tags }, plugin, [
+      preflightContractDefaults(nx, { name, root, ...tagOptions }, plugin, [
         manifest?.nx?.targets,
       ]);
   }
@@ -211,7 +182,7 @@ export default async function contract(tree: Tree, options: ContractOptions) {
       addProjectConfiguration(candidate, name, {
         root,
         projectType: 'library',
-        tags,
+        ...tagOptions,
         metadata: { asyncapi: { entry, ruleset } },
       });
       for (const [path, content] of files) candidate.write(path, content);

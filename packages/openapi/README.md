@@ -25,6 +25,12 @@ pnpm nx g @hao-nx-toolkit/openapi:adopt --name=shipping-api \
 
 Core generators check that Nx can see the project configuration and inputs they plan to write. If Nx ignores a file, update the relevant `.nxignore` or `.gitignore` rule to include it, or generate into a different directory.
 
+## Nx project tags
+
+To assign Nx tags, pass `--tags=team:shipping,scope:orders` when you create a project
+with `contract`, `adopt`, or `init --governance`. Omit `--tags` to leave the field unset.
+Adopting an existing project preserves its tags.
+
 ## Project and workspace settings
 
 Core infers targets for projects with `metadata.openapi` in Nx project configuration. Set `entry` and optionally `redoclyConfig` (default `redocly.yaml`) as paths relative to the project. Add each project that owns a referenced schema to the contract's `implicitDependencies`. Keep referenced files and rule inputs visible to Nx. Remote references, missing files, and cross-project references without a declared dependency fail validation. Add positive `additionalInputs` filesets for custom JavaScript rule data when Nx cannot infer the input. For example, use `["{projectRoot}/rules/data/**/*.txt"]`. Disable caching for a customized lint or bundle target when its dynamic inputs cannot be enumerated.

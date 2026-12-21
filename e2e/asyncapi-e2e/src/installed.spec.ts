@@ -751,6 +751,7 @@ async function verifyTargetDefaultsBeforeAdoption(
         'generate',
         plugin + ':adopt',
         '--name=unmanaged-events',
+        '--tags=role:production',
         '--directory=unmanaged/events',
         '--entry=events.json',
         '--no-interactive',

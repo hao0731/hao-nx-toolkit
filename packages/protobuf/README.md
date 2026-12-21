@@ -51,6 +51,12 @@ to install dependencies yourself or `--skipFormat` to leave formatting untouched
 
 The contract generator creates a single-module Buf v2 workspace under `contracts/protobuf/<name>` by default. Use `--directory` and `--tags` to customize the Nx project. The starter proto3 package defaults to `api.v1`. Override it with `--package=corp.status.v1`, and set `--goPackage=example.com/status;statusv1` (quote the value in your shell) or `--javaPackage=com.example.status.v1` to emit language-specific options.
 
+## Nx project tags
+
+To assign Nx tags, pass `--tags=team:shipping,scope:orders` when you create a project
+with `contract`, `adopt`, `codegen`, or `init --governance`. Omit `--tags` to leave the field unset.
+Adopting an existing project preserves its tags.
+
 ## Adopt an existing contract
 
 Choose one command. Use the first for an existing Nx project or the second

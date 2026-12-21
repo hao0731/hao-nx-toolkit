@@ -15,6 +15,20 @@ function workspace() {
 it('scaffolds separate Java message and gRPC sources', () => {
   const tree = workspace();
   codegen(tree, { name: 'java', contract: 'status', preset: 'java-grpc' });
+  expect(
+    parse(tree.read('libs/generated/protobuf/java/project.json', 'utf8') ?? ''),
+  ).not.toHaveProperty('tags');
+  codegen(tree, {
+    name: 'custom-go',
+    contract: 'status',
+    preset: 'go-grpc',
+    tags: 'team:shop, lang:go, team:shop',
+  });
+  expect(
+    parse(
+      tree.read('libs/generated/protobuf/custom-go/project.json', 'utf8') ?? '',
+    ).tags,
+  ).toEqual(['team:shop', 'lang:go']);
   const template = tree.read(
     'libs/generated/protobuf/java/buf.gen.yaml',
     'utf8',

@@ -4,6 +4,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
     "name": {
       "type": "string"
     },

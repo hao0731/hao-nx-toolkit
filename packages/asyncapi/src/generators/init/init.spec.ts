@@ -65,8 +65,30 @@ it('rejects a filtered default that would cache the renamed governance task befo
   const before = tree.listChanges();
 
   await expect(
-    init(tree, { governance: true, skipInstall: true, skipFormat: true }),
+    init(tree, {
+      governance: true,
+      skipInstall: true,
+      skipFormat: true,
+      tags: 'role:production',
+    }),
   ).rejects.toThrow(/audit.*uncached/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('does not apply newly requested tags to an existing untagged governance project', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  const options = { governance: true, skipFormat: true, skipInstall: true };
+  await init(tree, options);
+  updateNxJson(tree, {
+    ...readNxJson(tree),
+    targetDefaults: {
+      'check-deletions': [
+        { filter: { projects: ['tag:team:billing'] }, cache: true },
+      ],
+    },
+  });
+  const before = tree.listChanges();
+  await init(tree, { ...options, tags: 'team:billing' });
   expect(tree.listChanges()).toEqual(before);
 });
 
@@ -92,4 +114,19 @@ it('rejects reuse of a governance project excluded by the plugin configuration',
     /include asyncapi-governance\/project.json/,
   );
   expect(tree.listChanges()).toEqual(before);
+});
+
+it('only writes user-supplied tags on new governance projects', async () => {
+  for (const tags of [undefined, 'team:shop, role:ci, team:shop']) {
+    const tree = createTreeWithEmptyWorkspace();
+    await init(tree, {
+      governance: true,
+      skipInstall: true,
+      skipFormat: true,
+      tags,
+    });
+    const project = readJson(tree, 'asyncapi-governance/project.json');
+    if (tags) expect(project.tags).toEqual(['team:shop', 'role:ci']);
+    else expect(project).not.toHaveProperty('tags');
+  }
 });

@@ -1,4 +1,5 @@
 export interface CodegenOptions {
+  tags?: string;
   contract: string;
   name: string;
   directory?: string;

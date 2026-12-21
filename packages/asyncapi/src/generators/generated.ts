@@ -25,6 +25,7 @@ import { validateProjectWrites } from './prospective-graph';
 import { preflightBundle } from './output-preflight';
 import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
+import { projectTags } from './tags';
 
 export async function addGeneratedProject(
   tree: Tree,
@@ -32,6 +33,7 @@ export async function addGeneratedProject(
     name: string;
     directory?: string;
     consumer?: string;
+    tags?: string;
   },
   config: GeneratedConfiguration,
   prepare?: (candidate: Tree) => GeneratorCallback,
@@ -68,10 +70,14 @@ export async function addGeneratedProject(
     });
   }
   const contents = { $schema: generatedSchema, ...config };
+  const tagOptions = projectTags(options.tags);
   const existing = projects.get(name);
   if (existing?.root === root && tree.isFile(manifest)) {
     const current = readJson(tree, manifest);
-    if (JSON.stringify(current) === JSON.stringify(contents)) {
+    if (
+      JSON.stringify(current) === JSON.stringify(contents) &&
+      (tagOptions.tags ?? []).every((tag) => existing.tags?.includes(tag))
+    ) {
       connect();
       return prepare?.(tree);
     }
@@ -90,7 +96,6 @@ export async function addGeneratedProject(
         '" because its name or directory is in use.',
     );
   }
-  const tags = ['scope:shared', 'role:production'];
   const nx = readNxJson(tree) ?? {};
   const inferred = nx.plugins?.some(
     (plugin) =>
@@ -110,7 +115,7 @@ export async function addGeneratedProject(
         : [];
     preflightGeneratedDefaults(
       nx,
-      { name, root, tags },
+      { name, root, ...tagOptions },
       inferred,
       codegenTarget(config, output, inferred, dependencies),
       config.generatedMode === 'committed',
@@ -137,7 +142,7 @@ export async function addGeneratedProject(
       addProjectConfiguration(candidate, name, {
         root,
         projectType: 'library',
-        tags,
+        ...tagOptions,
       });
       writeJson(candidate, manifest, contents);
       if (config.generatedMode === 'ephemeral')

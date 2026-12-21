@@ -77,7 +77,7 @@ describe('OpenAPI Go server generator', () => {
 
     expect(getProjects(tree).get('web-server')).toMatchObject({
       root: 'libs/http server',
-      tags: ['type:generated', 'protocol:openapi', 'domain:shipping'],
+      tags: ['domain:shipping', 'protocol:openapi'],
     });
     expect(readJson(tree, 'libs/http server/openapi-go.json')).toMatchObject({
       outputDirectory: 'gen/code',

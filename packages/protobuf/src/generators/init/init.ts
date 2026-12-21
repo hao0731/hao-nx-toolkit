@@ -28,6 +28,7 @@ import {
   validateProspectiveInitialization,
 } from '../prospective-graph';
 import type { InitGeneratorSchema } from './schema';
+import { projectTags } from '../tags';
 
 const governanceProject = 'protobuf-governance';
 const deletionExecutor = `${protobufPlugin}:check-deletions`;
@@ -100,14 +101,16 @@ export default async function initGenerator(
       };
   const governance = {
     root: governanceProject,
-    tags: ['scope:shared', 'role:production'],
+    ...(createGovernance ? projectTags(options.tags) : {}),
     targets: { [target]: { executor: deletionExecutor, cache: false } },
   };
   if (options.governance && (!graph || createGovernance)) {
     const identity = {
       name: governanceProject,
       root: governanceProject,
-      tags: governance.tags,
+      tags: createGovernance
+        ? (governance.tags ?? [])
+        : (getProjects(tree).get(governanceProject)?.tags ?? []),
       executor: deletionExecutor,
       plugin: undefined,
     };

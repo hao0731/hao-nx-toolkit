@@ -15,6 +15,7 @@ type Options = Pick<
 > &
   Partial<Pick<TemplateConfiguration, 'outputDirectory' | 'generatedMode'>> & {
     name: string;
+    tags?: string;
     directory?: string;
     consumer?: string;
     parameters?: string;

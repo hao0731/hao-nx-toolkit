@@ -20,7 +20,7 @@
     },
     "tags": {
       "type": "string",
-      "description": "Comma-separated tags. Defaults to scope:shared and role:production."
+      "description": "Comma-separated Nx project tags. Omit to leave tags unset."
     },
     "layout": {
       "type": "string",

@@ -71,6 +71,9 @@ it('preserves existing project settings, the contract bytes and the rules on ado
 it('registers a standalone spec with a default Redocly config', async () => {
   const tree = fixture();
   await adopt(tree, opts);
+  expect(readJson(tree, `${directory}/project.json`)).not.toHaveProperty(
+    'tags',
+  );
   expect(readJson(tree, `${directory}/project.json`)).toMatchObject({
     name,
     metadata: { openapi: { entry, redoclyConfig: 'redocly.yaml' } },

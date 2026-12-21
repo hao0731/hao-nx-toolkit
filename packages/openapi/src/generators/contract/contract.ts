@@ -16,6 +16,7 @@ import {
 import { readChoice, readString } from '../../config/values';
 import { validateContractBundle } from '../preflight';
 import type { ContractGeneratorSchema } from './schema';
+import { projectTags } from '../tags';
 
 function createDocuments(
   options: Required<
@@ -143,21 +144,8 @@ export default async function contractGenerator(
   readString(apiVersion, 'apiVersion');
   readChoice(format, ['yaml', 'json'], 'format');
   readChoice(layout, ['modular', 'single'], 'layout');
-  if (options.tags !== undefined && typeof options.tags !== 'string') {
-    throw new Error('tags must be a comma-separated string.');
-  }
-
   const root = normalizeRelativePath(directory, 'directory');
-  const tags = [
-    ...new Set([
-      'type:contract',
-      'protocol:openapi',
-      ...(options.tags ?? '')
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ]),
-  ];
+  const tagOptions = projectTags(options.tags);
   const entry = `openapi.${format}`;
   const redoclyConfig = 'redocly.yaml';
   const documents = createDocuments({
@@ -194,7 +182,7 @@ export default async function contractGenerator(
       existing.projectType !== 'library' ||
       existing.metadata?.openapi?.entry !== entry ||
       existing.metadata.openapi.redoclyConfig !== redoclyConfig ||
-      !tags.every((tag) => existing.tags?.includes(tag))
+      !(tagOptions.tags ?? []).every((tag) => existing.tags?.includes(tag))
     ) {
       throw new Error(
         `Project "${name}" at "${root}" has conflicting projectType, tags, or metadata.openapi. Edit its project configuration directly or choose another --name and --directory.`,
@@ -242,7 +230,7 @@ export default async function contractGenerator(
   const project = {
     root,
     projectType: 'library' as const,
-    tags,
+    ...tagOptions,
     metadata: { openapi: { entry, redoclyConfig } },
   };
   await validateContractBundle(
