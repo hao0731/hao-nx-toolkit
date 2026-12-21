@@ -191,6 +191,9 @@ jobs:
           docker info
           docker pull redis:8.8.0
           bash e2e/protobuf-e2e/runtime-fixtures/prepare-image.sh --tag toolkit-buf-java-fixture:local
+          image="$(docker image inspect --format '{{.Id}}' toolkit-buf-java-fixture:local)"
+          docker image inspect --format 'Java fixture {{.Id}} {{.Os}}/{{.Architecture}}' "$image" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "TOOLKIT_E2E_BUF_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Verify Docker lifecycle
         run: pnpm nx run protobuf:test --skip-nx-cache --output-style=static

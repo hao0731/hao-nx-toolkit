@@ -148,10 +148,11 @@ async function runContainer(
   const name = 'hao-nx-protobuf-' + randomUUID();
   const user = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
   let primary: unknown;
+  let container: string | undefined;
   let stdout = '';
   try {
     // Finish creation before honoring cancellation to obtain a stable cleanup name.
-    await docker(phase + ' container creation', [
+    container = await docker(phase + ' container creation', [
       'create',
       '--name',
       name,
@@ -181,15 +182,28 @@ async function runContainer(
     primary = error;
   }
   try {
-    await docker(phase + ' container cleanup', ['rm', '--force', name]);
+    await docker(phase + ' container cleanup', [
+      'rm',
+      '--force',
+      '--volumes',
+      container ?? name,
+    ]);
   } catch (cleanup) {
-    if (primary) {
+    if (primary instanceof Error && cleanup instanceof Error) {
+      // A rejected create may leave no object, or it may have completed before
+      // its CLI request failed. Try cleanup by the unique name in either case.
+      const missing = (
+        cleanup.cause as { stderr?: string } | undefined
+      )?.stderr?.trim();
+      if (
+        !container &&
+        missing === 'Error response from daemon: No such container: ' + name
+      )
+        throw primary;
       throw new AggregateError(
         [primary, cleanup],
-        `Docker ${phase} and cleanup failed`,
-        {
-          cause: cleanup,
-        },
+        primary.message + '\n' + cleanup.message,
+        { cause: cleanup },
       );
     }
     throw cleanup;
@@ -242,6 +256,7 @@ export async function runDockerGeneration(
     bind(paths.outputBase, '/work', true),
   ]);
   const image = await resolveImage(settings, signal);
+  console.info(`Buf Docker image ${image.id} ${image.platform}`);
   await checkBuf(image, signal);
   await runContainer(
     image,

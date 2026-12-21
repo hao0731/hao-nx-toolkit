@@ -64,7 +64,8 @@ referenced by your template. Set the runtime in `protobuf.codegen.json`.
 ```
 
 Choose the actual image reference and platform. The CLI uses an image already
-available on the daemon. The default platform is the host architecture and
+available on the daemon. The generation log reports the immutable image ID
+and platform. The default platform is the host architecture and
 the default executable is `/usr/local/bin/buf`. A workspace can also set
 `options.runtime` in the Protobuf registration in `nx.json`. When a project
 sets its own runtime, that entire object takes precedence.

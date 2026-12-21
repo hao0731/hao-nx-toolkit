@@ -1,5 +1,6 @@
 import type { ExecutorContext } from '@nx/devkit';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -153,6 +154,42 @@ it.each([
     } finally {
       await execution?.catch(() => undefined);
       vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'reports both Docker generation and staging cleanup failures',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    const staging = join(root, 'gen/generated.protobuf-staging');
+    try {
+      writeFileSync(
+        join(root, 'docker'),
+        [
+          '#!/bin/sh',
+          'case "$1" in',
+          'context) echo unix:///var/run/docker.sock ;;',
+          'image) chmod u-w "$STAGING"; echo "cannot connect to the Docker daemon" >&2; exit 1 ;;',
+          'esac',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', root + ':' + process.env['PATH']);
+      vi.stubEnv('STAGING', staging);
+      vi.stubEnv('DOCKER_HOST', 'unix:///var/run/docker.sock');
+      vi.stubEnv('DOCKER_CONTEXT', undefined);
+      await expect(codegen({}, context)).rejects.toThrow(
+        /Docker image inspection failed: .*cannot connect.*staging cleanup failed/s,
+      );
+      expect(
+        readFileSync(join(root, 'gen/generated/existing.pb.go'), 'utf8'),
+      ).toContain('DO NOT EDIT.');
+    } finally {
+      vi.unstubAllEnvs();
+      if (existsSync(staging)) chmodSync(staging, 0o700);
       rmSync(root, { recursive: true, force: true });
     }
   },

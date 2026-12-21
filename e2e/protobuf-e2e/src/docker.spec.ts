@@ -16,7 +16,8 @@ import { delimiter, join } from 'node:path';
 const repository = join(import.meta.dirname, '../../..');
 const example = join(repository, 'examples/protobuf-only');
 const plugin = '@hao-nx-toolkit/protobuf';
-const image = 'toolkit-buf-java-fixture:local';
+const image =
+  process.env.TOOLKIT_E2E_BUF_IMAGE ?? 'toolkit-buf-java-fixture:local';
 
 it.skipIf(process.env.TOOLKIT_E2E_BUF_RUNTIME !== '1')(
   'compiles and runs a Java client from both Docker generation modes',

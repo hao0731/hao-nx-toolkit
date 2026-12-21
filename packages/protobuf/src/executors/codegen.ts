@@ -102,7 +102,9 @@ async function generate(context: ExecutorContext, checkOnly: boolean) {
     : acquireStaging(output);
   const previous = join(staging, 'previous');
   let preserveStaging = false;
-  try {
+  const relativeOutput = settings.outputPath.slice(project.root.length + 1);
+  const targets = project.targets ?? {};
+  async function stageAndPublish() {
     const work = join(staging, 'work');
     mkdirSync(work);
     const template = join(staging, 'buf.gen.yaml');
@@ -146,7 +148,6 @@ async function generate(context: ExecutorContext, checkOnly: boolean) {
       process.off('SIGINT', abort);
       process.off('SIGTERM', abort);
     }
-    const relativeOutput = settings.outputPath.slice(project.root.length + 1);
     const candidate = join(work, ...relativeOutput.split('/'));
     if (
       generatedFiles(work).some(
@@ -187,12 +188,7 @@ async function generate(context: ExecutorContext, checkOnly: boolean) {
       { flag: 'wx' },
     );
     if (checkOnly) {
-      compareOutput(
-        candidate,
-        output,
-        projectName ?? '',
-        project.targets ?? {},
-      );
+      compareOutput(candidate, output, projectName ?? '', targets);
       return { success: true };
     }
     assertGeneratedOwnership(output);
@@ -209,9 +205,28 @@ async function generate(context: ExecutorContext, checkOnly: boolean) {
       throw cause;
     }
     return { success: true };
-  } finally {
-    if (!preserveStaging) rmSync(staging, { recursive: true, force: true });
   }
+
+  const removeStaging = () => {
+    if (!preserveStaging) rmSync(staging, { recursive: true, force: true });
+  };
+  let result: Awaited<ReturnType<typeof stageAndPublish>>;
+  try {
+    result = await stageAndPublish();
+  } catch (error) {
+    try {
+      removeStaging();
+    } catch (cleanup) {
+      throw new AggregateError(
+        [error, cleanup],
+        String(error) + '\nProtobuf staging cleanup failed: ' + String(cleanup),
+        { cause: cleanup },
+      );
+    }
+    throw error;
+  }
+  removeStaging();
+  return result;
 }
 
 function generateLocally(
