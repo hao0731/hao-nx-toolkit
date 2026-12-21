@@ -2,7 +2,7 @@
 
 A collection of practical Nx plugins for your workspace. Install the plugins you need to extend Nx with tools for everyday monorepo workflows.
 
-## Available plugins
+## Choose a plugin
 
 | Plugin                             | What it does                                                                                                                  | Documentation                                   |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -13,7 +13,11 @@ A collection of practical Nx plugins for your workspace. Install the plugins you
 | `@hao-nx-toolkit/asyncapi`         | Validates and bundles AsyncAPI 3 contracts, checks compatibility, and generates Go and Java models or local template outputs. | [README](./packages/asyncapi/README.md)         |
 | `@hao-nx-toolkit/protobuf`         | Validates proto3 modules with Buf v2, compares binary images, and generates Go and Java gRPC stubs.                           | [README](./packages/protobuf/README.md)         |
 
-See each plugin's README for installation, configuration, and usage. Explore the [runnable tarball examples](./examples/README.md), including [checkout with generated gRPC stubs and event models](./examples/ecommerce-checkout/), and the [GitLab merge request example](./examples/gitlab/README.md).
+See each plugin's README for installation, configuration, and usage. Explore the [contract examples](./examples/README.md), including [checkout with generated gRPC stubs and event models](./examples/ecommerce-checkout/), and the [GitLab merge request example](./examples/gitlab/README.md).
+
+AsyncAPI and Protobuf are awaiting their first public npm release. You can
+[try them in an isolated workspace](./examples/README.md#asyncapi-and-protobuf)
+without changing your application.
 
 ### Contract tooling
 
@@ -37,7 +41,10 @@ Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx 
 | `0.1.0` (published 2026-10-17) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
 | `0.2.0` (published 2026-10-18) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
 
-The published entries record compatibility for the packages released at the time. The current GitHub Actions workflow defines eight installed-package suites on Linux against Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0. It also defines Windows/npm smoke coverage for OpenAPI and mixed contract generation. Linux and Windows results for the current contract changes are pending CI. Other stable versions in the declared range are eligible for installation, but add them to the matrix and pass the checks before describing them as verified. Repository development, builds, and the plugins' `@nx/devkit` dependency remain pinned to the Nx 24.0.0 baseline.
+The table lists the versions tested for each release. For the development
+version, [CI](https://github.com/hao0731/hao-nx-toolkit/actions/runs/50798766086)
+also verified all four listed Nx versions on Linux and npm installation on
+Windows. Check the release notes for the plugins included in each version.
 
 ## Releases
 

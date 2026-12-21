@@ -1,49 +1,70 @@
 # AsyncAPI for Nx
 
-The plugin supports stable Nx versions in the peer range `^23.2.0 || ^24.0.0`. To try the current source build, install a locally packed archive in an existing Nx workspace and initialize it.
+Validate and lint AsyncAPI 3 event contracts, bundle their local references into
+one YAML file, and generate Go or Java models for your services.
+
+## Create your first event contract
+
+Start in the root of an existing Nx workspace running a stable version of Nx
+`^23.2.0 || ^24.0.0`. The commands use pnpm. With npm, replace `pnpm nx` with
+`npx nx`.
+
+> This plugin is awaiting its first public npm release. The commands below
+> require a registry that provides `@hao-nx-toolkit/asyncapi`. To try it before
+> release, follow the [Go consumer example](../../examples/asyncapi-only/).
 
 ```sh
-npm install --save-dev /absolute/path/to/asyncapi.tgz
-npm exec -- nx generate @hao-nx-toolkit/asyncapi:init
+pnpm nx add @hao-nx-toolkit/asyncapi
+pnpm nx generate @hao-nx-toolkit/asyncapi:contract --name=order-events
+pnpm nx run order-events:validate
+pnpm nx run order-events:lint
+pnpm nx run order-events:bundle
 ```
 
-Use the workspace package manager for installation and Nx commands. Registry-based installation uses `nx add @hao-nx-toolkit/asyncapi` after publication.
+Edit `contracts/asyncapi/order-events/asyncapi.yaml` to describe your events.
+Run `bundle` again to produce `dist/contracts/asyncapi/order-events/asyncapi.yaml`.
+Share that file with consumers who need the complete contract.
 
-## Initialization and tool diagnostics
+If you already have an AsyncAPI document, run only the installation command
+and [adopt your contract](#adopt-an-existing-contract).
 
-`nx add @hao-nx-toolkit/asyncapi` registers the plugin and installs the pinned
-workspace-local AsyncAPI Parser, AsyncAPI Bundler, and Spectral CLI. After
-installing a local tarball, run `nx generate @hao-nx-toolkit/asyncapi:init`.
+## Check your installation
 
-Run `nx generate @hao-nx-toolkit/asyncapi:init --models` to add Modelina, or
-`nx generate @hao-nx-toolkit/asyncapi:init --governance` to register the
+`nx add` registers the plugin and installs AsyncAPI Parser, AsyncAPI Bundler
+and Spectral CLI in your workspace. To check tool versions, plugin settings
+and project configuration without changing files, run the diagnostic.
+
+```sh
+pnpm nx generate @hao-nx-toolkit/asyncapi:doctor
+```
+
+Run `pnpm nx generate @hao-nx-toolkit/asyncapi:init --models` to add Modelina, or
+`pnpm nx generate @hao-nx-toolkit/asyncapi:init --governance` to register the
 governance project. Use `--skipInstall` to review the manifest changes before
 installing dependencies and `--dry-run` to preview the generator changes.
 
-Run `nx generate @hao-nx-toolkit/asyncapi:doctor` to inspect workspace tool
-versions, plugin settings, and project configuration. The diagnostic does not
-install tools or update workspace files.
+## Customize a new contract
 
-## Contract generators
-
-Create a new AsyncAPI 3.0.0 project with a local Spectral ruleset.
+The quickstart creates a single AsyncAPI 3.0.0 YAML file and a local Spectral
+ruleset. To keep payload schemas in separate files, use `--layout=modular`.
+This command creates a second contract in JSON.
 
 ```sh
-nx generate @hao-nx-toolkit/asyncapi:contract --name=shipping-events --layout=modular --format=json
+pnpm nx generate @hao-nx-toolkit/asyncapi:contract --name=shipping-events --layout=modular --format=json
 ```
 
-The default directory is `contracts/asyncapi/<name>`. The generator defaults
-to YAML and a single file. Choose `--layout=modular` to place the payload
-schema in a separate file. Pass `--tags` as a comma-separated list to select
-the project's classification. Projects default to `scope:shared` and
+The default directory is `contracts/asyncapi/<name>`. Pass `--tags` as a
+comma-separated list to select the project's classification. Projects default to `scope:shared` and
 `role:production`.
+
+## Adopt an existing contract
 
 Adopt an existing project by name or use `--name` and `--directory` for a
 standalone contract. Both entry and optional ruleset paths are relative to
 the project.
 
 ```sh
-nx generate @hao-nx-toolkit/asyncapi:adopt --project=shipping-events --entry=events.yaml --ruleset=.spectral.yaml
+pnpm nx generate @hao-nx-toolkit/asyncapi:adopt --project=existing-events --entry=events.yaml --ruleset=.spectral.yaml
 ```
 
 Initialize and install workspace tools before adoption. Adoption validates
@@ -105,10 +126,10 @@ The models generator adds pinned Modelina to the workspace on demand. Each model
 declares its input contract and owns its output directory.
 
 ```sh
-nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-go --language=go --package=events
-nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-java --language=java --package=shop.events
-nx run order-go:codegen
-nx run order-java:codegen
+pnpm nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-go --language=go --package=events
+pnpm nx generate @hao-nx-toolkit/asyncapi:models --contract=order-events --name=order-java --language=java --package=shop.events
+pnpm nx run order-go:codegen
+pnpm nx run order-java:codegen
 ```
 
 The generator writes `asyncapi.codegen.json` and defaults to
@@ -125,18 +146,19 @@ serializes declared properties and omits arbitrary extra fields.
 
 Keep handwritten files outside the dedicated output. The executor rewrites
 generated sources as a directory and checks ownership before loading cached
-outputs. Run the optional installed-package interop test with Go 1.26.2, JDK 21,
-and Maven using `TOOLKIT_E2E_MODEL_INTEROP=1 pnpm nx run asyncapi-e2e:e2e`.
+outputs.
 
 ### Local code generation templates
 
-Create a template project from a trusted directory in the workspace.
+Copy the [Go ports template](../../examples/asyncapi-only/templates/go-ports/)
+to `tools/templates/go-ports`. Replace `example.com/shop` with the module path
+from your `go.mod`. This example uses the `order-go` models created above.
 
 ```sh
 pnpm nx generate @hao-nx-toolkit/asyncapi:template --name=order-ports \
   --contract=order-events --template=tools/templates/go-ports \
-  --modelProject=order-events-go \
-  --parameters='{"package":"orderports","role":"publisher","modelImport":"example.com/shop/libs/generated/asyncapi/order-events-go/generated"}'
+  --modelProject=order-go \
+  --parameters='{"package":"orderports","role":"publisher","modelImport":"example.com/shop/libs/generated/asyncapi/order-go/generated"}'
 pnpm nx run order-ports:codegen
 ```
 
@@ -158,12 +180,12 @@ in its parent workspace.
 Set `--modelProject` when the generated interfaces import Go models from the
 same contract. This adds a project dependency. The template receives the bundle,
 so rendering does not need to execute model generation first. Consumers should
-build with both generated projects available. The [Go ports template](../../examples/asyncapi-only/templates/go-ports/)
-uses `send` for the Publisher and `receive` for the Handler.
+build with both generated projects available. The Go ports template uses `send` for the Publisher and `receive` for the Handler.
 
 ## Compatibility and contract inventory
 
-Run the contract's inferred `breaking` target against an immutable Git commit in CI.
+Set `NX_BASE` to the Git commit you want to compare against in CI.
+Use the first command for a Git comparison or the second for a saved bundle.
 For release checks, compare against a trusted, self-contained AsyncAPI 3.0.0 bundle.
 The default Git ref is `origin/main`. The comparison resolves the ref again on every
 run and reconstructs the historical contract together with its tracked references.
@@ -206,12 +228,12 @@ The task exits nonzero for `breaking`, `review-required`, or `error`. A mixed
 report retains both breaking and review findings. Console output supports text and
 JSON. Saved reports use JSON and isolate files by protocol and project.
 
-### Connect a consumer and check generated files
+## Connect a consumer and check generated files
 
 ```sh
-nx generate @hao-nx-toolkit/asyncapi:connect --consumer=orders --generated=order-go --targets=build,test
-nx run orders:build
-nx run order-go:check-generated
+pnpm nx generate @hao-nx-toolkit/asyncapi:connect --consumer=orders --generated=order-go --targets=build,test
+pnpm nx run orders:build
+pnpm nx run order-go:check-generated
 ```
 
 The consumer must already have the selected targets. The generator preserves
@@ -230,4 +252,4 @@ codegen command and commit the regenerated files. Use
 `generatedMode: ephemeral` omit the drift task.
 
 The [standalone AsyncAPI example](../../examples/asyncapi-only/) runs a Go
-consumer from a local package archive.
+consumer that builds and tests against generated models.

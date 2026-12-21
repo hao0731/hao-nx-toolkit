@@ -20,19 +20,26 @@ Both shell demos accept the absolute or current-directory-relative paths to the 
 
 ## AsyncAPI and Protobuf
 
+Choose a workflow and check its prerequisites. See the [tool versions and installation guide](../docs/contracts-tools.md) for setup details.
+
+- [AsyncAPI and Go](./asyncapi-only/) builds a consumer using generated event models.
+- [Protobuf and Go](./protobuf-only/) tests inventory reservations over gRPC.
+- [Checkout](./ecommerce-checkout/) connects a Go order service to inventory over gRPC and sends order events to a Java consumer.
+
+### Prepare the example packages
+
+The scripts install the plugins in temporary Nx workspaces. To try the examples
+before the first npm release, run these commands from a checkout of this
+repository with Node.js 24 and pnpm 11.20.0. Keep the same shell open so the
+example commands can find `$artifacts`.
+
 ```sh
+pnpm install --frozen-lockfile
 pnpm nx run-many -t build -p asyncapi,protobuf
 artifacts="$(mktemp -d)"
 pnpm --dir packages/asyncapi pack --out "$artifacts/asyncapi.tgz"
 pnpm --dir packages/protobuf pack --out "$artifacts/protobuf.tgz"
-bash examples/asyncapi-only/smoke.sh "$artifacts/asyncapi.tgz"
-bash examples/protobuf-only/run.sh "$artifacts/protobuf.tgz"
-bash examples/ecommerce-checkout/run.sh "$artifacts/asyncapi.tgz" "$artifacts/protobuf.tgz"
 ```
 
-The standalone examples run a Go consumer or Go gRPC client in an isolated workspace. Checkout runs the Go order and inventory services and a Java fulfillment consumer, with separate Go and Java RPC tests. For checkout, set `TOOLKIT_E2E_NX_VERSION` to select the exact Nx version. See each example's requirements and cleanup options.
-
-- [AsyncAPI models and Go ports](./asyncapi-only/)
-- [Protobuf and Go gRPC](./protobuf-only/)
-- [Go and Java checkout](./ecommerce-checkout/)
-- [Pinned tool versions and setup](../docs/contracts-tools.md)
+Return to your chosen example and run its script from the repository root.
+You can delete the directory printed by `echo "$artifacts"` when you finish.

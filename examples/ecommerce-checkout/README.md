@@ -2,21 +2,20 @@
 
 The Go order service reserves stock over gRPC. On success it records the order and writes an `OrderCreated` event to a UTF-8 JSONL file through the generated Go Publisher interface. The Java fulfillment service reads the closed file with the generated Java model and writes shipment tasks. Each case starts with five units of `SKU-42` and an empty set of records.
 
-## Run with local tarballs
+## Run the checkout example
 
-From the Toolkit root, build and pack both plugins with the existing workspace dependencies installed.
+Use Node.js 24, npm, Go 1.26.2 and JDK 21. Put `protoc` 35.1 and
+`protoc-gen-grpc-java` 1.81.0 on `PATH`. The script installs the Go generators
+in its temporary workspace. The first run downloads npm, Go and Maven dependencies.
+
+[Prepare the example packages](../README.md#prepare-the-example-packages),
+then run this command in the same shell.
 
 ```bash
-pnpm nx run-many -t build -p asyncapi,protobuf
-artifacts="$(mktemp -d)"
-pnpm --dir packages/asyncapi pack --out "$artifacts/asyncapi.tgz"
-pnpm --dir packages/protobuf pack --out "$artifacts/protobuf.tgz"
 bash examples/ecommerce-checkout/run.sh "$artifacts/asyncapi.tgz" "$artifacts/protobuf.tgz"
 ```
 
-Use Node 24, npm, Go 1.26.2, JDK 21, `protoc` 35.1 and `protoc-gen-grpc-java` 1.81.0 on `PATH`. The script installs the pinned Go generators into the temporary workspace. Buf, AsyncAPI tooling and Nx 24.0.0 are installed through npm. Set `TOOLKIT_E2E_NX_VERSION` to a supported exact Nx version to run the same journey against it. Maven Wrapper 3.3.4 verifies and runs Maven 3.9.11. The POM pins the Java runtime dependencies and `java-dependencies.lock` verifies the resolved JAR bytes. Go dependency versions and checksums come from the adjacent Protobuf example. The first run can download npm, Go and Maven dependencies.
-
-The script creates and cleans an isolated workspace. Set `TOOLKIT_CHECKOUT_KEEP_WORKSPACE=1` to retain it for inspection. In that workspace, rerun `npm exec -- nx run checkout-e2e:e2e` with the printed workspace's `tool-bin` directory on `PATH`. Remove the temporary workspace when finished.
+The script creates and cleans an isolated Nx 24.0.0 workspace. Set `TOOLKIT_E2E_NX_VERSION` to try a different supported Nx version. Set `TOOLKIT_CHECKOUT_KEEP_WORKSPACE=1` to retain it for inspection. In that workspace, rerun `npm exec -- nx run checkout-e2e:e2e` with the printed workspace's `tool-bin` directory on `PATH`. Remove the temporary workspace when finished.
 
 ## Expected results
 

@@ -1,16 +1,13 @@
-## AsyncAPI and a Go consumer
+# AsyncAPI and a Go consumer
 
-Build and pack the plugin from the toolkit root.
+See how Nx generates Go models from an event contract before building and
+testing a service. You need Node.js 24, npm and Go 1.26.2.
 
-```sh
-pnpm nx build asyncapi
-pnpm --dir packages/asyncapi pack --pack-destination /absolute/path/to/artifacts
-```
-
-Run the example with Node.js 24, npm, Go 1.26.2, and the local package archive.
+[Prepare the example packages](../README.md#prepare-the-example-packages),
+then run this command in the same shell.
 
 ```sh
-bash examples/asyncapi-only/smoke.sh /absolute/path/to/hao-nx-toolkit-asyncapi-0.3.1.tgz
+bash examples/asyncapi-only/smoke.sh "$artifacts/asyncapi.tgz"
 ```
 
 The script creates an isolated npm workspace using Nx 24.0.0. Plugin initialization
