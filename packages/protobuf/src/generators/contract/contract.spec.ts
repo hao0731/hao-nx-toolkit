@@ -5,6 +5,7 @@ import {
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import contract from './contract';
+import codegen from '../codegen/codegen';
 
 it('creates a standalone proto3 contract in its protocol directory', async () => {
   const tree = createTreeWithEmptyWorkspace();
@@ -39,4 +40,40 @@ it('rejects an image inside a peer project before scaffolding', async () => {
     /output .* overlaps project root "peer"/,
   );
   expect(tree.listChanges()).toEqual(before);
+});
+
+it('rejects a reserved segment derived from the contract name before writing', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  const before = tree.listChanges();
+  await expect(
+    contract(tree, { name: 'node_modules', directory: 'contracts/normal' }),
+  ).rejects.toThrow(/outside reserved directories/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('rejects a contract inside the output of a generated project on the same Tree', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  updateNxJson(tree, { plugins: ['@hao-nx-toolkit/protobuf'] });
+  await contract(tree, { name: 'inventory' });
+  codegen(tree, {
+    name: 'inventory-go',
+    contract: 'inventory',
+    preset: 'go-grpc',
+    directory: 'libs/Inventory Stubs',
+  });
+  const before = tree.listChanges();
+  await expect(
+    contract(tree, {
+      name: 'future',
+      directory: 'libs/Inventory Stubs/generated/new-child',
+    }),
+  ).rejects.toThrow(/overlaps output "libs\/Inventory Stubs\/generated"/);
+  expect(tree.listChanges()).toEqual(before);
+  await contract(tree, {
+    name: 'future',
+    directory: 'libs/Inventory Stubs/neighbor',
+  });
+  expect(readProjectConfiguration(tree, 'future').root).toBe(
+    'libs/Inventory Stubs/neighbor',
+  );
 });

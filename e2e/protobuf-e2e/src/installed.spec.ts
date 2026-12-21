@@ -1850,6 +1850,10 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
     name: 'inferred-owner',
     root,
     targets: {
+      models: {
+        executor: '@hao-nx-toolkit/asyncapi:codegen',
+        outputs: ['{workspaceRoot}/foreign model output'],
+      },
       archive: {
         executor: '@hao-nx-toolkit/asyncapi:bundle',
         outputs: ['{workspaceRoot}/image ownership/foreign-output/schema.binpb'],
@@ -1879,7 +1883,47 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           const projectsBeforePaths = await listProjects();
           expect(projectsBeforePaths).toContain('output-owner');
           expect(projectsBeforePaths).toContain('inferred-owner');
+          const rejectRoots = [
+            'libs/generated/protobuf/status-go/generated',
+            'foreign model output',
+          ];
+          for (const output of rejectRoots) {
+            const native = join(workspace, output, 'pending-adopt');
+            await mkdir(native, { recursive: true });
+            await writeFile(join(native, 'buf.yaml'), config);
+          }
           const beforePaths = await workspaceDigest(workspace);
+          for (const output of rejectRoots) {
+            const child = output + '/new-contract';
+            await expect(
+              generate(
+                'contract',
+                '--name=new-contract',
+                '--directory=' + child,
+              ),
+            ).rejects.toThrow(/project root .* overlaps output/);
+            await expect(access(join(workspace, child))).rejects.toHaveProperty(
+              'code',
+              'ENOENT',
+            );
+            await expect(
+              generate(
+                'adopt',
+                '--name=new-contract',
+                '--directory=' + output + '/pending-adopt',
+              ),
+            ).rejects.toThrow(/project root .* overlaps output/);
+          }
+          await expect(
+            generate('contract', '--name=node_modules', '--directory=regular'),
+          ).rejects.toThrow(/outside reserved directories/);
+          await expect(
+            generate(
+              'adopt',
+              '--name=node_modules',
+              '--directory=pending-adopt',
+            ),
+          ).rejects.toThrow(/outside reserved directories/);
           await expect(
             generate('contract', '--name=path-guard'),
           ).rejects.toThrow(/path-guard:proto-image.*overlaps project root/);

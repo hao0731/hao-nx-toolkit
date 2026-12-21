@@ -1,7 +1,7 @@
 import type { ExecutorContext } from '@nx/devkit';
 import { lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
-import { bundleOutput } from '../devkit/contract';
+import { assertBundleOutputPath, bundleOutput } from '../devkit/contract';
 import { relativePath } from '../generators/locations';
 import { contractContext, runBuf, safePath } from './contract';
 
@@ -27,16 +27,7 @@ export default async function bundle(
       'Set bundleDirectory in nx.json to change the inferred Protobuf image output.',
     );
   }
-  if (
-    !relative.endsWith('.binpb') ||
-    relative
-      .split('/')
-      .some((part) => ['.git', '.nx', 'node_modules'].includes(part))
-  ) {
-    throw new Error(
-      'Bundle output must be a .binpb file outside reserved directories.',
-    );
-  }
+  assertBundleOutputPath(relative);
   for (const project of Object.values(
     context.projectsConfigurations?.projects ?? {},
   )) {

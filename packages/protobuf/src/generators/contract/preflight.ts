@@ -9,6 +9,7 @@ import {
   workspaceRoot,
 } from '@nx/devkit';
 import { realpathSync } from 'node:fs';
+import { codegenManifest, readCodegenManifest } from '../../config/codegen';
 import { inferredContractTargets } from '../../config/contract-targets';
 import {
   assertContractTargets,
@@ -19,6 +20,7 @@ import {
   type PackageProject,
 } from '../../config/plugin';
 import {
+  type ContractOutput,
   validateBundles,
   validateNewProjectRoot,
 } from '../../graph/validate-bundles';
@@ -35,9 +37,9 @@ export function preflightContract(
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
-  const peers = peerProjects(tree, nx, name);
-  validateNewProjectRoot(root, name, peers);
-  validateBundles(tree.root, { ...peers, [name]: { root } });
+  const { peers, treeOutputs } = peerProjects(tree, nx, name);
+  validateNewProjectRoot(root, name, peers, treeOutputs);
+  validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
   for (const entry of entries.length ? entries : [protobufPlugin]) {
     if (!scansManifest(entry, source)) continue;
     const options = parseProtobufPluginOptions(
@@ -54,15 +56,19 @@ export function preflightContract(
       npmTags,
     );
 
-    validateBundles(tree.root, {
-      ...peers,
-      [name]: {
-        root,
-        name,
-        metadata: { protobuf: { config: 'buf.yaml' }, protobufModule: '.' },
-        targets,
+    validateBundles(
+      tree.root,
+      {
+        ...peers,
+        [name]: {
+          root,
+          name,
+          metadata: { protobuf: { config: 'buf.yaml' }, protobufModule: '.' },
+          targets,
+        },
       },
-    });
+      treeOutputs,
+    );
   }
 }
 
@@ -72,20 +78,21 @@ export function assertCanAddProjectRoot(
   name: string,
 ) {
   const nx = readNxJson(tree) ?? {};
-  const peers = peerProjects(tree, nx, name);
-  validateNewProjectRoot(root, name, peers);
-  validateBundles(tree.root, { ...peers, [name]: { root } });
+  const { peers, treeOutputs } = peerProjects(tree, nx, name);
+  validateNewProjectRoot(root, name, peers, treeOutputs);
+  validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
 }
 
 function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
   const entries = registrations(nx);
   const peers = cachedPeers(tree, name);
+  const treeOutputs: ContractOutput[] = [];
   for (const [peer, { root }] of getProjects(tree)) {
     if (peer === name) continue;
     const cached = peers[peer];
     const knownTargets = cached?.root === root ? cached.targets : undefined;
     peers[peer] = { root, targets: knownTargets };
-    if (root === '.' || !entries.length) continue;
+    if (root === '.') continue;
     const projectFile = root + '/project.json';
     const packageFile = root + '/package.json';
     const manifest = tree.isFile(packageFile)
@@ -102,6 +109,19 @@ function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
       : [];
     const authoredTargets = { ...manifest.nx?.targets, ...project.targets };
     peers[peer].targets = { ...knownTargets, ...authoredTargets };
+    const codegenFile = root + '/' + codegenManifest;
+    const codegen = tree.read(codegenFile, 'utf8');
+    if (
+      codegen !== null &&
+      entries.some(
+        (entry) =>
+          (tree.isFile(projectFile) && scansManifest(entry, projectFile)) ||
+          (tree.isFile(packageFile) && scansManifest(entry, packageFile)),
+      )
+    ) {
+      const { outputPath } = readCodegenManifest(codegen, codegenFile, root);
+      treeOutputs.push({ path: outputPath, owner: codegenFile, project: peer });
+    }
     const targets: NonNullable<ProjectConfiguration['targets']> = {};
     let contract = false;
     for (const entry of entries) {
@@ -128,7 +148,7 @@ function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
       };
     }
   }
-  return peers;
+  return { peers, treeOutputs };
 }
 
 function cachedPeers(

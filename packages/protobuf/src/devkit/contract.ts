@@ -17,6 +17,21 @@ export interface ProtobufContractDescriptor {
 
 export const protobufBundleExecutor = '@hao-nx-toolkit/protobuf:bundle';
 
+export function assertBundleOutputPath(path: string): void {
+  if (
+    !path.endsWith('.binpb') ||
+    path
+      .split('/')
+      .some((part) =>
+        ['.git', '.nx', 'node_modules'].includes(part.toLowerCase()),
+      )
+  ) {
+    throw new Error(
+      'Bundle output must be a .binpb file outside reserved directories.',
+    );
+  }
+}
+
 export function bundleOutput(
   target: TargetConfiguration,
   label: string,
@@ -28,6 +43,7 @@ export function bundleOutput(
     );
   }
   const path = relativePath(option, `${label} output`);
+  assertBundleOutputPath(path);
   if (
     posix.basename(path) !== 'schema.binpb' ||
     target.outputs?.length !== 1 ||
