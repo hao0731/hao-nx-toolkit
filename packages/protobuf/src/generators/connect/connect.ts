@@ -1,6 +1,7 @@
 import {
   createProjectGraphAsync,
   readJson,
+  readNxJson,
   writeJson,
   type ProjectConfiguration,
   type ProjectGraph,
@@ -9,6 +10,10 @@ import {
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { escapeOutputPath } from '../../config/nx-output';
+import {
+  codegenProjectFiles,
+  workspaceCodegenRuntime,
+} from '../../config/plugin';
 import { codegenExecutor } from '../../graph/validate-generated';
 import { loadCodegen } from '../../tools/codegen-identity';
 import { checkLocation, checkProjectName, relativePath } from '../locations';
@@ -30,7 +35,16 @@ export default async function connect(tree: Tree, options: ConnectOptions) {
       `Project "${options.generated}" needs an inferred Protobuf codegen target.`,
     );
   }
-  const settings = loadCodegen(tree.root, generated.root);
+  const settings = loadCodegen(
+    tree.root,
+    generated.root,
+    undefined,
+    workspaceCodegenRuntime(
+      readNxJson(tree) ?? {},
+      generated.root,
+      codegenProjectFiles(tree.root, generated.root),
+    ),
+  );
   planConnection(
     tree,
     graph,
