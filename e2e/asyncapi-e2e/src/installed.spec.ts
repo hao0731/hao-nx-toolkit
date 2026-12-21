@@ -1148,6 +1148,7 @@ async function verifyBundlePathPreflight(
     `exports.createNodesV2 = ['**/case.marker', (files) => files.map((file) =>
       [file, { projects: { 'inferred-fixture': {
         name: 'inferred-fixture', root: 'inferred-fixture',
+        tags: ['fixture-owned'],
         targets: { image: {
           executor: '@hao-nx-toolkit/protobuf:bundle',
           outputs: ['{workspaceRoot}/foreign-image/colliding-events/asyncapi.yaml']
@@ -1158,7 +1159,7 @@ async function verifyBundlePathPreflight(
           executor: '@hao-nx-toolkit/protobuf:codegen',
           outputs: ['{workspaceRoot}/foreign-codegen/ports']
         } }
-      } } }]
+      }, 'virtual-owner': { name: 'virtual-owner', root: 'virtual-owner' } } }]
     )];`,
   );
   await mkdir(root, { recursive: true });
@@ -1311,6 +1312,101 @@ async function verifyBundlePathPreflight(
       });
       expect(await snapshot(workspace)).toBe(before);
       expect(JSON.parse((await show()).stdout)).toEqual(JSON.parse(baseline));
+    }
+    const showOwner = async () =>
+      JSON.parse(
+        (await nx(['show', 'project', 'inferred-fixture', '--json'])).stdout,
+      );
+    const identitySibling = 'identity-sibling';
+    const nativeEntry = 'native-event.yaml';
+    const document =
+      'asyncapi: 3.0.0\ninfo: { title: Native Event, version: 1.0.0 }\nchannels: {}\n';
+    await writeFile(join(inferred, nativeEntry), document);
+    const graphBeforeIdentityCheck = await showOwner();
+    expect(graphBeforeIdentityCheck.root).toBe('inferred-fixture');
+    const beforeIdentityCheck = await snapshot(workspace);
+    try {
+      for (const [kind, proposedName, directory, extra, diagnostic] of [
+        [
+          'contract',
+          'other-owner',
+          'inferred-fixture',
+          [],
+          /already contains project "inferred-fixture"/,
+        ],
+        [
+          'contract',
+          'inferred-fixture',
+          identitySibling,
+          [],
+          /Project "inferred-fixture" already exists at "inferred-fixture"/,
+        ],
+        [
+          'contract',
+          'inferred-fixture',
+          'inferred-fixture',
+          [],
+          /Project "inferred-fixture" already exists at "inferred-fixture"/,
+        ],
+        [
+          'models',
+          'other-owner',
+          'virtual-owner',
+          ['--contract=' + modelContract, '--language=go', '--package=events'],
+          /already contains project "virtual-owner"/,
+        ],
+        [
+          'adopt',
+          'other-owner',
+          'inferred-fixture',
+          ['--entry=' + nativeEntry],
+          /already contains project "inferred-fixture"/,
+        ],
+      ] as const) {
+        await expect(
+          nx([
+            'generate',
+            plugin + ':' + kind,
+            '--name=' + proposedName,
+            '--directory=' + directory,
+            ...extra,
+            '--no-interactive',
+          ]),
+        ).rejects.toThrow(diagnostic);
+      }
+      expect(await snapshot(workspace)).toBe(beforeIdentityCheck);
+      expect(await showOwner()).toEqual(graphBeforeIdentityCheck);
+      await nx([
+        'generate',
+        plugin + ':contract',
+        '--name=' + identitySibling,
+        '--directory=' + identitySibling,
+        '--no-interactive',
+      ]);
+      expect(JSON.parse((await show()).stdout)).toContain(identitySibling);
+      await nx([
+        'generate',
+        plugin + ':adopt',
+        '--project=inferred-fixture',
+        '--entry=' + nativeEntry,
+        '--no-interactive',
+      ]);
+      const adopted = await showOwner();
+      expect(adopted).toMatchObject({
+        root: 'inferred-fixture',
+        tags: expect.arrayContaining(['fixture-owned']),
+        metadata: { asyncapi: { entry: nativeEntry } },
+        targets: { image: graphBeforeIdentityCheck.targets.image },
+      });
+      expect(await readFile(join(inferred, nativeEntry), 'utf8')).toBe(
+        document,
+      );
+    } finally {
+      await rm(join(inferred, 'project.json'), { force: true });
+      await rm(join(workspace, identitySibling), {
+        recursive: true,
+        force: true,
+      });
     }
     const activePlugins = await readFile(nxJson, 'utf8');
     await writeFile(

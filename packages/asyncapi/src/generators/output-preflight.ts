@@ -3,9 +3,10 @@ import {
   readJson,
   workspaceRoot,
   type ProjectConfiguration,
+  type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { discoverContractFiles } from '../config/files';
 import {
@@ -29,6 +30,18 @@ import {
 } from '../devkit/contract';
 import { checkLocation } from './paths';
 
+export function effectiveWorkspaceGraph(tree: Tree) {
+  // A disk graph cannot reflect edits in a composed generator's Tree.
+  if (
+    tree.listChanges().length === 0 &&
+    existsSync(join(tree.root, 'nx.json')) &&
+    realpathSync(tree.root) === realpathSync(workspaceRoot)
+  ) {
+    return createProjectGraphAsync();
+  }
+  return undefined;
+}
+
 export async function preflightBundle(
   tree: Tree,
   projects: ReadonlyMap<string, ProjectConfiguration>,
@@ -36,14 +49,9 @@ export async function preflightBundle(
   root: string,
   options: ResolvedAsyncApiPluginOptions | undefined,
   sources?: Iterable<string>,
+  adoption?: { graph: ProjectGraph | undefined },
 ) {
-  // Nx reads the disk graph, so overlay-only Tree state must use Tree projects.
-  const graph =
-    tree.root === workspaceRoot &&
-    tree.listChanges().length === 0 &&
-    existsSync(join(tree.root, 'nx.json'))
-      ? await createProjectGraphAsync()
-      : undefined;
+  const graph = adoption ? adoption.graph : await effectiveWorkspaceGraph(tree);
   const peers = graph
     ? new Map(Object.values(graph.nodes).map(({ name, data }) => [name, data]))
     : projects;
@@ -54,12 +62,16 @@ export async function preflightBundle(
   const generated = new Map<string, string>();
   for (const [peer, project] of peers) {
     if (peer === name) {
-      if (root !== project.root)
+      if (!adoption || root !== project.root)
         throw new Error(
           `Project "${name}" already exists at "${project.root}".`,
         );
       continue;
     }
+    if (project.root === root)
+      throw new Error(
+        `Directory "${root}" already contains project "${peer}".`,
+      );
     roots.push(project.root);
     const manifest = posix.join(project.root, codegenManifest);
     if (

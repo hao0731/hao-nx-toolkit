@@ -27,7 +27,7 @@ import {
   validateContractFilePath,
 } from '../paths';
 import { discoverContractFiles } from '../../config/files';
-import { preflightBundle } from '../output-preflight';
+import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { validateAdoption } from './preflight';
 
 export interface AdoptOptions {
@@ -46,7 +46,9 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   }
   const name = projectName(options.project ?? options.name ?? '');
   const projects = getProjects(tree);
-  const existing = projects.get(name);
+  const graph = await effectiveWorkspaceGraph(tree);
+  const inferred = graph?.nodes[name]?.data;
+  const existing = inferred ?? projects.get(name);
   if (options.project && !existing)
     throw new Error(`Project "${name}" does not exist.`);
   const root = relativePath(
@@ -85,7 +87,8 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
     );
   }
   const usePackage =
-    !!manifest && (packageMetadata !== undefined || (!!existing && !project));
+    !!manifest &&
+    (packageMetadata !== undefined || (projects.has(name) && !project));
   const file = usePackage ? packageFile : projectFile;
   if (!tree.isFile(file) && tree.children(file).length)
     throw new Error(`Configuration path "${file}" is a directory.`);
@@ -104,12 +107,28 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
     ? readAsyncApiPluginOptions(nx)
     : parseAsyncApiPluginOptions();
   for (const [target, kind] of contractTargets(targetOptions)) {
-    assertContractTargetAvailable(file, target, kind, project, manifest);
+    const executor = assertContractTargetAvailable(
+      file,
+      target,
+      kind,
+      project,
+      manifest,
+    );
+    const effective = inferred?.targets?.[target];
+    if (
+      effective?.command ||
+      (effective?.executor && effective.executor !== executor)
+    ) {
+      throw new Error(
+        `${file}: target "${target}" already has a different executor. Set ${kind}TargetName in nx.json.`,
+      );
+    }
   }
-  const newProject = !existing && !tree.isFile(file);
-  const tags = newProject
-    ? ['scope:shared', 'role:production']
-    : (existing?.tags ?? config.tags);
+  const newProject = !tree.isFile(file);
+  const tags =
+    !existing && newProject
+      ? ['scope:shared', 'role:production']
+      : (existing?.tags ?? config.tags);
   // getProjects intentionally excludes the tags Nx derives from package.json.
   // Include them when evaluating defaults against the prospective graph node.
   const inferredTags = manifest
@@ -176,7 +195,9 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
     checkLocation(tree, path);
     return tree.read(path, 'utf8');
   });
-  await preflightBundle(tree, projects, name, root, targetOptions, files);
+  await preflightBundle(tree, projects, name, root, targetOptions, files, {
+    graph,
+  });
   await validateAdoption(tree, posix.join(root, entry));
 
   const metadata = { ...config.metadata, asyncapi: settings };
@@ -184,8 +205,7 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   if (newProject) {
     addProjectConfiguration(tree, name, {
       root,
-      projectType: 'library',
-      tags,
+      ...(!existing ? { projectType: 'library', tags } : {}),
       metadata,
     });
   } else {
