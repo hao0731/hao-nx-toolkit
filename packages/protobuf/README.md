@@ -138,18 +138,78 @@ pnpm nx run status-custom:codegen
 ```
 
 The generator copies the workspace-relative template into the new project's
-`buf.gen.yaml`. Edit that copy to change generation. Use Buf v2 and local tools
-on `PATH`, with a single command name or an array containing the name followed
-by arguments. The supported built-in is `protoc_builtin: java`. The plugin
-uses the selected contract image and rejects a template `inputs` override.
-Place each `out` under the dedicated output directory. A template's
-`clean: true` only applies within the temporary generation directory.
+`buf.gen.yaml`. Edit that copy to choose your tools and generation options.
+Use Buf v2 with an executable name, an executable path, or an array with the
+executable followed by arguments. Java message generation also accepts a
+`protoc_path` string or array on a `protoc_builtin: java` entry.
 
-Custom executables run with the same access as the caller. Use trusted tools
-and arguments. Nx skips the codegen cache for configurations with an unpinned
-executable or local command arguments. Those outputs are recorded with file
-digests. If an output has been edited, the task preserves it and asks you to
-move it outside the generated output before trying again.
+### Use tools managed by your project
+
+For example, to use a dedicated Go module, declare the tools in its `go.mod`
+with Go 1.24 or later and use this template.
+
+```yaml
+version: v2
+plugins:
+  - local: [go, tool, protoc-gen-go]
+    out: generated
+    opt: [paths=source_relative]
+  - local: [go, tool, protoc-gen-go-grpc]
+    out: generated
+    opt: [paths=source_relative]
+```
+
+Use `--workingDirectory=tools/protobuf` when scaffolding this custom template,
+or set `workingDirectory` in the generated project's `protobuf.codegen.json`.
+The directory must exist and is relative to the Nx workspace root. Set it
+explicitly for templates with relative executable paths. Go selects tool
+versions through the selected module and effective `go.work`. The Node package
+manager selects the installed package version from the configured project.
+Codegen fails if the template's command or required dependencies are unavailable. File paths inside `buf.gen.yaml`
+follow Buf's working directory rules. The manifest's `config` and
+`outputDirectory` remain relative to the generated project.
+
+```json
+{
+  "contract": "status-api",
+  "config": "buf.gen.yaml",
+  "outputDirectory": "generated",
+  "generatedMode": "committed",
+  "workingDirectory": "tools/protobuf",
+  "additionalInputs": [
+    "{workspaceRoot}/tools/protobuf/go.mod",
+    "{workspaceRoot}/tools/protobuf/go.sum"
+  ]
+}
+```
+
+For TypeScript, install `@bufbuild/protoc-gen-es` in the Node project and point
+`workingDirectory` there. Use `local: [pnpm, --silent, exec, protoc-gen-es]`
+with `opt: [target=ts]` in a pnpm project. With npm, use
+`local: [npm, exec, --, protoc-gen-es]` after installing the dependency.
+For a cross-platform command, you can pass `node` and the plugin's JavaScript
+bin entry as separate array elements. Use `nx generate @hao-nx-toolkit/protobuf:doctor`
+to inspect the generation settings. Run the command from the configured
+directory when troubleshooting tool discovery.
+
+### Output and caching
+
+The task passes the selected contract image to Buf. Keep each `out` inside
+`outputDirectory`. The template cannot override `inputs` or use `remote`
+plugins. Buf writes into a temporary output base, so `clean: true` applies to
+that base. Custom commands run with the caller's permissions and must use
+stdout only for the Protobuf plugin response.
+
+Use `additionalInputs` for tool manifests, lockfiles, workspace files, and
+scripts you want Nx to track. These entries supplement the required inputs.
+Custom commands and explicit working directories run without codegen caching.
+Keep `.protobuf-generated.json` with the generated source and move hand-written
+files outside the output directory. If you need to compare the result with
+direct Buf generation, use the same template and working directory, pass the
+contract image, and select a separate output base with `--output`.
+
+See [Docker code generation](../../docs/protobuf-runtime.md) for the container
+workflow.
 
 ## Connect a consumer build
 
