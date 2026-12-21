@@ -8,6 +8,11 @@ import { assertInputExtension } from './cache-inputs';
 import { asyncapiPlugin, type ResolvedAsyncApiPluginOptions } from './plugin';
 import { assertContractTargetShape, contractTargets } from './contract-targets';
 import { resolveAsyncApiBundle } from '../devkit/contract';
+import {
+  assertDriftTarget,
+  checkGeneratedTarget,
+  driftTarget,
+} from '../graph/generated';
 
 type ProjectIdentity = Pick<ProjectConfiguration, 'name' | 'root' | 'tags'>;
 
@@ -30,7 +35,7 @@ function matchesProject(project: ProjectIdentity, selectors: string[]) {
           'i',
         ).test(name));
     const matches =
-      pattern === '*' ||
+      ['*', 'tag:*', 'name:*', 'directory:*'].includes(pattern) ||
       (pattern.startsWith('tag:')
         ? project.tags?.some((tag) => match(tag, pattern.slice(4)))
         : pattern.startsWith('directory:')
@@ -73,7 +78,7 @@ function asyncApiTargetDefaults(
   return [];
 }
 
-export function assertAsyncApiTargetDefaults(
+function assertAsyncApiTargetDefaults(
   nx: NxJsonConfiguration,
   project: ProjectIdentity,
   target: string,
@@ -132,6 +137,7 @@ function overlayTarget(
   return {
     ...before,
     ...after,
+    inputs: overlayArray(before.inputs, after.inputs),
     dependsOn: overlayArray(before.dependsOn, after.dependsOn),
     outputs: overlayArray(before.outputs, after.outputs),
     options: { ...before.options, ...after.options },
@@ -173,4 +179,54 @@ export function preflightContractDefaults(
     options,
     output,
   );
+}
+
+export function preflightGeneratedDefaults(
+  nx: NxJsonConfiguration,
+  project: ProjectIdentity & { name: string },
+  options: ResolvedAsyncApiPluginOptions,
+  output: string,
+  codegen: TargetConfiguration,
+  committed: boolean,
+) {
+  const { codegenTargetName, checkGeneratedTargetName } = options;
+  const effective = (
+    name: string,
+    kind: string,
+    inferred: TargetConfiguration,
+  ) =>
+    asyncApiTargetDefaults(nx, project, name, kind)
+      .filter(
+        (entry) =>
+          !entry.command &&
+          (!entry.executor || entry.executor === inferred.executor),
+      )
+      .reduce<TargetConfiguration>(overlayTarget, inferred);
+  const prospective = {
+    ...project,
+    targets: {
+      [codegenTargetName]: effective(codegenTargetName, 'codegen', codegen),
+      ...(committed && {
+        [checkGeneratedTargetName]: effective(
+          checkGeneratedTargetName,
+          'check-generated',
+          driftTarget(codegen),
+        ),
+      }),
+    },
+  };
+  checkGeneratedTarget(
+    project.name,
+    prospective,
+    output,
+    codegenTargetName,
+    codegen,
+  );
+  if (committed)
+    assertDriftTarget(
+      project.name,
+      prospective,
+      checkGeneratedTargetName,
+      codegen,
+    );
 }

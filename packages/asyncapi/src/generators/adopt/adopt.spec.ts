@@ -138,3 +138,46 @@ it.each([
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('preflights defaults filtered by the tags assigned to an unmanaged directory', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/asyncapi'],
+    targetDefaults: {
+      bundle: [{ filter: { projects: ['tag:role:production'] }, inputs: [] }],
+    },
+  });
+  tree.write(
+    'legacy/asyncapi.yaml',
+    'asyncapi: 3.0.0\ninfo: { title: Legacy, version: 1.0.0 }\nchannels: {}\n',
+  );
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, {
+      name: 'legacy',
+      directory: 'legacy',
+      entry: 'asyncapi.yaml',
+    }),
+  ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it.each(['tag:*', 'directory:*', 'name:*'])(
+  'preflights the typed wildcard %s for an untagged nested project',
+  async (selector) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: ['@hao-nx-toolkit/asyncapi'],
+      targetDefaults: {
+        bundle: [{ filter: { projects: [selector] }, inputs: [] }],
+      },
+    });
+    writeJson(tree, 'legacy/nested/project.json', { name: '@org/legacy' });
+    tree.write('legacy/nested/asyncapi.yaml', 'asyncapi: 3.0.0');
+    const before = tree.listChanges();
+    await expect(
+      adopt(tree, { project: '@org/legacy', entry: 'asyncapi.yaml' }),
+    ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

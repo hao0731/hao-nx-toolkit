@@ -104,12 +104,14 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   for (const [target, kind] of contractTargets(targetOptions)) {
     assertContractTargetAvailable(file, target, kind, project, manifest);
   }
-  preflightContractDefaults(
-    nx,
-    { name, root, tags: existing?.tags ?? config.tags },
-    targetOptions,
-    [manifest?.nx?.targets, project?.targets],
-  );
+  const newProject = !existing && !tree.isFile(file);
+  const tags = newProject
+    ? ['scope:shared', 'role:production']
+    : (existing?.tags ?? config.tags);
+  preflightContractDefaults(nx, { name, root, tags }, targetOptions, [
+    manifest?.nx?.targets,
+    project?.targets,
+  ]);
 
   const entry = validateContractFilePath(options.entry);
   const previous = config.metadata?.asyncapi ?? existing?.metadata?.asyncapi;
@@ -151,11 +153,11 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
 
   const metadata = { ...config.metadata, asyncapi: settings };
   if (isDeepStrictEqual(config.metadata, metadata)) return;
-  if (!existing && !tree.isFile(file)) {
+  if (newProject) {
     addProjectConfiguration(tree, name, {
       root,
       projectType: 'library',
-      tags: ['scope:shared', 'role:production'],
+      tags,
       metadata,
     });
   } else {

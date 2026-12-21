@@ -217,7 +217,9 @@ it.each(['registry', 'tarball'])(
         await verifyRejectedGeneratedDirectory(workspace, nx, modelArgs, [
           'contracts/asyncapi/events/models',
         ]);
+        await verifyGeneratedDefaults(workspace, nx, modelArgs);
         await nx(modelArgs);
+        await verifyContinuousCodegenRejected(workspace, nx);
         await nx(['run', 'events-go:codegen', '--output-style=static']);
         expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
       }
@@ -378,6 +380,35 @@ async function verifyTargetDefaultsBeforeAdoption(
     expect(
       JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
     ).toEqual(JSON.parse(before.stdout));
+  }
+  if (nxVersion.startsWith('24.')) {
+    const directory = join(workspace, 'unmanaged/events');
+    await mkdir(directory, { recursive: true });
+    await cp(join(root, 'events.json'), join(directory, 'events.json'));
+    config.targetDefaults = {
+      [executor]: [
+        { filter: { projects: ['tag:role:production'] }, inputs: paths },
+      ],
+    };
+    await writeFile(configPath, JSON.stringify(config));
+    const before = await snapshot(workspace);
+    await expect(
+      nx([
+        'generate',
+        plugin + ':adopt',
+        '--name=unmanaged-events',
+        '--directory=unmanaged/events',
+        '--entry=events.json',
+        '--no-interactive',
+      ]),
+    ).rejects.toThrow(
+      /unmanaged-events:event-bundle must retain the inferred AsyncAPI inputs/,
+    );
+    expect(await snapshot(workspace)).toBe(before);
+    expect(
+      JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+    ).not.toContain('unmanaged-events');
+    await rm(join(workspace, 'unmanaged'), { recursive: true });
   }
   config.targetDefaults = {
     'event-bundle': { inputs: paths },
@@ -947,6 +978,63 @@ type FixtureRun = (
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
 
+async function verifyGeneratedDefaults(
+  workspace: string,
+  nx: NxRun,
+  args: string[],
+) {
+  const path = join(workspace, 'nx.json');
+  const original = await readFile(path, 'utf8');
+  const config = JSON.parse(original);
+  const graph = JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+  for (const override of [
+    { outputs: [] },
+    { dependsOn: [] },
+    { continuous: true, cache: false },
+  ]) {
+    config.targetDefaults = {
+      ...JSON.parse(original).targetDefaults,
+      '@hao-nx-toolkit/asyncapi:codegen': override,
+    };
+    await writeFile(path, JSON.stringify(config));
+    const before = await snapshot(workspace);
+    await expect(nx(args)).rejects.toThrow(
+      /must retain the AsyncAPI codegen executor/,
+    );
+    expect(await snapshot(workspace)).toBe(before);
+    expect(
+      JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+    ).toEqual(graph);
+  }
+  config.targetDefaults = {
+    ...JSON.parse(original).targetDefaults,
+    '@hao-nx-toolkit/asyncapi:codegen': {
+      inputs: ['...', '{projectRoot}/project.json'],
+    },
+  };
+  await writeFile(path, JSON.stringify(config));
+  await nx([...args, '--dry-run']);
+  await writeFile(path, original);
+}
+
+async function verifyContinuousCodegenRejected(workspace: string, nx: NxRun) {
+  const path = join(workspace, 'nx.json');
+  const original = await readFile(path, 'utf8');
+  const config = JSON.parse(original);
+  config.targetDefaults = {
+    ...config.targetDefaults,
+    '@hao-nx-toolkit/asyncapi:codegen': { continuous: true, cache: false },
+  };
+  await writeFile(path, JSON.stringify(config));
+  try {
+    await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+      /must retain the AsyncAPI codegen executor[\s\S]*run to completion/,
+    );
+  } finally {
+    await writeFile(path, original);
+  }
+}
+
 async function verifyRejectedGeneratedDirectory(
   workspace: string,
   nx: NxRun,
@@ -1045,6 +1133,12 @@ async function verifyModels(
     ],
     ['contracts/asyncapi/order-events/ports', 'contracts/asyncapi'],
   );
+  await verifyGeneratedDefaults(workspace, nx, [
+    'generate',
+    '@hao-nx-toolkit/asyncapi:template',
+    ...templateArgs,
+    '--no-interactive',
+  ]);
   await generate('template', ...templateArgs, '--dry-run');
   const portManifest = join(
     workspace,

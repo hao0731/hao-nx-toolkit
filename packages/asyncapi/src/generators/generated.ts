@@ -17,8 +17,9 @@ import {
   type GeneratedConfiguration,
 } from '../config/generated';
 import { readAsyncApiPluginOptions, asyncapiPlugin } from '../config/plugin';
-import { assertAsyncApiTargetDefaults } from '../config/target-defaults';
+import { preflightGeneratedDefaults } from '../config/target-defaults';
 import { templateInputs } from '../config/template';
+import { codegenTarget } from '../graph/generated';
 import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
 
@@ -95,19 +96,22 @@ export async function addGeneratedProject(
     )
   ) {
     const inferred = readAsyncApiPluginOptions(nx);
-    assertAsyncApiTargetDefaults(
+    const templatePackage =
+      config.mode === 'template'
+        ? posix.join(config.template, 'package.json')
+        : undefined;
+    const dependencies =
+      templatePackage && tree.isFile(templatePackage)
+        ? Object.keys(readJson(tree, templatePackage).dependencies ?? {})
+        : [];
+    preflightGeneratedDefaults(
       nx,
       { name, root, tags },
-      inferred.codegenTargetName,
-      'codegen',
+      inferred,
+      output,
+      codegenTarget(config, output, inferred, dependencies),
+      config.generatedMode === 'committed',
     );
-    if (config.generatedMode === 'committed')
-      assertAsyncApiTargetDefaults(
-        nx,
-        { name, root, tags },
-        inferred.checkGeneratedTargetName,
-        'check-generated',
-      );
   }
   addProjectConfiguration(tree, name, {
     root,

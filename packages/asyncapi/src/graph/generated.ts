@@ -43,8 +43,23 @@ export function generatedTarget(
       'AsyncAPI template and generated output must use separate directories.',
     );
   }
+  const target = codegenTarget(
+    config,
+    output,
+    options,
+    template ? Object.keys(template.dependencies) : [],
+  );
+  return { config, output, target };
+}
+
+export function codegenTarget(
+  config: ReturnType<typeof parseGeneratedConfiguration>,
+  output: string,
+  options: ResolvedAsyncApiPluginOptions,
+  templateDependencies: string[],
+): TargetConfiguration {
   const bundle = resolveAsyncApiBundle(config.contract, options);
-  const target: TargetConfiguration = {
+  return {
     executor: asyncapiPlugin + ':codegen',
     cache: true,
     dependsOn: [createBundleDependency({ name: config.contract, bundle })],
@@ -64,8 +79,8 @@ export function generatedTarget(
       {
         externalDependencies: [
           asyncapiPlugin,
-          ...(template
-            ? Object.keys(template.dependencies)
+          ...(config.mode === 'template'
+            ? templateDependencies
             : ['@asyncapi/modelina']),
         ],
       },
@@ -82,7 +97,6 @@ export function generatedTarget(
     ],
     outputs: ['{workspaceRoot}/' + output],
   };
-  return { config, output, target };
 }
 
 export function driftTarget(codegen: TargetConfiguration): TargetConfiguration {
@@ -145,6 +159,7 @@ export function checkGeneratedTarget(
   const prerequisite = expected.dependsOn?.[0];
   if (
     target?.executor !== expected.executor ||
+    target?.continuous ||
     target?.outputs?.length !== 1 ||
     target.outputs[0] !== '{workspaceRoot}/' + output ||
     (target.options && Object.keys(target.options).length > 0) ||
@@ -157,7 +172,7 @@ export function checkGeneratedTarget(
       name +
         ':' +
         targetName +
-        ' must retain the AsyncAPI codegen executor, bundle prerequisite, and exact output.',
+        ' must retain the AsyncAPI codegen executor, bundle prerequisite, and exact output, and run to completion.',
     );
   }
   assertEffectiveInputs(
