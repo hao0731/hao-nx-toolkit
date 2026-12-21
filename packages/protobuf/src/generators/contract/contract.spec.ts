@@ -77,3 +77,29 @@ it('rejects a contract inside the output of a generated project on the same Tree
     'libs/Inventory Stubs/neighbor',
   );
 });
+
+it.each([
+  ['openapi-go', '{workspaceRoot}/lib/api[[]v1[]]/**/*'],
+  ['openapi-go', '{projectRoot}/api[[]v1[]]/**/*'],
+  ['asyncapi', '{workspaceRoot}/lib/api[[]v1[]]/**/*'],
+])('protects a %s output declared as %s', async (plugin, output) => {
+  const tree = createTreeWithEmptyWorkspace();
+  addProjectConfiguration(tree, 'owner', {
+    root: 'lib',
+    targets: {
+      codegen: {
+        executor: '@hao-nx-toolkit/' + plugin + ':codegen',
+        outputs: [output],
+      },
+    },
+  });
+  const before = tree.listChanges();
+  await expect(
+    contract(tree, { name: 'child', directory: 'lib/api[v1]/child' }),
+  ).rejects.toThrow(/overlaps output "lib\/api\[v1\]"/);
+  expect(tree.listChanges()).toEqual(before);
+  await contract(tree, { name: 'sibling', directory: 'lib/api-v1/sibling' });
+  expect(readProjectConfiguration(tree, 'sibling').root).toBe(
+    'lib/api-v1/sibling',
+  );
+});

@@ -1018,6 +1018,32 @@ message Detail { string value = 1; }
         );
         expect(await workspaceDigest(generatedOutput)).toBe(expectedOutput);
 
+        const bracketRoot = 'libs/stubs [v1]';
+        await generate(
+          'codegen',
+          '--contract=status-api',
+          '--name=bracket-stubs',
+          '--preset=go-grpc',
+          '--directory=' + bracketRoot,
+        );
+        const runBracketStubs = () =>
+          nx(['run', 'bracket-stubs:codegen', '--output-style=static']);
+        const bracketOutput = join(workspace, bracketRoot, 'generated');
+        const sibling = join(workspace, 'libs/stubs v1/generated/keep.txt');
+        await mkdir(dirname(sibling), { recursive: true });
+        await writeFile(sibling, 'handwritten sibling');
+        await runBracketStubs();
+        const bracketDigest = await workspaceDigest(bracketOutput);
+        await writeFile(sibling, 'updated handwritten sibling');
+        await rm(bracketOutput, { recursive: true });
+        expect((await runBracketStubs()).stdout).toMatch(
+          /bracket-stubs:codegen[^\n]*\[(?:local|remote) cache\]/,
+        );
+        expect(await workspaceDigest(bracketOutput)).toBe(bracketDigest);
+        expect(await readFile(sibling, 'utf8')).toBe(
+          'updated handwritten sibling',
+        );
+
         const drift = () =>
           nx(['run', 'status-go:proto-drift', '--output-style=static']);
         await drift();
@@ -1854,6 +1880,13 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
         executor: '@hao-nx-toolkit/asyncapi:codegen',
         outputs: ['{workspaceRoot}/foreign model output'],
       },
+      openapi: {
+        executor: '@hao-nx-toolkit/openapi-go:codegen',
+        outputs: [
+          '{projectRoot}/api[[]v1[]]/**/*',
+          '{workspaceRoot}/image ownership/inferred-guard/api[[]v1[]]/**/*',
+        ],
+      },
       archive: {
         executor: '@hao-nx-toolkit/asyncapi:bundle',
         outputs: ['{workspaceRoot}/image ownership/foreign-output/schema.binpb'],
@@ -1886,6 +1919,7 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           const rejectRoots = [
             'libs/generated/protobuf/status-go/generated',
             'foreign model output',
+            'image ownership/inferred-guard/api[v1]',
           ];
           for (const output of rejectRoots) {
             const native = join(workspace, output, 'pending-adopt');
@@ -1952,6 +1986,28 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           expect(await workspaceDigest(workspace)).toBe(beforePaths);
           expect(await listProjects()).toEqual(projectsBeforePaths);
           expect((await git('ls-files', '-s')).stdout).toBe(indexBeforeHidden);
+
+          const siblingRoot = 'image ownership/inferred-guard/api-v1';
+          await generate(
+            'contract',
+            '--name=legal-sibling',
+            '--directory=' + siblingRoot,
+          );
+          const cleanProjects = await listProjects();
+          expect(cleanProjects).toContain('legal-sibling');
+          const authoredRoot = join(
+            workspace,
+            'image ownership/inferred-guard/api[v1]/authored-child',
+          );
+          await rename(join(workspace, siblingRoot), authoredRoot);
+          try {
+            await expect(listProjects()).rejects.toThrow(
+              /Protobuf project root .*authored-child.* overlaps output .*api\[v1\]/s,
+            );
+          } finally {
+            await rename(authoredRoot, join(workspace, siblingRoot));
+          }
+          expect(await listProjects()).toEqual(cleanProjects);
         } finally {
           await writeFile(nxJson, beforeAdoptionDefaults);
         }

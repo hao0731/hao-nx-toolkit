@@ -19,6 +19,11 @@ const outputExecutors = new Set([
   '@hao-nx-toolkit/openapi-go:codegen',
 ]);
 
+const directoryOutputExecutors = new Set([
+  '@hao-nx-toolkit/asyncapi:codegen',
+  '@hao-nx-toolkit/openapi-go:codegen',
+]);
+
 export type ContractOutput = { path: string; owner: string; project: string };
 
 function declaredOutputs(projects: Record<string, ProjectConfiguration>) {
@@ -29,12 +34,22 @@ function declaredOutputs(projects: Record<string, ProjectConfiguration>) {
       for (const output of config.outputs ?? []) {
         const match = /^\{(workspaceRoot|projectRoot)\}\/(.+)$/.exec(output);
         if (!match) continue;
-        const [, base, pattern] = match;
+        const [, base, declaration] = match;
+        // These generators append a suffix for Nx to capture literal directory contents.
+        const pattern = directoryOutputExecutors.has(config.executor)
+          ? declaration.replace(/\/\*\*\/\*$/, '')
+          : declaration;
         const decoded = pattern
           .replace(/^\.\//, '')
           .replace(/\[([[\]{}()*?])\]/g, '$1')
           .replace(/^\{!\}/, '!');
-        if (escapeOutputPath(decoded) !== pattern) continue;
+        const escaped = escapeOutputPath(decoded);
+        // A project-root-relative declaration is already anchored by Nx.
+        if (
+          escaped !== pattern &&
+          (base !== 'projectRoot' || escaped.replace(/^\.\//, '') !== pattern)
+        )
+          continue;
         outputs.push({
           path: relativePath(
             base === 'workspaceRoot' ? decoded : project.root + '/' + decoded,
