@@ -1,4 +1,4 @@
-import { execa } from 'execa';
+import { execa, type ExecaChildProcess } from 'execa';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import {
@@ -25,239 +25,279 @@ const plugins = ['asyncapi'];
 const nxVersion = process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0';
 const repository = join(import.meta.dirname, '../../..');
 
-it.each(['registry', 'tarball'])(
+const scope = '@hao-nx-toolkit/';
+const pluginName = scope + 'asyncapi';
+const governanceArgs = [
+  'generate',
+  pluginName + ':init',
+  '--governance',
+  '--skipFormat',
+  '--no-interactive',
+];
+
+type InstalledWorkspace = {
+  workspace: string;
+  local: NodeRequire;
+  run: (
+    program: string,
+    args: string[],
+    cwd?: string,
+  ) => ExecaChildProcess<string>;
+  nx: (args: string[]) => ExecaChildProcess<string>;
+};
+
+async function withInstalledWorkspace(
+  installation: 'registry' | 'tarball',
+  test: (fixture: InstalledWorkspace) => Promise<void>,
+) {
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'toolkit-contracts-')),
+  );
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith('NX_') && name !== 'NODE_PATH',
+    ),
+  );
+  Object.assign(env, {
+    NX_DAEMON: 'false',
+    NX_ISOLATE_PLUGINS: 'false',
+    NX_NO_CLOUD: 'true',
+  });
+  const run = (program: string, args: string[], cwd = workspace) =>
+    execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
+  try {
+    const dependencies: Record<string, string> = { nx: nxVersion };
+    const archive = join(workspace, 'asyncapi.tgz');
+    for (const plugin of plugins) {
+      await run(
+        'pnpm',
+        ['pack', '--out', archive],
+        join(repository, 'packages', plugin),
+      );
+      if (installation === 'tarball')
+        dependencies[scope + plugin] = 'file:./asyncapi.tgz';
+    }
+    const manifest = join(workspace, 'package.json');
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        name: 'toolkit-contracts-fixture',
+        private: true,
+        devDependencies: dependencies,
+      }),
+    );
+    const nxJson = join(workspace, 'nx.json');
+    await writeFile(
+      nxJson,
+      JSON.stringify({ analytics: false, neverConnectToCloud: true }),
+    );
+    const fixture = join(workspace, 'fixture');
+    await mkdir(fixture);
+    await writeFile(
+      join(fixture, 'project.json'),
+      JSON.stringify({ name: 'fixture' }),
+    );
+    await run('npm', ['install', '--no-audit', '--no-fund']);
+    const local = createRequire(manifest);
+    expect(local('nx/package.json').version).toBe(nxVersion);
+    const nx = (args: string[]) =>
+      run(process.execPath, [local.resolve('nx/bin/nx.js'), ...args]);
+    if (installation === 'registry') {
+      const publication = JSON.parse(
+        await readFile(
+          join(repository, 'packages/asyncapi/package.json'),
+          'utf8',
+        ),
+      );
+      await withRegistry(
+        await readFile(archive),
+        publication,
+        async (registry) => {
+          await writeFile(
+            join(workspace, '.npmrc'),
+            `@hao-nx-toolkit:registry=${registry}/\n`,
+          );
+          await nx([
+            'add',
+            `${pluginName}@${publication.version}`,
+            '--updatePackageScripts=false',
+          ]);
+        },
+      );
+    } else {
+      const missing = await nx([
+        'generate',
+        pluginName + ':doctor',
+        '--no-interactive',
+      ]);
+      expect(missing.stdout + missing.stderr).toMatch(
+        /Missing @asyncapi\/parser@3\.6\.6/,
+      );
+      await nx(['generate', pluginName + ':init', '--no-interactive']);
+    }
+
+    await test({ workspace, local, run, nx });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+it.each(['registry', 'tarball'] as const)(
   'installs AsyncAPI in a separate workspace via %s',
-  async (installation) => {
-    const workspace = await realpath(
-      await mkdtemp(join(tmpdir(), 'toolkit-contracts-')),
-    );
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) => !name.startsWith('NX_') && name !== 'NODE_PATH',
-      ),
-    );
-    Object.assign(env, {
-      NX_DAEMON: 'false',
-      NX_ISOLATE_PLUGINS: 'false',
-      NX_NO_CLOUD: 'true',
-    });
-    const run = (program: string, args: string[], cwd = workspace) =>
-      execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
-    const scope = '@hao-nx-toolkit/';
-    try {
-      const dependencies: Record<string, string> = { nx: nxVersion };
-      const archive = join(workspace, 'asyncapi.tgz');
-      for (const plugin of plugins) {
-        await run(
-          'pnpm',
-          ['pack', '--out', archive],
-          join(repository, 'packages', plugin),
-        );
-        if (installation === 'tarball')
-          dependencies[scope + plugin] = 'file:./asyncapi.tgz';
-      }
-      const manifest = join(workspace, 'package.json');
-      await writeFile(
-        manifest,
-        JSON.stringify({
-          name: 'toolkit-contracts-fixture',
-          private: true,
-          devDependencies: dependencies,
-        }),
-      );
-      const nxJson = join(workspace, 'nx.json');
-      await writeFile(
-        nxJson,
-        JSON.stringify({ analytics: false, neverConnectToCloud: true }),
-      );
-      const fixture = join(workspace, 'fixture');
-      await mkdir(fixture);
-      await writeFile(
-        join(fixture, 'project.json'),
-        JSON.stringify({ name: 'fixture' }),
-      );
-      await run('npm', ['install', '--no-audit', '--no-fund']);
-      const local = createRequire(manifest);
-      expect(local('nx/package.json').version).toBe(nxVersion);
-      const nx = (args: string[]) =>
-        run(process.execPath, [local.resolve('nx/bin/nx.js'), ...args]);
-      const name = scope + 'asyncapi';
-      if (installation === 'registry') {
-        const publication = JSON.parse(
-          await readFile(
-            join(repository, 'packages/asyncapi/package.json'),
-            'utf8',
-          ),
-        );
-        await withRegistry(
-          await readFile(archive),
-          publication,
-          async (registry) => {
-            await writeFile(
-              join(workspace, '.npmrc'),
-              `@hao-nx-toolkit:registry=${registry}/\n`,
-            );
-            await nx([
-              'add',
-              `${name}@${publication.version}`,
-              '--updatePackageScripts=false',
-            ]);
-          },
-        );
-      } else {
-        const missing = await nx([
+  (installation) =>
+    withInstalledWorkspace(
+      installation,
+      async ({ workspace, local, run, nx }) => {
+        const name = pluginName;
+        for (const [tool, version] of Object.entries({
+          '@asyncapi/parser': '3.6.6',
+          '@asyncapi/bundler': '1.1.1',
+          '@stoplight/spectral-cli': '6.17.1',
+        })) {
+          const installed = JSON.parse(
+            await readFile(
+              join(workspace, 'node_modules', tool, 'package.json'),
+              'utf8',
+            ),
+          );
+          expect(installed.version).toBe(version);
+        }
+
+        const before = await snapshot(workspace);
+        for (let i = 0; i < 2; i++) {
+          await nx([...governanceArgs, '--dry-run']);
+          expect(await snapshot(workspace)).toBe(before);
+        }
+        await nx(governanceArgs);
+        const configured = await snapshot(workspace);
+        await nx(governanceArgs);
+        expect(await snapshot(workspace)).toBe(configured);
+        const { stdout: doctor } = await nx([
           'generate',
           name + ':doctor',
           '--no-interactive',
         ]);
-        expect(missing.stdout + missing.stderr).toMatch(
-          /Missing @asyncapi\/parser@3\.6\.6/,
+        expect(doctor).toContain('@asyncapi/parser: 3.6.6');
+        expect(doctor).not.toMatch(/^(?:go|javac):/m);
+        expect(await snapshot(workspace)).toBe(configured);
+
+        const lock = JSON.parse(
+          await readFile(join(workspace, 'package-lock.json'), 'utf8'),
         );
-        await nx(['generate', name + ':init', '--no-interactive']);
-      }
-
-      for (const [tool, version] of Object.entries({
-        '@asyncapi/parser': '3.6.6',
-        '@asyncapi/bundler': '1.1.1',
-        '@stoplight/spectral-cli': '6.17.1',
-      })) {
-        const installed = JSON.parse(
-          await readFile(
-            join(workspace, 'node_modules', tool, 'package.json'),
-            'utf8',
-          ),
+        const installedToolkitPackages = Object.keys(lock.packages).filter(
+          (key) => key.startsWith('node_modules/' + scope),
         );
-        expect(installed.version).toBe(version);
-      }
-
-      const before = await snapshot(workspace);
-      const governance = [
-        'generate',
-        name + ':init',
-        '--governance',
-        '--skipFormat',
-        '--no-interactive',
-      ];
-      for (let i = 0; i < 2; i++) {
-        await nx([...governance, '--dry-run']);
-        expect(await snapshot(workspace)).toBe(before);
-      }
-      await nx(governance);
-      const configured = await snapshot(workspace);
-      await nx(governance);
-      expect(await snapshot(workspace)).toBe(configured);
-      const { stdout: doctor } = await nx([
-        'generate',
-        name + ':doctor',
-        '--no-interactive',
-      ]);
-      expect(doctor).toContain('@asyncapi/parser: 3.6.6');
-      expect(doctor).not.toMatch(/^(?:go|javac):/m);
-      expect(await snapshot(workspace)).toBe(configured);
-
-      const lock = JSON.parse(
-        await readFile(join(workspace, 'package-lock.json'), 'utf8'),
-      );
-      const installedToolkitPackages = Object.keys(lock.packages).filter(
-        (key) => key.startsWith('node_modules/' + scope),
-      );
-      expect(installedToolkitPackages.sort()).toEqual(
-        plugins.map((name) => 'node_modules/' + scope + name).sort(),
-      );
-
-      for (const plugin of plugins) {
-        const name = scope + plugin;
-        expect(local.resolve(name)).toContain(sep + 'node_modules' + sep);
-        expect(local(name).createNodesV2).toEqual([
-          expect.any(String),
-          expect.any(Function),
-        ]);
-        const symbol = plugin + 'Plugin';
-        expect(local(name + '/devkit')[symbol]).toBe(name);
-        expect(local(name + '/package.json').peerDependencies.nx).toBe(
-          '^23.2.0 || ^24.0.0',
+        expect(installedToolkitPackages.sort()).toEqual(
+          plugins.map((name) => 'node_modules/' + scope + name).sort(),
         );
-        const packageRoot = dirname(local.resolve(name + '/package.json'));
-        for (const asset of [
-          'README.md',
-          'LICENSE',
-          'generators.json',
-          'executors.json',
-          'dist/index.d.ts',
-          'dist/devkit/index.d.ts',
-          'dist/config/plugin.schema.json',
-        ]) {
-          await access(join(packageRoot, asset));
+
+        for (const plugin of plugins) {
+          const name = scope + plugin;
+          expect(local.resolve(name)).toContain(sep + 'node_modules' + sep);
+          expect(local(name).createNodesV2).toEqual([
+            expect.any(String),
+            expect.any(Function),
+          ]);
+          const symbol = plugin + 'Plugin';
+          expect(local(name + '/devkit')[symbol]).toBe(name);
+          expect(local(name + '/package.json').peerDependencies.nx).toBe(
+            '^23.2.0 || ^24.0.0',
+          );
+          const packageRoot = dirname(local.resolve(name + '/package.json'));
+          for (const asset of [
+            'README.md',
+            'LICENSE',
+            'generators.json',
+            'executors.json',
+            'dist/index.d.ts',
+            'dist/devkit/index.d.ts',
+            'dist/config/plugin.schema.json',
+          ]) {
+            await access(join(packageRoot, asset));
+          }
+          await nx([
+            'generate',
+            name + ':init',
+            '--skipFormat',
+            '--no-interactive',
+          ]);
         }
-        await nx([
-          'generate',
-          name + ':init',
-          '--skipFormat',
-          '--no-interactive',
-        ]);
-      }
-      expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual(
-        plugins.map((name) => ({ plugin: scope + name })),
-      );
-      await verifyTargetDefaultsBeforeAdoption(workspace, nx, name);
-      if (installation === 'tarball')
-        await verifyBundlePathPreflight(workspace, nx, name);
-      if (installation === 'registry') {
-        await nx([
-          'generate',
-          name + ':contract',
-          '--name=events',
-          '--no-interactive',
-        ]);
-        const modelArgs = [
-          'generate',
-          name + ':models',
-          '--name=events-go',
-          '--contract=events',
-          '--language=go',
-          '--package=events',
-          '--no-interactive',
-        ];
-        await verifyRejectedGeneratedDirectory(workspace, nx, modelArgs, [
-          'contracts/asyncapi/events/models',
-        ]);
-        await verifyReservedGeneratedPaths(workspace, nx, modelArgs);
-        if (nxVersion.startsWith('24.'))
-          await verifyAuthoredReservedOutput(workspace, nx);
-        await verifyGeneratedDefaults(workspace, nx, modelArgs);
-        await nx([...modelArgs, '--directory=.generated/events-go']);
-        await verifyContinuousCodegenRejected(workspace, nx);
-        await nx(['run', 'events-go:codegen', '--output-style=static']);
-        await verifyBracketedModelRestore(workspace, nx, modelArgs);
-        expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
-      }
-      if (installation === 'tarball') {
-        await verifyContracts(workspace, nx, local);
-        await verifyModels(workspace, nx, run, local);
-        await verifyExecutors(workspace, nx);
-        await verifyBundles(workspace, nx, local);
-        await verifyCompatibility(workspace, nx, (args) => run('git', args));
-        await verifyAddresslessCompatibility(workspace, nx, name);
-        await verifyDoctor(workspace, nx);
-        await verifyMissingTools(workspace, nx);
-        await run(process.execPath, [
-          join(repository, 'node_modules/typescript/bin/tsc'),
-          '--ignoreConfig',
-          '--noEmit',
-          '--module',
-          'Node16',
-          '--skipLibCheck',
-          'contract-consumer.cts',
-        ]);
-      }
+        expect(
+          JSON.parse(await readFile(join(workspace, 'nx.json'), 'utf8'))
+            .plugins,
+        ).toEqual(plugins.map((name) => ({ plugin: scope + name })));
+        if (installation === 'registry') {
+          await verifyTargetDefaultsBeforeAdoption(workspace, nx, name);
+          await nx([
+            'generate',
+            name + ':contract',
+            '--name=events',
+            '--no-interactive',
+          ]);
+          const modelArgs = [
+            'generate',
+            name + ':models',
+            '--name=events-go',
+            '--contract=events',
+            '--language=go',
+            '--package=events',
+            '--no-interactive',
+          ];
+          await verifyRejectedGeneratedDirectory(workspace, nx, modelArgs, [
+            'contracts/asyncapi/events/models',
+          ]);
+          await verifyReservedGeneratedPaths(workspace, nx, modelArgs);
+          if (nxVersion.startsWith('24.'))
+            await verifyAuthoredReservedOutput(workspace, nx);
+          await verifyGeneratedDefaults(workspace, nx, modelArgs);
+          await nx([...modelArgs, '--directory=.generated/events-go']);
+          await verifyContinuousCodegenRejected(workspace, nx);
+          await nx(['run', 'events-go:codegen', '--output-style=static']);
+          await verifyBracketedModelRestore(workspace, nx, modelArgs);
+          expect(local('@asyncapi/modelina/package.json').version).toBe(
+            '5.10.1',
+          );
+        }
+        if (installation === 'tarball') {
+          await verifyContracts(workspace, nx, local);
+          await verifyModels(workspace, nx, run, local);
+          await verifyExecutors(workspace, nx);
+          await verifyBundles(workspace, nx, local);
+          await verifyCompatibility(workspace, nx, (args) => run('git', args));
+          await verifyAddresslessCompatibility(workspace, nx, name);
+          await verifyDoctor(workspace, nx);
+          await verifyMissingTools(workspace, nx);
+          await run(process.execPath, [
+            join(repository, 'node_modules/typescript/bin/tsc'),
+            '--ignoreConfig',
+            '--noEmit',
+            '--module',
+            'Node16',
+            '--skipLibCheck',
+            'contract-consumer.cts',
+          ]);
+        }
+        const { stdout } = await nx(['show', 'projects', '--json']);
+        expect(JSON.parse(stdout)).toEqual(
+          expect.arrayContaining(['fixture', 'asyncapi-governance']),
+        );
+      },
+    ),
+  300_000,
+);
+
+it(
+  'validates AsyncAPI target defaults and project ownership with a tarball install',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      await nx(governanceArgs);
+      await verifyTargetDefaultsBeforeAdoption(workspace, nx, pluginName);
+      await verifyBundlePathPreflight(workspace, nx, pluginName);
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toEqual(
         expect.arrayContaining(['fixture', 'asyncapi-governance']),
       );
-    } finally {
-      await rm(workspace, { recursive: true, force: true });
-    }
-  },
+    }),
   300_000,
 );
 
