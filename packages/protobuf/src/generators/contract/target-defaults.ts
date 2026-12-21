@@ -12,10 +12,15 @@ interface TargetContext {
   executor: string;
 }
 
+function isGlobSelector(pattern: string) {
+  // Nx classifies name and tag selectors before attempting any glob matching.
+  return [...'*|{}()['].some((marker) => pattern.includes(marker));
+}
+
 function matchesProjectName(name: string, pattern: string) {
   // Nx also accepts a name token, e.g. "shipping" selects "shipping_contract".
-  if (name === pattern || matchesGlob(name, pattern)) return true;
-  if ([...'*|{}()[]'].some((marker) => pattern.includes(marker))) return false;
+  if (name === pattern) return true;
+  if (isGlobSelector(pattern)) return matchesGlob(name, pattern);
   return new RegExp(`(?<![@a-zA-Z0-9-])${pattern}(?![@a-zA-Z0-9-])`, 'i').test(
     name,
   );
@@ -34,7 +39,9 @@ function selectsProject(patterns: string[], context: TargetContext) {
       value === context.name ||
       filter === '*' ||
       (kind === 'tag' &&
-        context.tags.some((tag) => matchesGlob(tag, filter))) ||
+        (context.tags.includes(filter) ||
+          (isGlobSelector(filter) &&
+            context.tags.some((tag) => matchesGlob(tag, filter))))) ||
       (kind === 'name' && matchesProjectName(context.name, filter)) ||
       (kind === 'directory' && matchesGlob(context.root, filter)) ||
       (!['tag', 'name', 'directory'].includes(kind) &&

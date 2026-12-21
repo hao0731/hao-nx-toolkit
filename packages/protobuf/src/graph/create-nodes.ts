@@ -156,7 +156,7 @@ export const createNodesV2: CreateNodesV2 = [
                         projectType: manifest.nx?.projectType ?? 'library',
                       } as const)
                     : {}),
-                  metadata: { protobufModule: modulePath },
+                  metadata: { protobuf: metadata, protobufModule: modulePath },
                   targets,
                 },
               },

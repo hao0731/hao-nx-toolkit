@@ -1727,13 +1727,23 @@ message Detail { string value = 1; }
         expect(await workspaceDigest(workspace)).toBe(adopted);
 
         const nativePackage = join(workspace, 'native-package');
-        await mkdir(nativePackage);
+        await mkdir(join(nativePackage, 'acme/v1'), { recursive: true });
         await writeFile(join(nativePackage, 'buf.yaml'), 'version: v2\n');
-        await writeFile(join(nativePackage, 'types.proto'), proto);
+        await writeFile(
+          join(nativePackage, 'acme/v1/status.proto'),
+          [
+            'syntax = "proto3";',
+            'package acme.v1;',
+            'option go_package = "example.com/native/acme/v1;acmev1";',
+            'message Status {}',
+            '',
+          ].join('\n'),
+        );
         const packageFile = join(nativePackage, 'package.json');
         const packageConfig = {
           name: 'native-package',
           private: true,
+          keywords: ['contract-fixture'],
           scripts: { 'proto-lint': 'echo retained' },
           nx: {
             tags: ['team:platform'],
@@ -1777,12 +1787,59 @@ message Detail { string value = 1; }
         await writeFile(packageFile, JSON.stringify(packageConfig));
         const renamedConfig = JSON.parse(await readFile(nxJson, 'utf8'));
         renamedConfig.plugins[0].options.lintTargetName = 'buf-lint';
-        await writeFile(nxJson, JSON.stringify(renamedConfig));
-        await generate(
-          'adopt',
-          '--name=native-package',
-          '--directory=native-package',
-        );
+        const setNativeBundleInputs = (selector: string, inputs: string[]) =>
+          writeFile(
+            nxJson,
+            JSON.stringify({
+              ...renamedConfig,
+              targetDefaults: {
+                ...renamedConfig.targetDefaults,
+                [packageName + ':bundle']: [
+                  { filter: { projects: [selector] }, inputs },
+                ],
+              },
+            }),
+          );
+        const showNative = async () =>
+          JSON.parse(
+            (await nx(['show', 'project', 'native-package', '--json'])).stdout,
+          );
+        const adoptNative = () =>
+          generate(
+            'adopt',
+            '--name=native-package',
+            '--directory=native-package',
+          );
+
+        for (const [selector, isPrivate] of [
+          ['tag:npm:private', true],
+          ['tag:npm:public', false],
+          ['tag:npm:contract-fixture', true],
+          ['name:native.pack.ge', true],
+        ] as const) {
+          await writeFile(
+            packageFile,
+            JSON.stringify({ ...packageConfig, private: isPrivate }),
+          );
+          await setNativeBundleInputs(selector, ['{projectRoot}/buf.yaml']);
+          const before = await workspaceDigest(workspace);
+          const beforeGraph = await showNative();
+          expect(beforeGraph.tags).toContain(
+            isPrivate ? 'npm:private' : 'npm:public',
+          );
+          expect(beforeGraph.tags).toContain('npm:contract-fixture');
+          await expect(adoptNative()).rejects.toThrow(
+            /proto-image.*retain.*inputs/i,
+          );
+          expect(await workspaceDigest(workspace)).toBe(before);
+          expect(await showNative()).toEqual(beforeGraph);
+        }
+
+        await setNativeBundleInputs('tag:npm:private', [
+          '...',
+          '{projectRoot}/package.json',
+        ]);
+        await adoptNative();
         await expect(
           access(join(nativePackage, 'project.json')),
         ).rejects.toThrow();
@@ -1793,9 +1850,15 @@ message Detail { string value = 1; }
             metadata: { protobuf: { config: 'buf.yaml' } },
           },
         });
-        const nativeTargets = JSON.parse(
-          (await nx(['show', 'project', 'native-package', '--json'])).stdout,
-        ).targets;
+        const nativeProject = await showNative();
+        expect(nativeProject.metadata.js).toMatchObject({
+          packageName: 'native-package',
+          isInPackageManagerWorkspaces: true,
+        });
+        const nativeTargets = nativeProject.targets;
+        expect(nativeTargets['proto-image'].inputs).toContain(
+          '{projectRoot}/package.json',
+        );
         expect(nativeTargets['buf-lint'].executor).toBe(
           '@hao-nx-toolkit/protobuf:lint',
         );
@@ -1803,12 +1866,93 @@ message Detail { string value = 1; }
           executor: 'nx:run-script',
           cache: true,
         });
-        const preserved = await nx([
+        const nativeBundle = 'dist/proto images/native-package/schema.binpb';
+        const nativeDescriptor = resolveProtobufContract(
+          {
+            nodes: { 'native-package': { data: nativeProject } },
+            dependencies: {},
+          },
+          'native-package',
+        );
+        expect(nativeDescriptor).toEqual({
+          name: 'native-package',
+          protocol: 'protobuf',
+          root: 'native-package',
+          module: 'native-package',
+          bundle: { target: 'proto-image', output: nativeBundle },
+        });
+        await nx([
+          'run',
+          'native-package:proto-image',
+          '--output-style=static',
+        ]);
+        expect(
+          (await readFile(join(workspace, nativeBundle))).byteLength,
+        ).toBeGreaterThan(0);
+        await generate(
+          'codegen',
+          '--contract=native-package',
+          '--name=native-go',
+          '--preset=go-grpc',
+          '--generatedMode=ephemeral',
+        );
+        await nx(['run', 'native-go:codegen', '--output-style=static']);
+        expect(
+          await readFile(
+            join(
+              workspace,
+              'libs/generated/protobuf/native-go/generated/acme/v1/status.pb.go',
+            ),
+            'utf8',
+          ),
+        ).toMatch(/type Status struct/);
+        await git(
+          'add',
+          '-f',
+          '--',
+          'nx.json',
+          'package.json',
+          '.nxignore',
+          'fixture',
+          'native-package',
+        );
+        await git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'Track adopted contracts',
+        );
+        const { stdout: adoptedBaseline } = await git('rev-parse', 'HEAD');
+        await nx([
+          'run',
+          'protobuf-governance:check-deletions',
+          '--output-style=static',
+          '--against=' + adoptedBaseline,
+        ]);
+        const nativeManifest = JSON.parse(await readFile(packageFile, 'utf8'));
+        nativeManifest.nx.metadata.protobuf.breaking = {
+          against: adoptedBaseline,
+        };
+        await writeFile(packageFile, JSON.stringify(nativeManifest));
+        const nativeBreaking = await nx([
+          'run',
+          'native-package:breaking',
+          '--output-style=static',
+        ]);
+        expect(nativeBreaking.stdout).toContain(
+          'protobuf:native-package: pass against ' + adoptedBaseline,
+        );
+        const script = await nx([
           'run',
           'native-package:proto-lint',
           '--output-style=static',
         ]);
-        expect(preserved.stdout).toMatch(/^retained$/m);
+        expect(script.stdout).toMatch(/^retained$/m);
       }
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toContain('fixture');

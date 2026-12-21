@@ -100,6 +100,56 @@ it('rejects selected executor defaults before touching the native project', asyn
   expect(tree.listChanges()).toEqual(changes);
 });
 
+it('rejects executor defaults selected by the inferred npm private tag before updating package.json', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'package.json', { private: true, workspaces: ['specs'] });
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/protobuf'],
+    targetDefaults: {
+      '@hao-nx-toolkit/protobuf:bundle': [
+        {
+          filter: { projects: ['tag:npm:private'] },
+          inputs: ['{projectRoot}/buf.yaml'],
+        },
+      ],
+    },
+  });
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/package.json', { name: 'specs', private: true });
+
+  const changes = tree.listChanges();
+  await expect(adopt(tree, { project: 'specs' })).rejects.toThrow(
+    /bundle.*retain.*inputs/i,
+  );
+  expect(tree.listChanges()).toEqual(changes);
+});
+
+it('still rejects unsafe defaults when Nx name and tag exclusions do not match', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/protobuf'],
+    targetDefaults: {
+      bundle: [
+        {
+          filter: { projects: ['*', '!name:sh?pping', '!tag:team:sh?pping'] },
+          inputs: ['{projectRoot}/buf.yaml'],
+        },
+      ],
+    },
+  });
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/project.json', {
+    name: 'shipping',
+    tags: ['team:shipping'],
+  });
+
+  const changes = tree.listChanges();
+  await expect(adopt(tree, { project: 'shipping' })).rejects.toThrow(
+    /bundle.*retain.*inputs/i,
+  );
+  expect(tree.listChanges()).toEqual(changes);
+});
+
 it('rejects an object fileset exclusion before adopting', async () => {
   const tree = createTreeWithEmptyWorkspace();
   tree.write('specs/buf.yaml', 'version: v2\n');

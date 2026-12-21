@@ -144,7 +144,7 @@ export default async function adoptGenerator(
       `Expected an existing Buf workspace config at "${configPath}".`,
     );
   const { modulePath, hasDependencies } = readBufWorkspace(source, configPath);
-  projectAt(tree, name, root);
+  const existing = projectAt(tree, name, root);
   const projectConfig: Partial<ProjectConfiguration> = tree.isFile(projectFile)
     ? readJson<ProjectConfiguration>(tree, projectFile)
     : {};
@@ -177,7 +177,14 @@ export default async function adoptGenerator(
   if (previous !== undefined && previous?.config !== config) {
     throw new Error(`Conflicting metadata.protobuf in "${file}".`);
   }
-  preflightContract(tree, file, root, name, projectConfig, manifest);
+  const npmTags =
+    existing && tree.isFile(packageFile)
+      ? [
+          manifest.private ? 'npm:private' : 'npm:public',
+          ...(manifest.keywords ?? []).map((keyword) => 'npm:' + keyword),
+        ]
+      : [];
+  preflightContract(tree, file, root, name, projectConfig, manifest, npmTags);
   validateSources(tree, root, modulePath, hasDependencies);
   if (previous?.config === config) return;
 

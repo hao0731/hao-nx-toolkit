@@ -18,6 +18,7 @@ export function preflightContract(
   name: string,
   project: Partial<ProjectConfiguration>,
   manifest: PackageProject = {},
+  npmTags: string[] = [],
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
@@ -38,7 +39,11 @@ export function preflightContract(
       const defaults = matchingDefaults(nx.targetDefaults ?? {}, target, {
         name,
         root,
-        tags: [...(manifest.nx?.tags ?? []), ...(project.tags ?? [])],
+        tags: [
+          ...npmTags,
+          ...(manifest.nx?.tags ?? []),
+          ...(project.tags ?? []),
+        ],
         plugin,
         executor: inferred.executor,
       });

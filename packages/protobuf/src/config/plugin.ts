@@ -94,6 +94,8 @@ export function scansManifest(
 
 export interface PackageProject {
   name?: string;
+  private?: boolean;
+  keywords?: string[];
   scripts?: Record<string, string>;
   nx?: Partial<ProjectConfiguration> & { includedScripts?: string[] };
 }
