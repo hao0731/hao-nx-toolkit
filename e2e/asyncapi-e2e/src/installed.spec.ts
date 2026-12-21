@@ -218,7 +218,7 @@ it.each(['registry', 'tarball'])(
           'contracts/asyncapi/events/models',
         ]);
         await verifyGeneratedDefaults(workspace, nx, modelArgs);
-        await nx(modelArgs);
+        await nx([...modelArgs, '--directory=.generated/events-go']);
         await verifyContinuousCodegenRejected(workspace, nx);
         await nx(['run', 'events-go:codegen', '--output-style=static']);
         expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
@@ -409,6 +409,58 @@ async function verifyTargetDefaultsBeforeAdoption(
       JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
     ).not.toContain('unmanaged-events');
     await rm(join(workspace, 'unmanaged'), { recursive: true });
+  }
+  if (nxVersion.startsWith('24.')) {
+    const hiddenRoot = '.contracts/native';
+    const hiddenProject = join(workspace, hiddenRoot, 'project.json');
+    await mkdir(join(workspace, hiddenRoot), { recursive: true });
+    await cp(
+      join(root, 'events.json'),
+      join(workspace, hiddenRoot, 'events.json'),
+    );
+    await writeFile(
+      hiddenProject,
+      JSON.stringify({ name: 'native', tags: ['.internal'] }),
+    );
+    const adoptNative = () =>
+      nx([
+        'generate',
+        plugin + ':adopt',
+        '--project=native',
+        '--entry=events.json',
+        '--no-interactive',
+      ]);
+    const graph = JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+    expect(graph).toContain('native');
+    for (const selector of ['directory:**/native', 'tag:*internal']) {
+      config.targetDefaults = {
+        [executor]: [{ filter: { projects: [selector] }, inputs: [] }],
+      };
+      await writeFile(configPath, JSON.stringify(config));
+      const before = await snapshot(workspace);
+      await expect(adoptNative()).rejects.toThrow(
+        /targetDefaults.*native:event-bundle must retain the inferred AsyncAPI inputs/s,
+      );
+      expect(await snapshot(workspace)).toBe(before);
+      expect(
+        JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+      ).toEqual(graph);
+    }
+    config.targetDefaults = {
+      [executor]: [
+        {
+          filter: { projects: ['directory:**/native', 'tag:*internal'] },
+          inputs: ['...', ...paths],
+        },
+      ],
+    };
+    await writeFile(configPath, JSON.stringify(config));
+    await adoptNative();
+    await nx(['run', 'native:event-bundle', '--output-style=static']);
+    await expect(
+      access(join(workspace, 'dist/contracts/asyncapi/native/asyncapi.yaml')),
+    ).resolves.toBeUndefined();
+    await rm(join(workspace, '.contracts'), { recursive: true });
   }
   config.targetDefaults = {
     'event-bundle': { inputs: paths },
@@ -1079,13 +1131,30 @@ async function verifyGeneratedDefaults(
   const name = args.find((arg) => arg.startsWith('--name='))?.slice(7);
   if (!name) throw new Error('Expected a named generation fixture.');
   const selector = 'name:.' + name.slice(1);
-  for (const override of [
-    { outputs: [] },
-    { dependsOn: [] },
-    { continuous: true, cache: false },
-    ...(nxVersion.startsWith('24.')
-      ? [[{ filter: { projects: [selector] }, outputs: [] }]]
-      : []),
+  const hiddenArgs = [...args, '--directory=.generated/' + name];
+  const hiddenSelector = 'directory:**/' + name;
+  const shapeDiagnostic = /must retain the AsyncAPI codegen executor/;
+  const cases = [
+    { override: { outputs: [] }, diagnostic: shapeDiagnostic },
+    { override: { dependsOn: [] }, diagnostic: shapeDiagnostic },
+    {
+      override: { continuous: true, cache: false },
+      diagnostic: shapeDiagnostic,
+    },
+  ];
+  const scopedCases = [
+    {
+      override: [{ filter: { projects: [selector] }, outputs: [] }],
+      diagnostic: shapeDiagnostic,
+    },
+    {
+      override: [{ filter: { projects: [hiddenSelector] }, inputs: [] }],
+      diagnostic: name + ':codegen must retain the inferred AsyncAPI inputs',
+    },
+  ];
+  for (const { override, diagnostic } of [
+    ...cases,
+    ...(nxVersion.startsWith('24.') ? scopedCases : []),
   ]) {
     config.targetDefaults = {
       ...JSON.parse(original).targetDefaults,
@@ -1093,9 +1162,7 @@ async function verifyGeneratedDefaults(
     };
     await writeFile(path, JSON.stringify(config));
     const before = await snapshot(workspace);
-    await expect(nx(args)).rejects.toThrow(
-      /must retain the AsyncAPI codegen executor/,
-    );
+    await expect(nx(hiddenArgs)).rejects.toThrow(diagnostic);
     expect(await snapshot(workspace)).toBe(before);
     expect(
       JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
@@ -1106,14 +1173,14 @@ async function verifyGeneratedDefaults(
     '@hao-nx-toolkit/asyncapi:codegen': nxVersion.startsWith('24.')
       ? [
           {
-            filter: { projects: [selector] },
+            filter: { projects: [hiddenSelector] },
             inputs: ['...', '{projectRoot}/project.json'],
           },
         ]
       : { inputs: ['...', '{projectRoot}/project.json'] },
   };
   await writeFile(path, JSON.stringify(config));
-  await nx([...args, '--dry-run']);
+  await nx([...hiddenArgs, '--dry-run']);
   await writeFile(path, original);
 }
 
@@ -1239,13 +1306,17 @@ async function verifyModels(
     ...templateArgs,
     '--no-interactive',
   ]);
-  await generate('template', ...templateArgs, '--dry-run');
+  const hiddenTemplateArgs = [
+    ...templateArgs,
+    '--directory=.generated/sample-ports',
+  ];
+  await generate('template', ...hiddenTemplateArgs, '--dry-run');
   const portManifest = join(
     workspace,
-    'libs/generated/asyncapi/sample-ports/asyncapi.codegen.json',
+    '.generated/sample-ports/asyncapi.codegen.json',
   );
   await expect(access(portManifest)).rejects.toThrow();
-  await generate('template', ...templateArgs);
+  await generate('template', ...hiddenTemplateArgs);
   expect(JSON.parse(await readFile(portManifest, 'utf8'))).toMatchObject({
     mode: 'template',
     template: 'tools/ports',
