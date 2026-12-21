@@ -37,6 +37,12 @@ const descriptive = [
   'externalDocs',
 ];
 
+function referenceTokens(reference: string) {
+  return decodeURIComponent(reference.slice(2))
+    .split('/')
+    .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+}
+
 class Document {
   readonly value: Mapping;
   constructor(source: string, label: string) {
@@ -47,6 +53,38 @@ class Document {
     return this.expand(value, new Set());
   }
 
+  operation(name: string): Mapping {
+    let operation = mapping(mapping(this.value.operations)[name]);
+    const visited = new Set<object>();
+    while (
+      typeof operation.$ref === 'string' &&
+      Object.keys(operation).length === 1
+    ) {
+      if (visited.has(operation)) return {};
+      visited.add(operation);
+      operation = mapping(this.reference(operation.$ref));
+    }
+    return operation;
+  }
+
+  private reference(reference: string): unknown {
+    if (!reference.startsWith('#/'))
+      throw new Error(`Unsupported AsyncAPI pointer "${reference}".`);
+    const tokens = referenceTokens(reference);
+    let target: unknown = this.value;
+    for (const token of tokens) {
+      if (
+        !target ||
+        typeof target !== 'object' ||
+        !Object.hasOwn(target, token)
+      ) {
+        throw new Error(`Unresolved AsyncAPI pointer "${reference}".`);
+      }
+      target = (target as Mapping)[token];
+    }
+    return target;
+  }
+
   private expand(value: unknown, ancestors: Set<object>): unknown {
     if (!value || typeof value !== 'object') return value;
     if (ancestors.has(value)) return { $recursive: true };
@@ -55,22 +93,7 @@ class Document {
       return value.map((item) => this.expand(item, chain));
     const node = mapping(value);
     if (typeof node.$ref === 'string') {
-      if (!node.$ref.startsWith('#/'))
-        throw new Error(`Unsupported AsyncAPI pointer "${node.$ref}".`);
-      const tokens = decodeURIComponent(node.$ref.slice(2))
-        .split('/')
-        .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
-      let target: unknown = this.value;
-      for (const token of tokens) {
-        if (
-          !target ||
-          typeof target !== 'object' ||
-          !Object.hasOwn(target, token)
-        ) {
-          throw new Error(`Unresolved AsyncAPI pointer "${node.$ref}".`);
-        }
-        target = (target as Mapping)[token];
-      }
+      const target = this.reference(node.$ref);
       if (Object.keys(node).length === 1) return this.expand(target, chain);
       return {
         $reference: this.expand(target, chain),
@@ -279,6 +302,102 @@ const address = (key: string, value: Mapping) =>
 const messageName = (key: string, value: Mapping) =>
   typeof value.name === 'string' ? value.name : key;
 
+function mapValues(value: unknown, transform: (entry: unknown) => unknown) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, transform(entry)]),
+  );
+}
+
+function schemaWithoutDocumentation(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(schemaWithoutDocumentation);
+  if (value === null || typeof value !== 'object') return value;
+  if (Object.hasOwn(value, 'schemaFormat')) return value;
+
+  // Only visit schema positions. A property name or an object value inside
+  // enum, default, or a specification extension is data.
+  const schema = omit(mapping(value), descriptive);
+  for (const key of [
+    'properties',
+    'patternProperties',
+    'definitions',
+    '$defs',
+    'dependentSchemas',
+    'dependencies',
+  ]) {
+    if (Object.hasOwn(schema, key))
+      schema[key] = mapValues(schema[key], schemaWithoutDocumentation);
+  }
+  for (const key of [
+    'items',
+    'prefixItems',
+    'additionalItems',
+    'additionalProperties',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'propertyNames',
+    'contains',
+    'allOf',
+    'anyOf',
+    'oneOf',
+    'not',
+    'if',
+    'then',
+    'else',
+    '$reference',
+  ]) {
+    if (Object.hasOwn(schema, key))
+      schema[key] = schemaWithoutDocumentation(schema[key]);
+  }
+  return schema;
+}
+
+function withoutDocumentation(value: unknown): Mapping {
+  return omit(mapping(value), descriptive);
+}
+
+function serverWithoutDocumentation(value: unknown): Mapping {
+  const server = withoutDocumentation(value);
+  if (Object.hasOwn(server, 'variables'))
+    server.variables = mapValues(server.variables, withoutDocumentation);
+  return server;
+}
+
+function messageWithoutDocumentation(value: unknown): Mapping {
+  const message = omit(mapping(value), descriptive);
+  if (
+    Object.hasOwn(message, 'payload') &&
+    !Object.hasOwn(message, 'schemaFormat')
+  )
+    message.payload = schemaWithoutDocumentation(message.payload);
+  if (Object.hasOwn(message, 'headers'))
+    message.headers = schemaWithoutDocumentation(message.headers);
+  return message;
+}
+
+function channelWithoutDocumentation(value: unknown): Mapping {
+  const channel = withoutDocumentation(value);
+  if (Object.hasOwn(channel, 'parameters'))
+    channel.parameters = mapValues(channel.parameters, withoutDocumentation);
+  if (Object.hasOwn(channel, 'messages'))
+    channel.messages = mapValues(channel.messages, messageWithoutDocumentation);
+  if (Array.isArray(channel.servers))
+    channel.servers = channel.servers.map(serverWithoutDocumentation);
+  return channel;
+}
+
+function remainingDocument(document: Document): Mapping {
+  const rest = mapping(
+    document.resolve(
+      omit(document.value, ['channels', 'operations', 'components', 'info']),
+    ),
+  );
+  if (Object.hasOwn(rest, 'servers'))
+    rest.servers = mapValues(rest.servers, serverWithoutDocumentation);
+  return rest;
+}
+
 function compareMessages(
   diff: Comparison,
   a: Map<string, Mapping[]>,
@@ -299,7 +418,12 @@ function compareMessages(
       continue;
     }
     if (old.length !== 1 || current.length !== 1) {
-      if (!isDeepStrictEqual(old, current))
+      if (
+        !isDeepStrictEqual(
+          old.map(messageWithoutDocumentation),
+          current.map(messageWithoutDocumentation),
+        )
+      )
         diff.review(
           'message-identity-ambiguous',
           location,
@@ -307,16 +431,18 @@ function compareMessages(
         );
       continue;
     }
+    const oldMessage = messageWithoutDocumentation(old[0]);
+    const currentMessage = messageWithoutDocumentation(current[0]);
     if (direction) {
       diff.schema(
-        old[0].payload,
-        current[0].payload,
+        oldMessage.payload,
+        currentMessage.payload,
         pointer(location, 'payload'),
         direction,
       );
     } else if (
       !coveredMessages?.has(name) &&
-      !isDeepStrictEqual(old[0].payload, current[0].payload)
+      !isDeepStrictEqual(oldMessage.payload, currentMessage.payload)
     ) {
       diff.review(
         'operation-direction-unknown',
@@ -324,11 +450,7 @@ function compareMessages(
         'No matched operation establishes compatibility direction for this changed payload.',
       );
     }
-    diff.residual(old[0], current[0], location, [
-      'name',
-      'payload',
-      ...descriptive,
-    ]);
+    diff.residual(oldMessage, currentMessage, location, ['name', 'payload']);
   }
 }
 
@@ -349,6 +471,27 @@ function operationMessages(operation: Mapping) {
   return selected;
 }
 
+function operationChannelIdentity(
+  document: Document,
+  operationName: string,
+  operation: Mapping,
+): string | undefined {
+  const channel = mapping(operation.channel);
+  if (typeof channel.address === 'string') return channel.address;
+
+  const reference = mapping(document.operation(operationName).channel).$ref;
+  if (typeof reference !== 'string' || !reference.startsWith('#/')) return;
+  const tokens = referenceTokens(reference);
+  if (
+    tokens.length === 2 &&
+    tokens[0] === 'channels' &&
+    Object.hasOwn(mapping(document.value.channels), tokens[1])
+  ) {
+    return address(tokens[1], channel);
+  }
+  return undefined;
+}
+
 export function compareBundles(before: string, after: string): Finding[] {
   const oldDocument = new Document(before, 'historical bundle');
   const newDocument = new Document(after, 'current bundle');
@@ -365,10 +508,11 @@ export function compareBundles(before: string, after: string): Finding[] {
     if (!Object.hasOwn(newOperations, name)) continue;
     const previous = mapping(old);
     const current = mapping(newOperations[name]);
-    const route = mapping(previous.channel).address;
+    const route = operationChannelIdentity(oldDocument, name, previous);
     if (
-      typeof route !== 'string' ||
-      route !== mapping(current.channel).address ||
+      route === undefined ||
+      route !== operationChannelIdentity(newDocument, name, current) ||
+      previous.action !== current.action ||
       (previous.action !== 'send' && previous.action !== 'receive')
     )
       continue;
@@ -392,7 +536,12 @@ export function compareBundles(before: string, after: string): Finding[] {
       continue;
     }
     if (old.length !== 1 || current.length !== 1) {
-      if (!isDeepStrictEqual(old, current))
+      if (
+        !isDeepStrictEqual(
+          old.map(channelWithoutDocumentation),
+          current.map(channelWithoutDocumentation),
+        )
+      )
         diff.review(
           'channel-identity-ambiguous',
           path,
@@ -408,11 +557,12 @@ export function compareBundles(before: string, after: string): Finding[] {
       undefined,
       covered.get(name),
     );
-    diff.residual(old[0], current[0], path, [
-      'address',
-      'messages',
-      ...descriptive,
-    ]);
+    diff.residual(
+      channelWithoutDocumentation(old[0]),
+      channelWithoutDocumentation(current[0]),
+      path,
+      ['address', 'messages'],
+    );
   }
   for (const [name, old] of Object.entries(oldOperations)) {
     const path = pointer('/operations', name);
@@ -448,11 +598,22 @@ export function compareBundles(before: string, after: string): Finding[] {
         channelPath,
         'This operation points to a new address.',
       );
-    diff.residual(previousChannel, currentChannel, channelPath, [
-      'address',
-      'messages',
-      ...descriptive,
-    ]);
+    else if (
+      typeof previousChannel.address !== 'string' &&
+      operationChannelIdentity(oldDocument, name, previous) !==
+        operationChannelIdentity(newDocument, name, current)
+    )
+      diff.review(
+        'operation-channel-identity-changed',
+        channelPath,
+        'The operation now refers to a different channel without an explicit address.',
+      );
+    diff.residual(
+      channelWithoutDocumentation(previousChannel),
+      channelWithoutDocumentation(currentChannel),
+      channelPath,
+      ['address', 'messages'],
+    );
     if (previous.action !== current.action)
       diff.breaking(
         'operation-direction-changed',
@@ -500,26 +661,8 @@ export function compareBundles(before: string, after: string): Finding[] {
   }
   diff.residual(a('info'), b('info'), '/info', ['version', ...descriptive]);
   diff.residual(
-    mapping(
-      oldDocument.resolve(
-        omit(oldDocument.value, [
-          'channels',
-          'operations',
-          'components',
-          'info',
-        ]),
-      ),
-    ),
-    mapping(
-      newDocument.resolve(
-        omit(newDocument.value, [
-          'channels',
-          'operations',
-          'components',
-          'info',
-        ]),
-      ),
-    ),
+    remainingDocument(oldDocument),
+    remainingDocument(newDocument),
     '',
     descriptive,
   );

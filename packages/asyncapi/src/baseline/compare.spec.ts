@@ -156,6 +156,113 @@ it('accepts description edits, a new independent channel and optional fields in 
   expect(compare(before, after)).toEqual([]);
 });
 
+it('accepts revised documentation on a server referenced by a channel', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    servers: {
+      east: { host: 'east.example.com:9092', protocol: 'kafka' },
+    },
+  };
+  Object.assign(baseline.channels.orders, {
+    servers: [{ $ref: '#/servers/east' }],
+  });
+  const current = structuredClone(baseline);
+  Object.assign(current.servers.east, { description: 'East coast broker' });
+  expect(compare(baseline, current)).toEqual([]);
+});
+
+it('accepts parameter and server variable documentation while checking their values', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    servers: {
+      east: {
+        host: '{description}.example.com:9092',
+        protocol: 'kafka',
+        variables: {
+          description: { default: 'east', description: 'Original' },
+        },
+      },
+    },
+    channels: {
+      orders: {
+        ...before.channels.orders,
+        address: 'orders/{description}',
+        parameters: {
+          description: { default: 'orders', description: 'Original' },
+        },
+        servers: [{ $ref: '#/servers/east' }],
+      },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.servers.east.variables.description.description =
+    'Revised variable documentation';
+  current.channels.orders.parameters.description.description =
+    'Revised parameter documentation';
+  expect(compare(baseline, current)).toEqual([]);
+
+  current.servers.east.variables.description.default = 'west';
+  current.channels.orders.parameters.description.default = 'returns';
+  expect(compare(baseline, current)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        location: '/servers',
+        severity: 'review-required',
+      }),
+      expect.objectContaining({
+        location: '/channels/orders~1{description}/parameters',
+        severity: 'review-required',
+      }),
+    ]),
+  );
+});
+
+it('accepts nested schema documentation changes on an unselected message', () => {
+  const baseline = source('send');
+  const cancelled = {
+    name: 'OrderCancelled',
+    payload: {
+      type: 'object',
+      properties: { description: { type: 'string', description: 'Old docs' } },
+    },
+  };
+  Object.assign(baseline.channels.orders.messages, { cancelled });
+  const current = structuredClone(baseline);
+  const edited = structuredClone(cancelled);
+  edited.payload.properties.description.description = 'New docs';
+  Object.assign(current.channels.orders.messages, { cancelled: edited });
+  expect(compare(baseline, current)).toEqual([]);
+
+  edited.payload.properties.description.type = 'integer';
+  expect(compare(baseline, current)).toContainEqual(
+    expect.objectContaining({ severity: 'review-required' }),
+  );
+});
+
+it('accepts documentation edits when two channels already share an address', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    channels: {
+      orders: { ...before.channels.orders, description: 'Original' },
+      standby: { ...before.channels.orders, description: 'Standby' },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.channels.orders.description = 'New channel documentation';
+  Object.assign(payload(current), { description: 'New payload documentation' });
+  expect(compare(baseline, current)).toEqual([]);
+
+  Object.assign(current.channels.orders, {
+    bindings: { kafka: { partitions: 2 } },
+  });
+  expect(compare(baseline, current)).toContainEqual(
+    expect.objectContaining({ ruleId: 'channel-identity-ambiguous' }),
+  );
+});
+
 it.each(['orders', 'alias'])(
   'requires review of another operation publishing on an existing address via %s',
   (channel) => {
@@ -221,6 +328,56 @@ it.each([undefined, null])(
     );
   },
 );
+
+it.each([undefined, null])(
+  'accepts a new optional field when the send still points to the same addressless channel (%s)',
+  (address) => {
+    const baseline = source('send');
+    Object.assign(baseline.channels.orders, { address });
+    const current = structuredClone(baseline);
+    Object.assign(payload(current).properties, { comment: { type: 'string' } });
+
+    expect(compare(baseline, current)).toEqual([]);
+  },
+);
+
+it('accepts an optional field on an addressless channel when the operation is a local reference', () => {
+  const before = source('send');
+  Object.assign(before.channels.orders, { address: null });
+  const baseline = {
+    ...before,
+    components: { operations: { publisher: before.operations.handle } },
+    operations: { handle: { $ref: '#/components/operations/publisher' } },
+  };
+  const current = structuredClone(baseline);
+  Object.assign(current.channels.orders.messages.created.payload.properties, {
+    comment: { type: 'string' },
+  });
+
+  expect(compare(baseline, current)).toEqual([]);
+});
+
+it('requires review when an existing send switches between different addressless channels with identical messages', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    channels: {
+      orders: { ...before.channels.orders, address: null },
+      standby: { ...before.channels.orders, address: null },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.operations.handle.channel.$ref = '#/channels/standby';
+  current.operations.handle.messages[0].$ref =
+    '#/channels/standby/messages/created';
+
+  expect(compare(baseline, current)).toContainEqual(
+    expect.objectContaining({
+      severity: 'review-required',
+      location: '/operations/handle/channel',
+    }),
+  );
+});
 
 it.each(['orders', undefined, null])(
   'requires review when an operation switches servers with channel address %s',
@@ -354,6 +511,38 @@ it.each(['oneOf', 'if', 'format', 'additionalProperties'])(
         severity: 'review-required',
         location: expect.stringMatching(new RegExp('/' + keyword + '$')),
       }),
+    );
+  },
+);
+
+it.each([
+  [
+    'enum',
+    [{ description: 'application value' }],
+    [{ description: 'new value' }],
+    'payload-enum-incompatible',
+  ],
+  [
+    'default',
+    { description: 'application value' },
+    { description: 'new value' },
+    'unsupported-change',
+  ],
+  [
+    'x-application',
+    { description: 'application value' },
+    { description: 'new value' },
+    'unsupported-change',
+  ],
+])(
+  'retains changes to data containing a description in %s',
+  (field, initial, revised, ruleId) => {
+    const baseline = source('send');
+    Object.assign(payload(baseline), { [String(field)]: initial });
+    const current = structuredClone(baseline);
+    Object.assign(payload(current), { [String(field)]: revised });
+    expect(compare(baseline, current)).toContainEqual(
+      expect.objectContaining({ ruleId }),
     );
   },
 );
