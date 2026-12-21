@@ -61,6 +61,7 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
   });
   const run = (program: string, args: string[], cwd = workspace) =>
     execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
+  let testError: unknown;
   try {
     const dependencies: Record<string, string> = { nx: nxVersion };
     for (const plugin of plugins) {
@@ -285,8 +286,23 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
     await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
       /overlaps.*inventory/,
     );
+  } catch (error) {
+    testError = error;
+    throw error;
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    // Windows can briefly retain handles after the nested Nx processes exit.
+    await rm(workspace, {
+      recursive: true,
+      force: true,
+      maxRetries: 8,
+      retryDelay: 200,
+    }).catch((cleanupError) => {
+      if (testError === undefined) throw cleanupError;
+      throw new AggregateError(
+        [testError, cleanupError],
+        'Both the installed contract test and workspace cleanup failed',
+      );
+    });
   }
 }, 240_000);
 
