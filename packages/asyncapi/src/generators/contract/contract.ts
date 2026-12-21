@@ -2,13 +2,22 @@ import {
   addProjectConfiguration,
   getProjects,
   readNxJson,
+  readJson,
   type Tree,
 } from '@nx/devkit';
 import { posix } from 'node:path';
-import { readAsyncApiPluginOptions, asyncapiPlugin } from '../../config/plugin';
+import {
+  readAsyncApiPluginOptions,
+  asyncapiPlugin,
+  matchesPluginManifest,
+  parseAsyncApiPluginOptions,
+} from '../../config/plugin';
 import { preflightContractDefaults } from '../../config/target-defaults';
 import { resolveAsyncApiBundle } from '../../devkit/contract';
-import { contractTargets } from '../../config/contract-targets';
+import {
+  assertContractTargetAvailable,
+  contractTargets,
+} from '../../config/contract-targets';
 import { validateProjectWrites } from '../prospective-graph';
 import { preflightBundle } from '../output-preflight';
 import { stringify } from 'yaml';
@@ -153,15 +162,40 @@ export default async function contract(tree: Tree, options: ContractOptions) {
   }
 
   const nx = readNxJson(tree) ?? {};
-  const plugin = nx.plugins?.some(
+  const registration = nx.plugins?.find(
     (plugin) =>
       (typeof plugin === 'string' ? plugin : plugin.plugin) === asyncapiPlugin,
-  )
-    ? readAsyncApiPluginOptions(nx)
-    : undefined;
+  );
+  const plugin = registration ? readAsyncApiPluginOptions(nx) : undefined;
+  if (!registration || matchesPluginManifest(projectFile, registration)) {
+    const contractOptions = plugin ?? parseAsyncApiPluginOptions();
+    const packageFile = posix.join(root, 'package.json');
+    const manifest =
+      (!registration || matchesPluginManifest(packageFile, registration)) &&
+      tree.exists(packageFile)
+        ? readPackageManifest(tree, packageFile)
+        : undefined;
+    if (manifest?.nx?.metadata?.asyncapi !== undefined) {
+      throw new Error(
+        `${packageFile} already declares metadata.asyncapi. Use asyncapi:adopt for existing sources.`,
+      );
+    }
+    for (const [target, kind] of contractTargets(contractOptions)) {
+      assertContractTargetAvailable(
+        projectFile,
+        target,
+        kind,
+        undefined,
+        manifest,
+      );
+    }
+    if (plugin)
+      preflightContractDefaults(nx, { name, root, tags }, plugin, [
+        manifest?.nx?.targets,
+      ]);
+  }
   if (!plugin) resolveAsyncApiBundle(name);
   await preflightBundle(tree, projects, name, root, plugin, files.keys());
-  if (plugin) preflightContractDefaults(nx, { name, root, tags }, plugin);
 
   await validateProjectWrites(
     tree,
@@ -184,4 +218,11 @@ export default async function contract(tree: Tree, options: ContractOptions) {
       for (const [path, content] of files) candidate.write(path, content);
     },
   );
+}
+
+function readPackageManifest(tree: Tree, file: string) {
+  checkLocation(tree, file);
+  return readJson<
+    NonNullable<Parameters<typeof assertContractTargetAvailable>[4]>
+  >(tree, file);
 }

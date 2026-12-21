@@ -10,7 +10,11 @@ import {
   writeJson,
   type Tree,
 } from '@nx/devkit';
-import { readAsyncApiPluginOptions } from '../../config/plugin';
+import {
+  matchesPluginManifest,
+  readAsyncApiPluginOptions,
+} from '../../config/plugin';
+import { preflightGovernanceDefaults } from '../../config/target-defaults';
 import { validateProjectWrites } from '../prospective-graph';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { asyncapiPlugin } from '../../devkit';
@@ -61,11 +65,29 @@ export default async function initGenerator(
         ...nx,
         plugins: [...plugins, { plugin: asyncapiPlugin }],
       };
+  const governanceTags = ['scope:shared', 'role:production'];
+  if (createGovernance) {
+    const registration = updated.plugins?.find(
+      (plugin) =>
+        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
+        asyncapiPlugin,
+    );
+    const file = governance + '/project.json';
+    if (registration && !matchesPluginManifest(file, registration))
+      throw new Error(
+        `Cannot create ${governance} without its deletion check. Update the AsyncAPI plugin scope to include ${file}.`,
+      );
+    preflightGovernanceDefaults(
+      updated,
+      { name: governance, root: governance, tags: governanceTags },
+      readAsyncApiPluginOptions(updated).checkDeletionsTargetName,
+    );
+  }
   const configure = (candidate: Tree) => {
     if (createGovernance) {
       addProjectConfiguration(candidate, governance, {
         root: governance,
-        tags: ['scope:shared', 'role:production'],
+        tags: governanceTags,
         metadata: { asyncapiGovernance: true },
       });
     }

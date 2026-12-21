@@ -4,6 +4,7 @@ import {
 } from '../config/cache-inputs';
 import {
   assertContractTargetShape,
+  assertGovernanceTarget,
   contractTargets,
 } from '../config/contract-targets';
 import {
@@ -47,14 +48,12 @@ export const createDependencies: CreateDependencies = (
   const foreignOutputs = foreignContractOutputs(Object.entries(projects));
   for (const [name, project] of Object.entries(projects)) {
     const governance = project.targets?.[options.checkDeletionsTargetName];
-    if (
-      governance?.executor === asyncapiPlugin + ':check-deletions' &&
-      (governance.cache !== false || governance.continuous)
-    ) {
-      throw new Error(
-        `${name} governance must remain uncached and run to completion.`,
+    if (governance?.executor === asyncapiPlugin + ':check-deletions')
+      assertGovernanceTarget(
+        name,
+        options.checkDeletionsTargetName,
+        governance,
       );
-    }
     const metadata = project.metadata?.asyncapi;
     if (
       metadata === undefined ||

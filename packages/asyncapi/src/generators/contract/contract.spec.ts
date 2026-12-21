@@ -149,3 +149,18 @@ it('rejects creating a native contract alongside an orphan codegen manifest', as
   );
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('rejects creating a contract where an unmanaged package script claims its lint target', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/asyncapi'] });
+  writeJson(tree, 'legacy/events/package.json', {
+    name: 'events',
+    scripts: { lint: 'echo existing' },
+  });
+  const before = tree.listChanges();
+
+  await expect(
+    contract(tree, { name: 'events', directory: 'legacy/events' }),
+  ).rejects.toThrow(/lint.*collides with a package script/);
+  expect(tree.listChanges()).toEqual(before);
+});

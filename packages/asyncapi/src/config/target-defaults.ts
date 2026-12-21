@@ -6,7 +6,11 @@ import type {
 import { minimatch } from 'minimatch';
 import { assertInputExtension } from './cache-inputs';
 import { asyncapiPlugin, type ResolvedAsyncApiPluginOptions } from './plugin';
-import { assertContractTargetShape, contractTargets } from './contract-targets';
+import {
+  assertContractTargetShape,
+  assertGovernanceTarget,
+  contractTargets,
+} from './contract-targets';
 import { resolveAsyncApiBundle } from '../devkit/contract';
 import {
   assertDriftTarget,
@@ -261,4 +265,24 @@ export function preflightGeneratedDefaults(
       checkGeneratedTargetName,
       codegen,
     );
+}
+
+export function preflightGovernanceDefaults(
+  nx: NxJsonConfiguration,
+  project: ProjectIdentity & { name: string },
+  target: string,
+) {
+  const executor = asyncapiPlugin + ':check-deletions';
+  const configuration = asyncApiTargetDefaults(
+    nx,
+    project,
+    target,
+    'check-deletions',
+  )
+    .filter(
+      (entry) =>
+        !entry.command && (!entry.executor || entry.executor === executor),
+    )
+    .reduce<TargetConfiguration>(overlayTarget, { executor, cache: false });
+  assertGovernanceTarget(project.name, target, configuration);
 }

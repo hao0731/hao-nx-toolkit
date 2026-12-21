@@ -289,7 +289,8 @@ it.each(['registry', 'tarball'] as const)(
 it(
   'validates AsyncAPI target defaults and project ownership with a tarball install',
   () =>
-    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      await verifySinglePluginPreflight(workspace, nx, run);
       await nx(governanceArgs);
       await verifyTargetDefaultsBeforeAdoption(workspace, nx, pluginName);
       await verifyBundlePathPreflight(workspace, nx, pluginName);
@@ -301,6 +302,107 @@ it(
     }),
   300_000,
 );
+
+async function verifySinglePluginPreflight(
+  workspace: string,
+  nx: InstalledWorkspace['nx'],
+  run: InstalledWorkspace['run'],
+) {
+  const config = join(workspace, 'nx.json');
+  const initial = await readFile(config, 'utf8');
+  const root = 'legacy/scripted';
+  const packageFile = join(workspace, root, 'package.json');
+  const contract = [
+    'generate',
+    pluginName + ':contract',
+    '--name=scripted',
+    '--directory=' + root,
+    '--no-interactive',
+  ];
+  await run('git', ['init', '-q']);
+  await run('git', ['add', 'nx.json']);
+  const index = async () => (await run('git', ['ls-files', '--stage'])).stdout;
+  const show = async () =>
+    JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+  const assertRejected = async (args: string[], error: RegExp) => {
+    const graph = await show();
+    const before = await snapshot(workspace);
+    const beforeIndex = await index();
+    await expect(nx(args)).rejects.toThrow(error);
+    expect(await snapshot(workspace)).toBe(before);
+    expect(await show()).toEqual(graph);
+    expect(await index()).toBe(beforeIndex);
+  };
+
+  await mkdir(join(workspace, root), { recursive: true });
+  try {
+    const manifest = JSON.stringify({
+      name: 'scripted',
+      scripts: { lint: 'echo existing' },
+    });
+    await writeFile(packageFile, manifest);
+    await assertRejected(contract, /lint.*collides with a package script/);
+    await writeFile(
+      config,
+      JSON.stringify({
+        ...JSON.parse(initial),
+        plugins: [
+          { plugin: pluginName, options: { lintTargetName: 'event-lint' } },
+        ],
+      }),
+    );
+    await nx(contract);
+    expect(await readFile(packageFile, 'utf8')).toBe(manifest);
+    const { stdout } = await nx(['show', 'project', 'scripted', '--json']);
+    expect(JSON.parse(stdout).targets['event-lint'].executor).toBe(
+      pluginName + ':lint',
+    );
+  } finally {
+    await rm(join(workspace, 'legacy'), { recursive: true, force: true });
+    await writeFile(config, initial);
+  }
+
+  try {
+    for (const registered of [true, false]) {
+      await writeFile(
+        config,
+        JSON.stringify({
+          ...JSON.parse(initial),
+          plugins: registered ? [pluginName] : [],
+          targetDefaults: { 'check-deletions': { cache: true } },
+        }),
+      );
+      await assertRejected(governanceArgs, /check-deletions.*uncached/);
+    }
+    await writeFile(
+      config,
+      JSON.stringify({
+        ...JSON.parse(initial),
+        plugins: [
+          {
+            plugin: pluginName,
+            options: { checkDeletionsTargetName: 'audit' },
+          },
+        ],
+        targetDefaults: { audit: { continuous: true } },
+      }),
+    );
+    await assertRejected(governanceArgs, /audit.*run to completion/);
+    await writeFile(
+      config,
+      JSON.stringify({
+        ...JSON.parse(initial),
+        plugins: [{ plugin: pluginName, include: ['contracts/**'] }],
+      }),
+    );
+    await assertRejected(
+      governanceArgs,
+      /include asyncapi-governance\/project.json/,
+    );
+  } finally {
+    await writeFile(config, initial);
+  }
+}
 
 async function snapshot(workspace: string): Promise<string> {
   const digest = createHash('sha256');

@@ -53,3 +53,30 @@ describe('AsyncAPI init', () => {
     expect(readNxJson(tree)?.plugins).toEqual([existing, { plugin }]);
   });
 });
+
+it('rejects a filtered default that would cache the renamed governance task before writing', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  updateNxJson(tree, {
+    plugins: [{ plugin, options: { checkDeletionsTargetName: 'audit' } }],
+    targetDefaults: {
+      audit: [{ filter: { projects: ['tag:role:production'] }, cache: true }],
+    },
+  });
+  const before = tree.listChanges();
+
+  await expect(
+    init(tree, { governance: true, skipInstall: true, skipFormat: true }),
+  ).rejects.toThrow(/audit.*uncached/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it('rejects governance outside the plugin scope before writing', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  updateNxJson(tree, { plugins: [{ plugin, include: ['contracts/**'] }] });
+  const before = tree.listChanges();
+
+  await expect(
+    init(tree, { governance: true, skipInstall: true, skipFormat: true }),
+  ).rejects.toThrow(/include asyncapi-governance\/project.json/);
+  expect(tree.listChanges()).toEqual(before);
+});

@@ -1,5 +1,5 @@
 import { assertInputExtension } from './cache-inputs';
-import type { ProjectConfiguration } from '@nx/devkit';
+import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import { asyncapiPlugin, type ResolvedAsyncApiPluginOptions } from './plugin';
 
 export function contractTargets(options: ResolvedAsyncApiPluginOptions) {
@@ -133,4 +133,15 @@ export function assertContractTargetShape(
       `${name}:${bundleTargetName} must retain the exact inferred AsyncAPI bundle file. Set bundleDirectory in nx.json to change its location.`,
     );
   }
+}
+
+export function assertGovernanceTarget(
+  name: string,
+  target: string,
+  config: TargetConfiguration,
+) {
+  if (config.cache !== false || config.continuous)
+    throw new Error(
+      `${name}:${target} governance must remain uncached and run to completion.`,
+    );
 }
