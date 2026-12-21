@@ -55,6 +55,11 @@ export async function preflightBundle(
   const peers = graph
     ? new Map(Object.values(graph.nodes).map(({ name, data }) => [name, data]))
     : projects;
+  if (sources && tree.exists(posix.join(root, codegenManifest))) {
+    throw new Error(
+      `Directory "${root}" already contains an AsyncAPI codegen manifest. Use separate projects for contracts and generated outputs.`,
+    );
+  }
   const ownInputs = Array.from(sources ?? []);
   const inputs = [...ownInputs];
   const roots = [root];
@@ -72,6 +77,11 @@ export async function preflightBundle(
       throw new Error(
         `Directory "${root}" already contains project "${peer}".`,
       );
+    if (!sources && project.root !== '.' && overlaps(root, project.root)) {
+      throw new Error(
+        `AsyncAPI project root "${root}" overlaps project "${peer}" at "${project.root}".`,
+      );
+    }
     roots.push(project.root);
     const manifest = posix.join(project.root, codegenManifest);
     if (

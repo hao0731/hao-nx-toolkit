@@ -29,6 +29,7 @@ import {
 import { discoverContractFiles } from '../../config/files';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { validateAdoption } from './preflight';
+import { validateProspectiveAdoption } from './prospective-graph';
 
 export interface AdoptOptions {
   name?: string;
@@ -202,14 +203,28 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
 
   const metadata = { ...config.metadata, asyncapi: settings };
   if (isDeepStrictEqual(config.metadata, metadata)) return;
-  if (newProject) {
-    addProjectConfiguration(tree, name, {
-      root,
-      ...(!existing ? { projectType: 'library', tags } : {}),
-      metadata,
-    });
-  } else {
-    const next = { ...config, metadata };
-    writeJson(tree, file, usePackage ? { ...manifest, nx: next } : next);
+  const next = { ...config, metadata };
+  const created = {
+    root,
+    ...(!existing ? { projectType: 'library' as const, tags } : {}),
+    metadata,
+  };
+  const manifestContents = newProject
+    ? { ...created, name }
+    : usePackage
+      ? { ...manifest, nx: next }
+      : next;
+  if (
+    graph &&
+    registered &&
+    nx.plugins?.some(
+      (plugin) =>
+        (typeof plugin === 'string' ? plugin : plugin.plugin) !==
+        asyncapiPlugin,
+    )
+  ) {
+    await validateProspectiveAdoption(tree.root, file, manifestContents, name);
   }
+  if (newProject) addProjectConfiguration(tree, name, created);
+  else writeJson(tree, file, manifestContents);
 }

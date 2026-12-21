@@ -13,6 +13,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -1356,6 +1357,13 @@ async function verifyBundlePathPreflight(
           /already contains project "virtual-owner"/,
         ],
         [
+          'models',
+          'nested-owner',
+          'virtual-owner/child',
+          ['--contract=' + modelContract, '--language=go', '--package=events'],
+          /overlaps project "virtual-owner"/,
+        ],
+        [
           'adopt',
           'other-owner',
           'inferred-fixture',
@@ -1407,6 +1415,106 @@ async function verifyBundlePathPreflight(
         recursive: true,
         force: true,
       });
+    }
+    const registerPath = join(inferred, 'register.cjs');
+    const priorRegistration = await readFile(registerPath, 'utf8');
+    const governanceManifest = join(
+      workspace,
+      'asyncapi-governance',
+      'project.json',
+    );
+    const savedGovernance = await readFile(governanceManifest);
+    await rm(governanceManifest);
+    await rmdir(dirname(governanceManifest));
+    try {
+      await writeFile(
+        registerPath,
+        priorRegistration.replace(
+          "name: 'virtual-owner', root: 'virtual-owner'",
+          "name: 'asyncapi-governance', root: 'virtual-owner'",
+        ),
+      );
+      const beforeGovernance = await snapshot(workspace);
+      const governanceGraph = (await show()).stdout;
+      await expect(
+        nx([
+          'generate',
+          plugin + ':init',
+          '--governance',
+          '--skipInstall',
+          '--skipFormat',
+          '--no-interactive',
+        ]),
+      ).rejects.toThrow(/asyncapi-governance.*already in use/);
+      expect(await snapshot(workspace)).toBe(beforeGovernance);
+      expect(JSON.parse((await show()).stdout)).toEqual(
+        JSON.parse(governanceGraph),
+      );
+    } finally {
+      await writeFile(registerPath, priorRegistration);
+      await mkdir(dirname(governanceManifest), { recursive: true });
+      await writeFile(governanceManifest, savedGovernance);
+    }
+
+    const modelEntry = join(workspace, modelRoot, nativeEntry);
+    await writeFile(modelEntry, document);
+    const beforeMixedRole = await snapshot(workspace);
+    await expect(
+      nx([
+        'generate',
+        plugin + ':adopt',
+        '--project=' + modelRoot,
+        '--entry=' + nativeEntry,
+        '--no-interactive',
+      ]),
+    ).rejects.toThrow(/contains an AsyncAPI codegen manifest/);
+    expect(await snapshot(workspace)).toBe(beforeMixedRole);
+    expect(JSON.parse((await show()).stdout)).toContain(modelRoot);
+    await rm(modelEntry);
+
+    const priorNxJson = await readFile(nxJson, 'utf8');
+    const peer = './inferred-fixture/register.cjs';
+    const adoptInferred = () =>
+      nx([
+        'generate',
+        plugin + ':adopt',
+        '--project=inferred-fixture',
+        '--entry=' + nativeEntry,
+        '--no-interactive',
+      ]);
+    try {
+      await writeFile(
+        registerPath,
+        priorRegistration.replace(
+          'targets: { image:',
+          'targets: { bundle: { inputs: [] }, image:',
+        ),
+      );
+      await writeFile(
+        nxJson,
+        JSON.stringify({ ...config, plugins: [{ plugin }, peer] }),
+      );
+      const beforeUnsafeAdopt = await snapshot(workspace);
+      const unsafeGraph = await showOwner();
+      await expect(adoptInferred()).rejects.toThrow(
+        /prospective Nx project graph is invalid/,
+      );
+      expect(await snapshot(workspace)).toBe(beforeUnsafeAdopt);
+      expect(await showOwner()).toEqual(unsafeGraph);
+
+      await writeFile(
+        nxJson,
+        JSON.stringify({ ...config, plugins: [peer, { plugin }] }),
+      );
+      await adoptInferred();
+      expect(await showOwner()).toMatchObject({
+        metadata: { asyncapi: { entry: nativeEntry } },
+        targets: { bundle: { executor: plugin + ':bundle' } },
+      });
+    } finally {
+      await rm(join(inferred, 'project.json'), { force: true });
+      await writeFile(registerPath, priorRegistration);
+      await writeFile(nxJson, priorNxJson);
     }
     const activePlugins = await readFile(nxJson, 'utf8');
     await writeFile(

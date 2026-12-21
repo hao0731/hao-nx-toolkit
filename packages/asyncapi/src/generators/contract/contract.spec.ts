@@ -136,3 +136,16 @@ it.each([
     expect(tree.exists('legacy/events/project.json')).toBe(true);
   },
 );
+
+it('rejects creating a native contract alongside an orphan codegen manifest', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'contracts/asyncapi/events/asyncapi.codegen.json', {
+    contract: 'upstream',
+    mode: 'models',
+  });
+  const before = tree.listChanges();
+  await expect(contract(tree, { name: 'events' })).rejects.toThrow(
+    /manifest|in use/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

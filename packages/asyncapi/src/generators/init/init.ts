@@ -10,6 +10,8 @@ import {
   writeJson,
   type Tree,
 } from '@nx/devkit';
+import { readAsyncApiPluginOptions } from '../../config/plugin';
+import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { asyncapiPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
 import type { InitGeneratorSchema } from './schema';
@@ -41,7 +43,17 @@ export default async function initGenerator(
     if (!declared.length) pending[name] = version;
   }
 
-  const createGovernance = options.governance && needsGovernanceProject(tree);
+  const createGovernance =
+    options.governance && (await needsGovernanceProject(tree));
+  if (createGovernance) {
+    await preflightBundle(
+      tree,
+      getProjects(tree),
+      governance,
+      governance,
+      registered ? readAsyncApiPluginOptions(nx) : undefined,
+    );
+  }
   if (createGovernance) {
     addProjectConfiguration(tree, governance, {
       root: governance,
@@ -68,15 +80,24 @@ export default async function initGenerator(
 
 const governance = 'asyncapi-governance';
 
-function needsGovernanceProject(tree: Tree): boolean {
-  const existing = getProjects(tree).get(governance);
+async function needsGovernanceProject(tree: Tree): Promise<boolean> {
+  const graph = await effectiveWorkspaceGraph(tree);
+  const existing =
+    graph?.nodes[governance]?.data ?? getProjects(tree).get(governance);
   if (
     existing?.root === governance &&
     existing.metadata?.asyncapiGovernance === true
   ) {
     return false;
   }
-  if (existing || tree.exists(governance) || tree.children(governance).length) {
+  if (
+    existing ||
+    Object.values(graph?.nodes ?? {}).some(
+      ({ data }) => data.root === governance,
+    ) ||
+    tree.exists(governance) ||
+    tree.children(governance).length
+  ) {
     throw new Error(
       `Cannot create ${governance} because its name or directory is already in use. Rename the conflicting project or omit --governance.`,
     );
