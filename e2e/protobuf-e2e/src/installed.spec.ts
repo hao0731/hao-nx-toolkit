@@ -1815,6 +1815,103 @@ message Detail { string value = 1; }
           await writeFile(nxJson, beforeAdoptionDefaults);
         }
 
+        for (const directory of [
+          '.nx/protobuf-reserved-project',
+          'node_modules/protobuf-reserved-project',
+        ]) {
+          const before = await workspaceDigest(workspace);
+          await expect(
+            generate(
+              'codegen',
+              '--contract=status-api',
+              '--name=reserved-codegen',
+              '--directory=' + directory,
+              '--preset=go-grpc',
+            ),
+          ).rejects.toThrow(/outside reserved directories/);
+          await expect(
+            access(join(workspace, directory)),
+          ).rejects.toHaveProperty('code', 'ENOENT');
+          expect(await workspaceDigest(workspace)).toBe(before);
+        }
+
+        const pathGuardConfig = JSON.parse(beforeAdoptionDefaults);
+        pathGuardConfig.plugins.find(
+          (plugin: { plugin: string }) => plugin.plugin === packageName,
+        ).options.bundleDirectory = 'image ownership';
+        const inferencePlugin = './protobuf-path-peer.cjs';
+        pathGuardConfig.plugins.push(inferencePlugin);
+        await writeFile(
+          join(workspace, inferencePlugin),
+          `
+exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file) => {
+  const root = file.slice(0, file.lastIndexOf('/'));
+  return [file, { projects: { [root]: {
+    name: 'inferred-owner',
+    root,
+    targets: {
+      archive: {
+        executor: '@hao-nx-toolkit/asyncapi:bundle',
+        outputs: ['{workspaceRoot}/image ownership/foreign-output/schema.binpb'],
+      },
+    },
+  } } }];
+})];
+`,
+        );
+        await writeFile(nxJson, JSON.stringify(pathGuardConfig));
+        try {
+          const peerRoot = 'image ownership/path-guard';
+          await mkdir(join(workspace, peerRoot), { recursive: true });
+          await writeFile(
+            join(workspace, peerRoot, 'project.json'),
+            JSON.stringify({ name: 'output-owner' }),
+          );
+          const inferredRoot = join(
+            workspace,
+            'image ownership/inferred-guard',
+          );
+          await mkdir(inferredRoot, { recursive: true });
+          await writeFile(join(inferredRoot, 'protobuf-peer.fixture'), '');
+          const pendingRoot = join(workspace, 'pending-adopt');
+          await mkdir(pendingRoot);
+          await writeFile(join(pendingRoot, 'buf.yaml'), config);
+          const projectsBeforePaths = await listProjects();
+          expect(projectsBeforePaths).toContain('output-owner');
+          expect(projectsBeforePaths).toContain('inferred-owner');
+          const beforePaths = await workspaceDigest(workspace);
+          await expect(
+            generate('contract', '--name=path-guard'),
+          ).rejects.toThrow(/path-guard:proto-image.*overlaps project root/);
+          await expect(
+            generate('adopt', '--name=path-guard', '--directory=pending-adopt'),
+          ).rejects.toThrow(/path-guard:proto-image.*overlaps project root/);
+          await expect(
+            generate(
+              'codegen',
+              '--contract=status-api',
+              '--name=image-root',
+              '--directory=image ownership/status-api',
+              '--preset=go-grpc',
+            ),
+          ).rejects.toThrow(/status-api:proto-image.*overlaps project root/);
+          await expect(
+            generate('contract', '--name=inferred-guard'),
+          ).rejects.toThrow(
+            /inferred-guard:proto-image.*overlaps project root/,
+          );
+          await expect(
+            generate('contract', '--name=foreign-output'),
+          ).rejects.toThrow(
+            /foreign-output:proto-image.*overlaps.*inferred-owner:archive/,
+          );
+          expect(await workspaceDigest(workspace)).toBe(beforePaths);
+          expect(await listProjects()).toEqual(projectsBeforePaths);
+          expect((await git('ls-files', '-s')).stdout).toBe(indexBeforeHidden);
+        } finally {
+          await writeFile(nxJson, beforeAdoptionDefaults);
+        }
+
         const nativePackage = join(workspace, 'native-package');
         await mkdir(join(nativePackage, 'acme/v1'), { recursive: true });
         await writeFile(join(nativePackage, 'buf.yaml'), 'version: v2\n');

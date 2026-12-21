@@ -130,8 +130,11 @@ export default function doctor(tree: Tree): void {
       templateTools(tree, project.root).forEach((tool) => tools.add(tool));
       const manifest = posix.join(project.root, 'protobuf.codegen.json');
       const source = tree.read(manifest, 'utf8');
-      const config = readCodegenManifest(source ?? '', manifest);
-      const outputPath = posix.join(project.root, config.output);
+      const { outputPath } = readCodegenManifest(
+        source ?? '',
+        manifest,
+        project.root,
+      );
       for (const [otherName, other] of projects) {
         if (
           otherName !== name &&

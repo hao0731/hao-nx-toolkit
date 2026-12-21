@@ -136,3 +136,37 @@ it('rejects a continuous codegen default before writing', () => {
   ).toThrow(/stubs:codegen.*non-continuous/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it.each(['.nx/stubs', 'libs/node_modules/stubs'])(
+  'rejects resolved outputs in reserved directory %s before scaffolding',
+  (directory) => {
+    const tree = workspace();
+    const before = tree.listChanges();
+    expect(() =>
+      codegen(tree, {
+        name: 'stubs',
+        contract: 'status',
+        preset: 'go-grpc',
+        directory,
+      }),
+    ).toThrow(/outside reserved directories/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it('rejects a generated project root that would contain an existing image', () => {
+  const tree = workspace();
+  updateNxJson(tree, { plugins: ['@hao-nx-toolkit/protobuf'] });
+  const before = tree.listChanges();
+  expect(() =>
+    codegen(tree, {
+      name: 'stubs',
+      contract: 'status',
+      preset: 'go-grpc',
+      directory: 'dist/contracts/protobuf/status',
+    }),
+  ).toThrow(
+    /output .* overlaps project root "dist\/contracts\/protobuf\/status"/,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

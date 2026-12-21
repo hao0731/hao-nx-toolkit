@@ -1,7 +1,11 @@
 import { checkProjectName, relativePath } from '../generators/locations';
 
 export const codegenManifest = 'protobuf.codegen.json';
-export function readCodegenManifest(source: string, label: string) {
+export function readCodegenManifest(
+  source: string,
+  label: string,
+  root: string,
+) {
   const { contract, config, outputDirectory, generatedMode } =
     JSON.parse(source);
   checkProjectName(contract);
@@ -35,7 +39,25 @@ export function readCodegenManifest(source: string, label: string) {
   if (generatedMode !== 'committed' && generatedMode !== 'ephemeral') {
     throw new Error(`${label} generatedMode must be committed or ephemeral.`);
   }
-  return { contract: contract as string, template, output, generatedMode };
+  const outputPath = root + '/' + output;
+  if (
+    outputPath
+      .split('/')
+      .some((part) =>
+        ['.git', '.nx', 'node_modules'].includes(part.toLowerCase()),
+      )
+  ) {
+    throw new Error(
+      `${label} output "${outputPath}" must be outside reserved directories.`,
+    );
+  }
+  return {
+    contract: contract as string,
+    template,
+    output,
+    outputPath,
+    generatedMode,
+  };
 }
 
 export function overlaps(left: string, right: string): boolean {

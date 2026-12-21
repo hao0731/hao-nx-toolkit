@@ -15,10 +15,10 @@ import { findLocalGenerator } from './local-generators';
 export function loadCodegen(workspace: string, root: string) {
   const filename = posix.join(root, codegenManifest);
   const source = readFileSync(safePath(workspace, filename), 'utf8');
-  const settings = readCodegenManifest(source, filename);
+  const settings = readCodegenManifest(source, filename, root);
   const templatePath = safePath(workspace, posix.join(root, settings.template));
   const templateSource = readFileSync(templatePath, 'utf8');
-  const outputPath = posix.join(root, settings.output);
+  const { outputPath } = settings;
   const output = safePath(workspace, outputPath);
   const template = readLocalTemplate(
     templateSource,
@@ -32,7 +32,6 @@ export function loadCodegen(workspace: string, root: string) {
     template,
     cache: template.plugins.every(isPinnedGenerator),
     output,
-    outputPath,
   };
 }
 

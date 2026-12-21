@@ -1,4 +1,7 @@
 import type { ProjectConfiguration } from '@nx/devkit';
+import { overlaps } from '../config/codegen';
+import { escapeOutputPath } from '../config/nx-output';
+import { relativePath } from '../generators/locations';
 import {
   assertContractInputs,
   isCachedContractExecutor,
@@ -8,6 +11,70 @@ import { posix } from 'node:path';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import { safePath } from '../executors/contract';
 
+const foreignExecutors = new Set([
+  '@hao-nx-toolkit/asyncapi:bundle',
+  '@hao-nx-toolkit/asyncapi:codegen',
+  '@hao-nx-toolkit/openapi:bundle',
+  '@hao-nx-toolkit/openapi-go:codegen',
+]);
+
+function foreignOutputs(projects: Record<string, ProjectConfiguration>) {
+  const outputs: { path: string; owner: string; project: string }[] = [];
+  for (const [name, project] of Object.entries(projects)) {
+    for (const [target, config] of Object.entries(project.targets ?? {})) {
+      if (!config.executor || !foreignExecutors.has(config.executor)) continue;
+      for (const output of config.outputs ?? []) {
+        const match = /^\{(workspaceRoot|projectRoot)\}\/(.+)$/.exec(output);
+        if (!match) continue;
+        const [, base, pattern] = match;
+        const decoded = pattern
+          .replace(/^\.\//, '')
+          .replace(/\[([[\]{}()*?])\]/g, '$1')
+          .replace(/^\{!\}/, '!');
+        if (escapeOutputPath(decoded) !== pattern) continue;
+        outputs.push({
+          path: relativePath(
+            base === 'workspaceRoot' ? decoded : project.root + '/' + decoded,
+            `${name}:${target} output`,
+          ),
+          owner: `${name}:${target}`,
+          project: name,
+        });
+      }
+    }
+  }
+  return outputs;
+}
+
+function assertNoForeignOutputOverlap(
+  path: string,
+  label: string,
+  name: string,
+  outputs: ReturnType<typeof foreignOutputs>,
+) {
+  if (path === '.') return;
+  for (const output of outputs) {
+    if (output.project !== name && overlaps(path, output.path)) {
+      throw new Error(
+        `${label} "${path}" overlaps output "${output.path}" from "${output.owner}".`,
+      );
+    }
+  }
+}
+
+export function validateNewProjectRoot(
+  root: string,
+  name: string,
+  peers: Record<string, ProjectConfiguration>,
+) {
+  assertNoForeignOutputOverlap(
+    root,
+    'Protobuf project root',
+    name,
+    foreignOutputs(peers),
+  );
+}
+
 export function validateBundles(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
@@ -16,7 +83,19 @@ export function validateBundles(
     posix.normalize(root).replace(/\/$/, ''),
   );
   const images = new Map<string, string>();
+  const outputs = foreignOutputs(projects);
   for (const [name, project] of Object.entries(projects)) {
+    if (
+      project.metadata?.protobuf?.config === 'buf.yaml' ||
+      project.metadata?.protobufCodegen === true
+    ) {
+      assertNoForeignOutputOverlap(
+        project.root,
+        'Protobuf project root',
+        name,
+        outputs,
+      );
+    }
     for (const [target, config] of Object.entries(project.targets ?? {})) {
       if (
         config.executor === protobufPlugin + ':check-deletions' &&
@@ -65,6 +144,7 @@ export function validateBundles(
     }
     const path = bundleOutput(bundle, label);
     safePath(workspaceRoot, path);
+    assertNoForeignOutputOverlap(path, label + ' output', name, outputs);
     for (const root of roots) {
       if (
         root !== '.' &&

@@ -312,3 +312,37 @@ it('ignores valid and invalid codegen manifests outside plugin inference', () =>
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+it('rejects an authored codegen manifest whose resolved output is reserved', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-reserved-'));
+  const root = '.nx/stubs';
+  try {
+    mkdirSync(join(workspaceRoot, root), { recursive: true });
+    writeFileSync(
+      join(workspaceRoot, root, 'project.json'),
+      '{"name":"stubs"}',
+    );
+    writeFileSync(
+      join(workspaceRoot, root, 'protobuf.codegen.json'),
+      JSON.stringify({
+        contract: 'api',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'committed',
+      }),
+    );
+    writeFileSync(
+      join(workspaceRoot, root, 'buf.gen.yaml'),
+      'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+    );
+    await expect(async () =>
+      createNodesV2[1](
+        [root + '/project.json'],
+        {},
+        { workspaceRoot, nxJsonConfiguration: {} },
+      ),
+    ).rejects.toThrow(/outside reserved directories/);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});

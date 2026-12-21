@@ -1,4 +1,14 @@
-import { readNxJson, type ProjectConfiguration, type Tree } from '@nx/devkit';
+import {
+  getProjects,
+  readCachedProjectGraph,
+  readJson,
+  readNxJson,
+  type NxJsonConfiguration,
+  type ProjectConfiguration,
+  type Tree,
+  workspaceRoot,
+} from '@nx/devkit';
+import { realpathSync } from 'node:fs';
 import { inferredContractTargets } from '../../config/contract-targets';
 import {
   assertContractTargets,
@@ -8,7 +18,10 @@ import {
   scansManifest,
   type PackageProject,
 } from '../../config/plugin';
-import { validateBundles } from '../../graph/validate-bundles';
+import {
+  validateBundles,
+  validateNewProjectRoot,
+} from '../../graph/validate-bundles';
 import { matchingDefaults, mergeContractTarget } from './target-defaults';
 
 export function preflightContract(
@@ -22,38 +35,27 @@ export function preflightContract(
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
+  const peers = peerProjects(tree, nx, name);
+  validateNewProjectRoot(root, name, peers);
+  validateBundles(tree.root, { ...peers, [name]: { root } });
   for (const entry of entries.length ? entries : [protobufPlugin]) {
     if (!scansManifest(entry, source)) continue;
     const options = parseProtobufPluginOptions(
       typeof entry === 'string' ? undefined : entry.options,
     );
     assertContractTargets(project, manifest, options, source);
-    const targets = inferredContractTargets(root, name, options);
-    for (const [target, inferred] of Object.entries(targets)) {
-      const packageTarget = manifest.nx?.targets?.[target];
-      const projectTarget = project.targets?.[target];
-      const plugin =
-        packageTarget?.executor || projectTarget?.executor
-          ? undefined
-          : protobufPlugin;
-      const defaults = matchingDefaults(nx.targetDefaults ?? {}, target, {
-        name,
-        root,
-        tags: [
-          ...npmTags,
-          ...(manifest.nx?.tags ?? []),
-          ...(project.tags ?? []),
-        ],
-        plugin,
-        executor: inferred.executor,
-      });
-      for (const layer of [...defaults, packageTarget, projectTarget]) {
-        if (layer)
-          targets[target] = mergeContractTarget(targets[target], layer);
-      }
-    }
+    const targets = effectiveTargets(
+      nx,
+      root,
+      name,
+      options,
+      project,
+      manifest,
+      npmTags,
+    );
 
     validateBundles(tree.root, {
+      ...peers,
       [name]: {
         root,
         name,
@@ -62,4 +64,120 @@ export function preflightContract(
       },
     });
   }
+}
+
+export function assertCanAddProjectRoot(
+  tree: Tree,
+  root: string,
+  name: string,
+) {
+  const nx = readNxJson(tree) ?? {};
+  const peers = peerProjects(tree, nx, name);
+  validateNewProjectRoot(root, name, peers);
+  validateBundles(tree.root, { ...peers, [name]: { root } });
+}
+
+function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
+  const entries = registrations(nx);
+  const peers = cachedPeers(tree, name);
+  for (const [peer, { root }] of getProjects(tree)) {
+    if (peer === name) continue;
+    const cached = peers[peer];
+    const knownTargets = cached?.root === root ? cached.targets : undefined;
+    peers[peer] = { root, targets: knownTargets };
+    if (root === '.' || !entries.length) continue;
+    const projectFile = root + '/project.json';
+    const packageFile = root + '/package.json';
+    const manifest = tree.isFile(packageFile)
+      ? readJson<PackageProject>(tree, packageFile)
+      : {};
+    const project = tree.isFile(projectFile)
+      ? readJson<Partial<ProjectConfiguration>>(tree, projectFile)
+      : {};
+    const npmTags = tree.isFile(packageFile)
+      ? [
+          manifest.private ? 'npm:private' : 'npm:public',
+          ...(manifest.keywords ?? []).map((keyword) => 'npm:' + keyword),
+        ]
+      : [];
+    const authoredTargets = { ...manifest.nx?.targets, ...project.targets };
+    peers[peer].targets = { ...knownTargets, ...authoredTargets };
+    const targets: NonNullable<ProjectConfiguration['targets']> = {};
+    let contract = false;
+    for (const entry of entries) {
+      const scopedProject = scansManifest(entry, projectFile) ? project : {};
+      const scopedPackage = scansManifest(entry, packageFile) ? manifest : {};
+      const metadata =
+        scopedProject.metadata?.protobuf ??
+        scopedPackage.nx?.metadata?.protobuf;
+      if (metadata?.config !== 'buf.yaml') continue;
+      contract = true;
+      const options = parseProtobufPluginOptions(
+        typeof entry === 'string' ? undefined : entry.options,
+      );
+      Object.assign(
+        targets,
+        effectiveTargets(nx, root, peer, options, project, manifest, npmTags),
+      );
+    }
+    if (contract) {
+      peers[peer] = {
+        root,
+        metadata: { protobuf: { config: 'buf.yaml' }, protobufModule: '.' },
+        targets: { ...peers[peer].targets, ...targets },
+      };
+    }
+  }
+  return peers;
+}
+
+function cachedPeers(
+  tree: Tree,
+  name: string,
+): Record<string, ProjectConfiguration> {
+  // Nx builds the graph before invoking a CLI generator. A composed Tree has its
+  // own source of truth and may already change the graph on disk.
+  if (tree.listChanges().length || !tree.isFile('nx.json')) return {};
+  try {
+    if (realpathSync(tree.root) !== realpathSync(workspaceRoot)) return {};
+    return Object.fromEntries(
+      Object.entries(readCachedProjectGraph().nodes)
+        .filter(([peer]) => peer !== name)
+        .map(([peer, { data }]) => [peer, data]),
+    );
+  } catch {
+    // Standalone generator calls can run before Nx has built a graph.
+    return {};
+  }
+}
+
+function effectiveTargets(
+  nx: NxJsonConfiguration,
+  root: string,
+  name: string,
+  options: ReturnType<typeof parseProtobufPluginOptions>,
+  project: Partial<ProjectConfiguration>,
+  manifest: PackageProject,
+  npmTags: string[],
+) {
+  const targets = inferredContractTargets(root, name, options);
+  for (const [target, inferred] of Object.entries(targets)) {
+    const packageTarget = manifest.nx?.targets?.[target];
+    const projectTarget = project.targets?.[target];
+    const plugin =
+      packageTarget?.executor || projectTarget?.executor
+        ? undefined
+        : protobufPlugin;
+    const defaults = matchingDefaults(nx.targetDefaults ?? {}, target, {
+      name,
+      root,
+      tags: [...npmTags, ...(manifest.nx?.tags ?? []), ...(project.tags ?? [])],
+      plugin,
+      executor: inferred.executor,
+    });
+    for (const layer of [...defaults, packageTarget, projectTarget]) {
+      if (layer) targets[target] = mergeContractTarget(targets[target], layer);
+    }
+  }
+  return targets;
 }

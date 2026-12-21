@@ -24,6 +24,7 @@ import {
   mergeContractTarget,
 } from '../contract/target-defaults';
 import { protobufPlugin } from '../../devkit';
+import { assertCanAddProjectRoot } from '../contract/preflight';
 import connect, { planConnection } from '../connect/connect';
 import {
   checkLocation,
@@ -65,7 +66,11 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     generatedMode,
   };
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
-  readCodegenManifest(manifestText, 'protobuf.codegen.json');
+  const { outputPath } = readCodegenManifest(
+    manifestText,
+    'protobuf.codegen.json',
+    root,
+  );
   const templateText =
     preset === 'custom'
       ? readCustomTemplate(tree, options.template, outputDirectory)
@@ -99,7 +104,6 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
         }
       : {}),
   };
-  const outputPath = root + '/' + outputDirectory;
   const configPaths = [
     root + '/project.json',
     root + '/package.json',
@@ -139,6 +143,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       );
     }
   }
+  assertCanAddProjectRoot(tree, root, name);
   const cache = readLocalTemplate(
     templateText,
     'buf.gen.yaml',
