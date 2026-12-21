@@ -20,7 +20,7 @@ import { checkProjectName } from '../generators/locations';
 
 import { codegenManifest } from '../config/codegen';
 import { loadCodegen } from '../tools/codegen-identity';
-import { codegenRuntime } from './validate-generated';
+import { codegenRuntime, driftTarget } from './validate-generated';
 
 const plugin = '@hao-nx-toolkit/protobuf';
 
@@ -120,7 +120,12 @@ export const createNodesV2: CreateNodesV2 = [
               {
                 projects: {
                   [root]: {
-                    metadata: { protobufCodegen: true },
+                    metadata: {
+                      protobufCodegen: true,
+                      ...(settings.generatedMode === 'committed'
+                        ? { protobufDriftTarget: drift }
+                        : {}),
+                    },
                     targets: {
                       [target]: {
                         executor: plugin + ':codegen',
@@ -134,12 +139,10 @@ export const createNodesV2: CreateNodesV2 = [
                       },
                       ...(settings.generatedMode === 'committed'
                         ? {
-                            [drift]: {
-                              executor: plugin + ':check-generated',
-                              cache: false,
-                              outputs: [],
-                              dependsOn: prerequisites,
-                            },
+                            [drift]: driftTarget(
+                              settings.contract,
+                              options.bundleTargetName,
+                            ),
                           }
                         : {}),
                     },

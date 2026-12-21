@@ -94,7 +94,13 @@ export function mergeContractTarget<T extends TargetConfiguration>(
     layer[key] !== undefined &&
     (spread < 0 || keys.indexOf(key) > spread || base[key] === undefined);
   const merged = { ...base };
-  for (const key of ['cache', 'inputs', 'outputs', 'dependsOn'] as const) {
+  for (const key of [
+    'cache',
+    'continuous',
+    'inputs',
+    'outputs',
+    'dependsOn',
+  ] as const) {
     if (!overrides(key)) continue;
     Object.assign(merged, {
       [key]: Array.isArray(layer[key])

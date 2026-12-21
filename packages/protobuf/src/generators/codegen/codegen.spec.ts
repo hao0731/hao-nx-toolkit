@@ -1,4 +1,4 @@
-import { addProjectConfiguration } from '@nx/devkit';
+import { addProjectConfiguration, updateNxJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { parse } from 'yaml';
 import codegen from './codegen';
@@ -74,3 +74,30 @@ it.each([
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('rejects a cacheable drift default before scaffolding a committed project', () => {
+  const tree = workspace();
+  updateNxJson(tree, {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/protobuf',
+        options: { checkGeneratedTargetName: 'proto-drift' },
+      },
+    ],
+    targetDefaults: { 'proto-drift': { cache: true } },
+  });
+  const before = tree.listChanges();
+  expect(() =>
+    codegen(tree, { name: 'stubs', contract: 'status', preset: 'go-grpc' }),
+  ).toThrow(/stubs:proto-drift.*uncached/);
+  expect(tree.listChanges()).toEqual(before);
+  codegen(tree, {
+    name: 'stubs',
+    contract: 'status',
+    preset: 'go-grpc',
+    generatedMode: 'ephemeral',
+  });
+  expect(
+    tree.exists('libs/generated/protobuf/stubs/protobuf.codegen.json'),
+  ).toBe(true);
+});

@@ -1,4 +1,4 @@
-import type { ProjectConfiguration } from '@nx/devkit';
+import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import { posix } from 'node:path';
 import { overlaps } from '../config/codegen';
 import { escapeOutputPath } from '../config/nx-output';
@@ -7,6 +7,45 @@ import { loadCodegen } from '../tools/codegen-identity';
 
 const plugin = '@hao-nx-toolkit/protobuf';
 export const codegenExecutor = plugin + ':codegen';
+
+export function driftTarget(
+  contract: string,
+  bundle: string,
+): TargetConfiguration & { executor: string } {
+  return {
+    executor: plugin + ':check-generated',
+    cache: false,
+    outputs: [],
+    dependsOn: [{ projects: [contract], target: bundle, params: 'ignore' }],
+  };
+}
+
+export function assertDriftTarget(
+  label: string,
+  actual: TargetConfiguration | undefined,
+  contract: string,
+  bundle: string,
+) {
+  const [dependency] = actual?.dependsOn ?? [];
+  if (
+    actual?.executor !== plugin + ':check-generated' ||
+    actual.cache !== false ||
+    actual.continuous ||
+    actual.outputs?.length !== 0 ||
+    actual.dependsOn?.length !== 1 ||
+    typeof dependency !== 'object' ||
+    !Array.isArray(dependency.projects) ||
+    dependency.projects.length !== 1 ||
+    dependency.projects[0] !== contract ||
+    dependency.target !== bundle ||
+    dependency.params !== 'ignore' ||
+    dependency.dependencies
+  ) {
+    throw new Error(
+      `${label} must retain the Protobuf drift executor, remain uncached and non-continuous, declare no outputs, and depend directly on the contract bundle only.`,
+    );
+  }
+}
 
 export function codegenRuntime(root: string): string {
   const encoded = Buffer.from(root).toString('base64');
@@ -61,6 +100,15 @@ export function validateCodegenTarget(
   ) {
     throw new Error(
       `${name} must retain the inferred Protobuf codegen output, inputs and bundle dependency. Check target overrides and plugin registration.`,
+    );
+  }
+  if (settings.generatedMode === 'committed') {
+    const drift = project.metadata?.protobufDriftTarget as string | undefined;
+    assertDriftTarget(
+      `${name}:${drift ?? 'check-generated'}`,
+      drift ? project.targets?.[drift] : undefined,
+      settings.contract,
+      bundle,
     );
   }
   for (const [otherName, other] of Object.entries(projects)) {

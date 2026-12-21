@@ -8,7 +8,16 @@ import {
 import { stringify } from 'yaml';
 import { readLocalTemplate } from '../../config/template';
 import { readCodegenManifest } from '../../config/codegen';
-import { parseProtobufPluginOptions } from '../../config/plugin';
+import {
+  parseProtobufPluginOptions,
+  registrations,
+  scansManifest,
+} from '../../config/plugin';
+import { assertDriftTarget, driftTarget } from '../../graph/validate-generated';
+import {
+  matchingDefaults,
+  mergeContractTarget,
+} from '../contract/target-defaults';
 import { protobufPlugin } from '../../devkit';
 import connect, { planConnection } from '../connect/connect';
 import {
@@ -125,6 +134,9 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       );
     }
   }
+  if (generatedMode === 'committed') {
+    preflightDrift(tree, name, root, contract);
+  }
   const scaffold = () => {
     addProjectConfiguration(tree, name, { root, projectType: 'library' });
     for (const [path, data] of Object.entries(files)) tree.write(path, data);
@@ -144,6 +156,42 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     scaffold();
     apply();
   });
+}
+
+function preflightDrift(
+  tree: Tree,
+  name: string,
+  root: string,
+  contract: string,
+) {
+  const nx = readNxJson(tree) ?? {};
+  const entries = registrations(nx);
+  for (const entry of entries.length ? entries : [protobufPlugin]) {
+    if (!scansManifest(entry, root + '/project.json')) continue;
+    const { checkGeneratedTargetName, bundleTargetName } =
+      parseProtobufPluginOptions(
+        typeof entry === 'string' ? undefined : entry.options,
+      );
+    let target = driftTarget(contract, bundleTargetName);
+    const defaults = matchingDefaults(
+      nx.targetDefaults ?? {},
+      checkGeneratedTargetName,
+      {
+        name,
+        root,
+        tags: [],
+        plugin: protobufPlugin,
+        executor: target.executor,
+      },
+    );
+    for (const layer of defaults) target = mergeContractTarget(target, layer);
+    assertDriftTarget(
+      `${name}:${checkGeneratedTargetName}`,
+      target,
+      contract,
+      bundleTargetName,
+    );
+  }
 }
 
 function readCustomTemplate(

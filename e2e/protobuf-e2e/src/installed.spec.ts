@@ -273,6 +273,24 @@ it.each(['tarball', 'nx add'])(
           '--name=status-go',
           '--preset=go-grpc',
         ];
+        const beforeCodegenDefaults = await readFile(nxJson, 'utf8');
+        const unsafeCodegenDefaults = JSON.parse(beforeCodegenDefaults);
+        unsafeCodegenDefaults.targetDefaults = {
+          ...unsafeCodegenDefaults.targetDefaults,
+          '@hao-nx-toolkit/protobuf:check-generated': { cache: true },
+        };
+        await writeFile(nxJson, JSON.stringify(unsafeCodegenDefaults));
+        try {
+          const beforeRejectedCodegen = await workspaceDigest(workspace);
+          await expect(
+            generate('codegen', ...generatedProject),
+          ).rejects.toThrow(/status-go:check-generated.*uncached/);
+          expect(await workspaceDigest(workspace)).toBe(beforeRejectedCodegen);
+          const graph = await nx(['show', 'projects', '--json']);
+          expect(JSON.parse(graph.stdout)).not.toContain('status-go');
+        } finally {
+          await writeFile(nxJson, beforeCodegenDefaults);
+        }
         const beforeCodegen = await workspaceDigest(workspace);
         await generate('codegen', ...generatedProject, '--dry-run');
         expect(await workspaceDigest(workspace)).toBe(beforeCodegen);
@@ -969,6 +987,33 @@ message Detail { string value = 1; }
         );
         const dirtyOutput = await workspaceDigest(generatedOutput);
         const gitIndex = (await run('git', ['ls-files', '-s'])).stdout;
+        const beforeDriftDefaults = await readFile(nxJson, 'utf8');
+        const driftExecutor = '@hao-nx-toolkit/protobuf:check-generated';
+        const unsafeDriftDefaults = [
+          { cache: true, inputs: ['{projectRoot}/protobuf.codegen.json'] },
+          { outputs: ['{projectRoot}/generated'] },
+          { dependsOn: ['...', 'codegen'] },
+          { continuous: true },
+        ];
+        try {
+          for (const override of unsafeDriftDefaults) {
+            const config = JSON.parse(beforeDriftDefaults);
+            config.targetDefaults = {
+              ...config.targetDefaults,
+              [driftExecutor]: override,
+            };
+            await writeFile(nxJson, JSON.stringify(config));
+            await expect(drift()).rejects.toThrow(
+              /status-(?:go|custom):proto-drift must retain the Protobuf drift executor/,
+            );
+            expect(await workspaceDigest(generatedOutput)).toBe(dirtyOutput);
+            expect((await run('git', ['ls-files', '-s'])).stdout).toBe(
+              gitIndex,
+            );
+          }
+        } finally {
+          await writeFile(nxJson, beforeDriftDefaults);
+        }
         await expect(drift()).rejects.toThrow(/modified.*api[.]pb[.]go/i);
         expect(await workspaceDigest(generatedOutput)).toBe(dirtyOutput);
         expect((await run('git', ['ls-files', '-s'])).stdout).toBe(gitIndex);

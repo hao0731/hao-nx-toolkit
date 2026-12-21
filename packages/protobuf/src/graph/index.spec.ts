@@ -115,6 +115,12 @@ it('links the codegen manifest only to an explicitly adopted Protobuf contract',
         sourceFile: marker.file,
       },
     ]);
+    const drift = context.projects.stubs.targets?.['check-generated'];
+    if (!drift) throw new Error('Expected a committed drift target.');
+    drift.cache = true;
+    expect(() => createDependencies({}, context)).toThrow(
+      /stubs:check-generated.*uncached/,
+    );
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
