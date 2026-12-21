@@ -1,0 +1,99 @@
+{
+  "name": "@hao-nx-toolkit/protobuf",
+  "version": "0.3.1",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./devkit": {
+      "@org/source": "./src/devkit/index.ts",
+      "types": "./dist/devkit/index.d.ts",
+      "import": "./dist/devkit/index.js",
+      "default": "./dist/devkit/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!**/*.tsbuildinfo",
+    "executors.json",
+    "generators.json",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "nx": {
+    "name": "protobuf",
+    "targets": {
+      "build": {
+        "executor": "@nx/js:tsc",
+        "outputs": [
+          "{options.outputPath}"
+        ],
+        "options": {
+          "outputPath": "packages/protobuf/dist",
+          "main": "packages/protobuf/src/index.ts",
+          "tsConfig": "packages/protobuf/tsconfig.lib.json",
+          "rootDir": "packages/protobuf/src",
+          "generatePackageJson": false,
+          "assets": [
+            {
+              "input": "./packages/protobuf/src",
+              "glob": "**/!(*.ts)",
+              "output": "."
+            },
+            {
+              "input": "./packages/protobuf/src",
+              "glob": "**/*.d.ts",
+              "output": "."
+            }
+          ]
+        }
+      }
+    },
+    "tags": [
+      "scope:shared",
+      "role:production"
+    ]
+  },
+  "dependencies": {
+    "@nx/devkit": "24.0.0",
+    "minimatch": "10.2.5",
+    "tslib": "^2.3.0",
+    "yaml": "2.9.0"
+  },
+  "executors": "./executors.json",
+  "generators": "./generators.json",
+  "devDependencies": {
+    "nx": "24.0.0"
+  },
+  "peerDependencies": {
+    "nx": "^23.2.0 || ^24.0.0"
+  },
+  "description": "Protobuf contract management for Nx workspaces.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hao0731/hao-nx-toolkit.git",
+    "directory": "packages/protobuf"
+  },
+  "homepage": "https://github.com/hao0731/hao-nx-toolkit/tree/main/packages/protobuf#readme",
+  "bugs": {
+    "url": "https://github.com/hao0731/hao-nx-toolkit/issues"
+  },
+  "keywords": [
+    "nx",
+    "nx-plugin",
+    "protobuf"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

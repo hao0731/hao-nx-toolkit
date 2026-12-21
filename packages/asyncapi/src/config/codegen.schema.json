@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": ["models", "template"]
+    },
+    "contract": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["go", "java"]
+    },
+    "package": {
+      "type": "string"
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated"
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed"
+    },
+    "template": {
+      "type": "string"
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "modelProject": {
+      "type": "string"
+    }
+  },
+  "required": ["contract", "mode"],
+  "oneOf": [
+    {
+      "properties": {
+        "mode": {
+          "const": "models"
+        }
+      },
+      "required": ["language", "package"],
+      "not": {
+        "anyOf": [
+          {
+            "required": ["template"]
+          },
+          {
+            "required": ["parameters"]
+          },
+          {
+            "required": ["modelProject"]
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "mode": {
+          "const": "template"
+        }
+      },
+      "required": ["template"],
+      "not": {
+        "anyOf": [
+          {
+            "required": ["language"]
+          },
+          {
+            "required": ["package"]
+          }
+        ]
+      }
+    }
+  ]
+}

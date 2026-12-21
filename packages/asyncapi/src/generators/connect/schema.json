@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "AsyncApiConnect",
+  "title": "Connect a consumer to AsyncAPI output",
+  "description": "Add an affected dependency and schedule generation before the selected targets.",
+  "type": "object",
+  "required": ["consumer", "generated"],
+  "properties": {
+    "consumer": {
+      "type": "string",
+      "description": "Name of the consumer Nx project."
+    },
+    "generated": {
+      "type": "string",
+      "description": "Name of the generated AsyncAPI Nx project."
+    },
+    "targets": {
+      "type": "string",
+      "default": "build,test",
+      "description": "Comma-separated existing consumer targets to connect."
+    }
+  }
+}

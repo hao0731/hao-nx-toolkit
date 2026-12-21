@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Generate AsyncAPI models",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
+    "name": {
+      "type": "string"
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Existing consumer project with build and test targets."
+    },
+    "directory": {
+      "type": "string"
+    },
+    "contract": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["go", "java"]
+    },
+    "package": {
+      "type": "string"
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated"
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed"
+    }
+  },
+  "required": ["contract", "name", "language", "package"]
+}

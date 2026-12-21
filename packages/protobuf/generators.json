@@ -1,0 +1,34 @@
+{
+  "generators": {
+    "init": {
+      "factory": "./dist/generators/init/init",
+      "schema": "./dist/generators/init/schema.json",
+      "description": "Register the Protobuf plugin in an Nx workspace."
+    },
+    "doctor": {
+      "factory": "./dist/generators/doctor/doctor",
+      "schema": "./dist/generators/doctor/schema.json",
+      "description": "Diagnose workspace Buf and configured generation tools."
+    },
+    "contract": {
+      "factory": "./dist/generators/contract/contract",
+      "schema": "./dist/generators/contract/schema.json",
+      "description": "Create a Buf v2 Protobuf contract."
+    },
+    "adopt": {
+      "factory": "./dist/generators/adopt/adopt",
+      "schema": "./dist/generators/adopt/schema.json",
+      "description": "Adopt an existing Buf v2 workspace without moving sources."
+    },
+    "codegen": {
+      "factory": "./dist/generators/codegen/codegen",
+      "schema": "./dist/generators/codegen/schema.json",
+      "description": "Scaffold a Protobuf generated project with local Buf plugins."
+    },
+    "connect": {
+      "factory": "./dist/generators/connect/connect",
+      "schema": "./dist/generators/connect/schema.json",
+      "description": "Connect a consumer target to generated Protobuf source."
+    }
+  }
+}

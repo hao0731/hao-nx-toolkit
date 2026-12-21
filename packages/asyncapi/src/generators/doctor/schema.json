@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Diagnose AsyncAPI workspace setup",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

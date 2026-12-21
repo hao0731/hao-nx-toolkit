@@ -29,6 +29,21 @@
     },
     {
       "path": "./e2e/openapi-go-e2e"
+    },
+    {
+      "path": "./packages/asyncapi"
+    },
+    {
+      "path": "./packages/protobuf"
+    },
+    {
+      "path": "./e2e/asyncapi-e2e"
+    },
+    {
+      "path": "./e2e/protobuf-e2e"
+    },
+    {
+      "path": "./e2e/contracts-integration-e2e"
     }
   ],
   "compilerOptions": {}

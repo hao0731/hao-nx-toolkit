@@ -1,0 +1,37 @@
+asyncapi: 3.0.0
+info:
+  title: Order events
+  version: 1.0.0
+defaultContentType: application/json
+channels:
+  orderCreated:
+    address: orders.created.v1
+    messages:
+      OrderCreated:
+        $ref: '#/components/messages/OrderCreated'
+operations:
+  publishOrderCreated:
+    action: send
+    channel:
+      $ref: '#/channels/orderCreated'
+components:
+  messages:
+    OrderCreated:
+      name: OrderCreated
+      payload:
+        title: OrderCreated
+        type: object
+        required: [orderId, reservationId, sku, quantity]
+        properties:
+          orderId:
+            type: string
+          reservationId:
+            type: string
+          sku:
+            type: string
+          quantity:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          note:
+            type: string

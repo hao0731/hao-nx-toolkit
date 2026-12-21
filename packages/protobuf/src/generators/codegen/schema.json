@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
+    "contract": {
+      "type": "string",
+      "description": "Nx Protobuf contract project name."
+    },
+    "name": {
+      "type": "string",
+      "description": "Nx generated project name."
+    },
+    "directory": {
+      "type": "string",
+      "description": "Workspace-relative directory for the generated project."
+    },
+    "preset": {
+      "type": "string",
+      "enum": ["go-grpc", "java-grpc", "custom"],
+      "description": "Local Buf generation preset."
+    },
+    "template": {
+      "type": "string",
+      "description": "Workspace-relative Buf v2 file required for the custom preset."
+    },
+    "workingDirectory": {
+      "type": "string",
+      "description": "Workspace-relative directory for native Buf commands."
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated",
+      "description": "Dedicated output directory relative to the generated project."
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed",
+      "description": "Whether to track the generated output in Git."
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Connect an existing consumer’s build and test targets to the generated project."
+    }
+  },
+  "required": ["contract", "name", "preset"],
+  "additionalProperties": false
+}

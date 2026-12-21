@@ -28,7 +28,7 @@ describe('OpenAPI Go models generator', () => {
     expect(getProjects(tree).get('shipping-models')).toMatchObject({
       root,
       projectType: 'library',
-      tags: ['type:generated', 'protocol:openapi', 'domain:shipping'],
+      tags: ['domain:shipping'],
     });
     expect(readJson(tree, `${root}/openapi-go.json`)).toEqual({
       contract: 'shipping-api',

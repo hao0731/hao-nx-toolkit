@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Generate from a local AsyncAPI template",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
+    "name": {
+      "type": "string"
+    },
+    "consumer": {
+      "type": "string",
+      "description": "Existing consumer project with build and test targets."
+    },
+    "directory": {
+      "type": "string"
+    },
+    "contract": {
+      "type": "string"
+    },
+    "outputDirectory": {
+      "type": "string",
+      "default": "generated"
+    },
+    "generatedMode": {
+      "type": "string",
+      "enum": ["committed", "ephemeral"],
+      "default": "committed"
+    },
+    "template": {
+      "type": "string",
+      "description": "Workspace-relative directory containing template.cjs and parameters.schema.json."
+    },
+    "parameters": {
+      "type": "string",
+      "description": "JSON object containing string values for template parameters."
+    },
+    "modelProject": {
+      "type": "string",
+      "description": "Go models project imported by the rendered source."
+    }
+  },
+  "required": ["contract", "name", "template"]
+}

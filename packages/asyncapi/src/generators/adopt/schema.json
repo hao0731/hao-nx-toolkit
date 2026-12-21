@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Adopt an existing AsyncAPI contract",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tags": {
+      "type": "string",
+      "description": "Comma-separated Nx tags for the new project. Omit to leave tags unset."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Nx project name, such as shipping-events."
+    },
+    "directory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative directory. Required when creating a project."
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Existing Nx project name, such as shipping-events."
+    },
+    "entry": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Project-relative YAML or JSON AsyncAPI 3.0.0 entry file."
+    },
+    "ruleset": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional project-relative local Spectral ruleset."
+    }
+  },
+  "required": ["entry"],
+  "examples": [
+    {
+      "command": "nx generate @hao-nx-toolkit/asyncapi:adopt --project=shipping-events --entry=events.yaml",
+      "description": "Register the existing specification without moving it."
+    }
+  ]
+}

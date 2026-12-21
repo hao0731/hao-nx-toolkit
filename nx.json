@@ -52,9 +52,16 @@
     }
   ],
   "release": {
-    "projects": ["golang", "project-boundary", "openapi", "openapi-go"],
+    "projects": [
+      "golang",
+      "project-boundary",
+      "openapi",
+      "openapi-go",
+      "asyncapi",
+      "protobuf"
+    ],
     "version": {
-      "preVersionCommand": "pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go"
+      "preVersionCommand": "pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go,asyncapi,protobuf"
     },
     "projectsRelationship": "fixed",
     "git": {

@@ -1,0 +1,44 @@
+{
+  "executors": {
+    "lint": {
+      "implementation": "./dist/executors/lint",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Lint a Protobuf contract with Buf."
+    },
+    "format": {
+      "implementation": "./dist/executors/format",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Format the Protobuf sources in place."
+    },
+    "format-check": {
+      "implementation": "./dist/executors/format#formatCheck",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Check Protobuf source formatting."
+    },
+    "bundle": {
+      "implementation": "./dist/executors/bundle",
+      "schema": "./dist/executors/bundle.schema.json",
+      "description": "Build a Protobuf contract image."
+    },
+    "codegen": {
+      "implementation": "./dist/executors/codegen",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Generate source from a Protobuf contract image using local tools."
+    },
+    "breaking": {
+      "implementation": "./dist/executors/breaking",
+      "schema": "./dist/executors/breaking.schema.json",
+      "description": "Compare a Protobuf image against a trusted compatibility baseline."
+    },
+    "check-deletions": {
+      "implementation": "./dist/executors/check-deletions",
+      "schema": "./dist/executors/check-deletions.schema.json",
+      "description": "Reject disappearing Protobuf contracts and compare explicitly renamed contracts."
+    },
+    "check-generated": {
+      "implementation": "./dist/executors/codegen#checkGenerated",
+      "schema": "./dist/executors/contract.schema.json",
+      "description": "Compare generated source in staging with the committed output."
+    }
+  }
+}

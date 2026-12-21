@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Validate an AsyncAPI contract",
+  "description": "Validate the AsyncAPI 3.0.0 entry and its local YAML and JSON references.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

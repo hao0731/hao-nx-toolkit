@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Bundle an AsyncAPI contract",
+  "description": "Write a self-contained AsyncAPI 3.0.0 YAML bundle with resolved local references.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "output": {
+      "type": "string",
+      "description": "Workspace-relative path to the YAML bundle. Defaults to dist/contracts/asyncapi/<project>/asyncapi.yaml."
+    }
+  }
+}

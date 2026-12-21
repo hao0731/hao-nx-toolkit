@@ -19,6 +19,7 @@ describe('OpenAPI Go client generator', () => {
     await clientGenerator(tree, options);
 
     const root = 'libs/generated/go/shipping-api-client-go';
+    expect(readJson(tree, `${root}/project.json`)).not.toHaveProperty('tags');
     expect(getProjects(tree).get('shipping-api-client-go')).toMatchObject({
       root,
       projectType: 'library',

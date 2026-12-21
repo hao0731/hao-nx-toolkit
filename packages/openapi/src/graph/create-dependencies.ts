@@ -6,6 +6,7 @@ import {
   bundleLocations,
   rejectBundleSourceOverlap,
   rejectDeclaredBundleInputOverlap,
+  rejectExistingOutputOverlap,
 } from '../config/bundle-output';
 import {
   checkSourceOwner,
@@ -39,6 +40,20 @@ export const createDependencies: CreateDependencies = (_, context) => {
     for (const { file } of files) owners.set(file, name);
   }
   const canonicalWorkspace = realpathSync(workspaceRoot);
+  const foreignOutputs = new Map(
+    Object.entries(projects).flatMap(([name, project]) => {
+      const targets = Object.fromEntries(
+        Object.entries(project.targets ?? {}).filter(([, { executor }]) =>
+          /^@hao-nx-toolkit\/(?:asyncapi|protobuf):(?:bundle|codegen)$/.test(
+            executor ?? '',
+          ),
+        ),
+      );
+      return Object.keys(targets).length
+        ? [[name, { ...project, targets }] as const]
+        : [];
+    }),
+  );
   let bundles: ReturnType<typeof bundleLocations> | undefined;
 
   for (const [name, project] of Object.entries(projects)) {
@@ -112,6 +127,17 @@ export const createDependencies: CreateDependencies = (_, context) => {
       workspaceRoot,
       projects,
     ));
+    for (const location of outputLocations) {
+      if (location.task.startsWith(name + ':')) {
+        rejectExistingOutputOverlap(
+          workspaceRoot,
+          foreignOutputs,
+          location,
+          project.root,
+          [],
+        );
+      }
+    }
     rejectDeclaredBundleInputOverlap(
       outputLocations,
       workspaceRoot,

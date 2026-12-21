@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "title": "Run Buf on a Protobuf contract",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

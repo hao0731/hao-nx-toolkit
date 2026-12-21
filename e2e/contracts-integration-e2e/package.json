@@ -1,0 +1,41 @@
+{
+  "name": "contracts-integration-e2e",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "projectType": "application",
+    "sourceRoot": "e2e/contracts-integration-e2e/src",
+    "implicitDependencies": [
+      "asyncapi",
+      "openapi",
+      "protobuf"
+    ],
+    "targets": {
+      "e2e": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "dependsOn": [
+          "^build"
+        ],
+        "options": {
+          "command": "vitest",
+          "cwd": "e2e/contracts-integration-e2e"
+        }
+      },
+      "test": {
+        "cache": false,
+        "dependsOn": [
+          "^build"
+        ]
+      }
+    },
+    "tags": [
+      "scope:shared",
+      "role:testing"
+    ]
+  },
+  "type": "module",
+  "devDependencies": {
+    "execa": "8.0.1"
+  }
+}

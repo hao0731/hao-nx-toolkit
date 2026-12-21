@@ -13,6 +13,7 @@ import {
 import { subset, validRange } from 'semver';
 import { assertGeneratorFilesVisible } from '../../devkit/generator-files';
 import type { InitGeneratorSchema } from './schema';
+import { projectTags } from '../tags';
 
 const redocly = '@redocly/cli';
 const redoclyVersion = '2.97.0';
@@ -79,7 +80,7 @@ export default async function initGenerator(
   if (createGovernance) {
     addProjectConfiguration(tree, governance, {
       root: governance,
-      tags: ['kind:workspace', 'role:production'],
+      ...projectTags(options.tags),
       targets: {
         [deletionTarget]: { executor: deletionExecutor, cache: false },
       },

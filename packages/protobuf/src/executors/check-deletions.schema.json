@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "against": {
+      "type": "string",
+      "description": "Git ref or commit for inventory comparison. Defaults to origin/main."
+    },
+    "renames": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Mapping from disappeared to new contract names."
+    },
+    "format": {
+      "type": "string",
+      "enum": ["text", "json"],
+      "default": "text"
+    },
+    "reportFile": {
+      "type": "string",
+      "description": "Workspace-relative JSON report path."
+    }
+  },
+  "additionalProperties": false
+}
