@@ -1726,6 +1726,95 @@ message Detail { string value = 1; }
         await generate('adopt', '--project=fixture');
         expect(await workspaceDigest(workspace)).toBe(adopted);
 
+        const hiddenRoot = '.contracts/native';
+        const hidden = join(workspace, hiddenRoot);
+        await mkdir(join(hidden, 'acme/v1'), { recursive: true });
+        await writeFile(join(hidden, 'buf.yaml'), 'version: v2\n');
+        await writeFile(join(hidden, 'acme/v1/status.proto'), proto);
+        await writeFile(
+          join(hidden, 'project.json'),
+          JSON.stringify({ name: 'hidden-contract', tags: ['.internal'] }),
+        );
+        const indexBeforeHidden = (await git('ls-files', '-s')).stdout;
+        const listProjects = async () => {
+          const { stdout } = await nx(['show', 'projects', '--json']);
+          return (JSON.parse(stdout) as string[]).sort();
+        };
+        const projectsBeforeHidden = await listProjects();
+        expect(projectsBeforeHidden).toContain('hidden-contract');
+        const adoptHidden = () =>
+          generate('adopt', '--project=hidden-contract');
+        const generateHidden = () =>
+          generate(
+            'codegen',
+            '--contract=status-api',
+            '--name=hidden-codegen',
+            '--directory=.contracts/generated',
+            '--preset=go-grpc',
+          );
+        try {
+          for (const selector of ['directory:**/native', 'tag:*internal']) {
+            await configureAdoptionDefaults({
+              'proto-image': [{ filter: { projects: [selector] }, inputs: [] }],
+            });
+            const before = await workspaceDigest(workspace);
+            await expect(adoptHidden()).rejects.toThrow(
+              /hidden-contract:proto-image.*retain.*inputs/i,
+            );
+            expect(await workspaceDigest(workspace)).toBe(before);
+            expect(await listProjects()).toEqual(projectsBeforeHidden);
+            expect((await git('ls-files', '-s')).stdout).toBe(
+              indexBeforeHidden,
+            );
+          }
+
+          const generatedFilter = { projects: ['directory:**/generated'] };
+          await configureAdoptionDefaults({
+            codegen: [{ filter: generatedFilter, inputs: [] }],
+          });
+          const before = await workspaceDigest(workspace);
+          await expect(generateHidden()).rejects.toThrow(
+            /hidden-codegen:codegen.*retain.*inputs/i,
+          );
+          expect(await workspaceDigest(workspace)).toBe(before);
+          expect(await listProjects()).toEqual(projectsBeforeHidden);
+          expect((await git('ls-files', '-s')).stdout).toBe(indexBeforeHidden);
+
+          const additionalInput = '{workspaceRoot}/nx.json';
+          await configureAdoptionDefaults({
+            'proto-image': [
+              {
+                filter: { projects: ['directory:**/native', 'tag:*internal'] },
+                inputs: ['...', additionalInput],
+              },
+            ],
+            codegen: [
+              { filter: generatedFilter, inputs: ['...', additionalInput] },
+            ],
+          });
+          await adoptHidden();
+          await generateHidden();
+          for (const [name, target] of [
+            ['hidden-contract', 'proto-image'],
+            ['hidden-codegen', 'codegen'],
+          ]) {
+            const { stdout } = await nx(['show', 'project', name, '--json']);
+            expect(JSON.parse(stdout).targets[target].inputs).toContain(
+              additionalInput,
+            );
+            await nx(['run', name + ':' + target, '--output-style=static']);
+          }
+          await access(
+            join(
+              workspace,
+              '.contracts/generated/generated/corp/status/v1/api.pb.go',
+            ),
+          );
+          expect((await git('ls-files', '-s')).stdout).toBe(indexBeforeHidden);
+        } finally {
+          await writeFile(nxJson, beforeAdoptionDefaults);
+        }
+
         const nativePackage = join(workspace, 'native-package');
         await mkdir(join(nativePackage, 'acme/v1'), { recursive: true });
         await writeFile(join(nativePackage, 'buf.yaml'), 'version: v2\n');
