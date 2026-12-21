@@ -56,3 +56,13 @@ export function validateContractFilePath(value: string): string {
   }
   return path;
 }
+
+export function assertBundleOutputPath(path: string): void {
+  if (
+    path.split('/').some((part) => /^(?:\.git|\.nx|node_modules)$/i.test(part))
+  ) {
+    throw new Error(
+      `AsyncAPI bundle output "${path}" must be outside reserved directories.`,
+    );
+  }
+}

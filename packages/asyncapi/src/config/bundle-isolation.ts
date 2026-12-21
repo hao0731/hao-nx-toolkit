@@ -1,4 +1,5 @@
 import type { ProjectConfiguration } from '@nx/devkit';
+import { posix } from 'node:path';
 import { overlaps } from './generated';
 
 export function assertBundleIsolation(
@@ -34,10 +35,21 @@ export function foreignContractOutputs(
         continue;
       }
       for (const declaration of settings.outputs ?? []) {
-        const path = declaration
-          .replace(/^\{workspaceRoot\}\/(?:\.\/)?/, '')
+        // OpenAPI Go appends this glob to an escaped literal output directory
+        // so Nx 23.2 restores its descendants.
+        const literal =
+          settings.executor === '@hao-nx-toolkit/openapi-go:codegen'
+            ? declaration.replace(/\/\*\*\/\*$/, '')
+            : declaration;
+        const path = literal
+          .replace(/^\{(?:workspaceRoot|projectRoot)\}\/(?:\.\/)?/, '')
           .replace(/\[([[\]{}()*?])\]/g, '$1');
-        outputs.push([name + ':' + target, path]);
+        outputs.push([
+          name + ':' + target,
+          literal.startsWith('{projectRoot}/')
+            ? posix.join(project.root, path)
+            : path,
+        ]);
       }
     }
   }

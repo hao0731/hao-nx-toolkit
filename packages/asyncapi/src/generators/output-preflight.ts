@@ -1,23 +1,32 @@
 import {
   createProjectGraphAsync,
+  readJson,
   workspaceRoot,
   type ProjectConfiguration,
   type Tree,
 } from '@nx/devkit';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { discoverContractFiles } from '../config/files';
 import {
   assertBundleIsolation,
   foreignContractOutputs,
 } from '../config/bundle-isolation';
-import { overlaps } from '../config/generated';
+import {
+  codegenManifest,
+  overlaps,
+  parseGeneratedConfiguration,
+  projectOutput,
+} from '../config/generated';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
 import {
   asyncapiPlugin,
   type ResolvedAsyncApiPluginOptions,
 } from '../config/plugin';
-import { resolveAsyncApiBundle } from '../devkit/contract';
+import {
+  resolveAsyncApiBundle,
+  resolveAsyncApiContract,
+} from '../devkit/contract';
 import { checkLocation } from './paths';
 
 export async function preflightBundle(
@@ -25,7 +34,7 @@ export async function preflightBundle(
   projects: ReadonlyMap<string, ProjectConfiguration>,
   name: string,
   root: string,
-  options: ResolvedAsyncApiPluginOptions,
+  options: ResolvedAsyncApiPluginOptions | undefined,
   sources?: Iterable<string>,
 ) {
   // Nx reads the disk graph, so overlay-only Tree state must use Tree projects.
@@ -42,6 +51,7 @@ export async function preflightBundle(
   const inputs = [...ownInputs];
   const roots = [root];
   const bundles = new Map<string, string>();
+  const generated = new Map<string, string>();
   for (const [peer, project] of peers) {
     if (peer === name) {
       if (root !== project.root)
@@ -51,7 +61,25 @@ export async function preflightBundle(
       continue;
     }
     roots.push(project.root);
+    const manifest = posix.join(project.root, codegenManifest);
     if (
+      tree.isFile(manifest) &&
+      (!graph ||
+        Object.values(project.targets ?? {}).some(
+          ({ executor }) => executor === asyncapiPlugin + ':codegen',
+        ))
+    ) {
+      generated.set(
+        peer,
+        projectOutput(
+          project.root,
+          parseGeneratedConfiguration(readJson(tree, manifest)),
+        ),
+      );
+    }
+
+    if (
+      !options ||
       project.metadata?.asyncapi === undefined ||
       (graph &&
         !Object.values(project.targets ?? {}).some(
@@ -59,7 +87,9 @@ export async function preflightBundle(
         ))
     )
       continue;
-    const bundle = resolveAsyncApiBundle(peer, options);
+    const bundle = graph
+      ? resolveAsyncApiContract(graph, peer).bundle
+      : resolveAsyncApiBundle(peer, options);
     bundles.set(peer + ':' + bundle.target, bundle.output);
     if (!sources) continue;
     const metadata = parseAsyncApiContractMetadata(
@@ -74,21 +104,24 @@ export async function preflightBundle(
   }
 
   const foreign = foreignContractOutputs(peers);
-  if (sources) {
+  if (sources && options) {
     const { output, target } = resolveAsyncApiBundle(name, options);
     checkLocation(tree, output);
     assertBundleIsolation(
       name + ':' + target,
       output,
-      [...bundles, ...foreign],
+      [...bundles, ...generated, ...foreign],
       inputs,
       roots,
     );
   }
   for (const [peer, path] of bundles)
     assertBundleIsolation(peer, path, [], ownInputs, [root]);
-  if (!sources && foreign.some(([, path]) => overlaps(path, root)))
+  const conflict = [...generated, ...foreign].find(
+    ([owner, path]) => !owner.startsWith(name + ':') && overlaps(path, root),
+  );
+  if (conflict)
     throw new Error(
-      `AsyncAPI generated project root "${root}" overlaps another contract output.`,
+      `AsyncAPI project root "${root}" overlaps output "${conflict[1]}" from "${conflict[0]}".`,
     );
 }

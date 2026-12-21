@@ -6,7 +6,11 @@ import {
   parseAsyncApiPluginOptions,
   type AsyncApiPluginOptions,
 } from '../config/plugin';
-import { projectName, relativePath } from '../generators/paths';
+import {
+  assertBundleOutputPath,
+  projectName,
+  relativePath,
+} from '../generators/paths';
 
 export interface AsyncApiContractDescriptor {
   readonly protocol: 'asyncapi';
@@ -22,10 +26,9 @@ export function resolveAsyncApiBundle(
 ): AsyncApiContractDescriptor['bundle'] {
   const { bundleDirectory, bundleTargetName } =
     parseAsyncApiPluginOptions(options);
-  return {
-    target: bundleTargetName,
-    output: `${bundleDirectory}/${projectName(name)}/asyncapi.yaml`,
-  };
+  const output = `${bundleDirectory}/${projectName(name)}/asyncapi.yaml`;
+  assertBundleOutputPath(output);
+  return { target: bundleTargetName, output };
 }
 
 export function resolveAsyncApiContract(
@@ -70,6 +73,7 @@ export function resolveAsyncApiContract(
       `Project "${name}:${target}" must declare its exact AsyncAPI YAML bundle output. Remove conflicting outputs overrides or set bundleDirectory in nx.json.`,
     );
   }
+  assertBundleOutputPath(output);
   return {
     protocol: 'asyncapi',
     name,

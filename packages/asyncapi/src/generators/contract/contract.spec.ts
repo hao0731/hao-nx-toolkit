@@ -48,3 +48,86 @@ it.each([
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it.each([true, false])(
+  'rejects a contract root containing a foreign bundle (AsyncAPI registered: %s)',
+  async (registered) => {
+    const tree = createTreeWithEmptyWorkspace();
+    if (registered)
+      writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/asyncapi'] });
+    writeJson(tree, 'native/project.json', {
+      name: 'native',
+      targets: {
+        image: {
+          executor: '@hao-nx-toolkit/protobuf:bundle',
+          outputs: ['{workspaceRoot}/images/native/schema.binpb'],
+        },
+      },
+    });
+    const before = tree.listChanges();
+    await expect(
+      contract(tree, { name: 'events', directory: 'images/native' }),
+    ).rejects.toThrow(/images\/native.*overlaps/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it('rejects a contract root inside an existing AsyncAPI generation directory', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/asyncapi'] });
+  writeJson(tree, 'models/project.json', { name: 'models' });
+  writeJson(tree, 'models/asyncapi.codegen.json', {
+    contract: 'events',
+    mode: 'models',
+    language: 'go',
+    package: 'events',
+    outputDirectory: 'generated',
+  });
+  const before = tree.listChanges();
+  await expect(
+    contract(tree, {
+      name: 'other-events',
+      directory: 'models/generated/nested',
+    }),
+  ).rejects.toThrow(/models\/generated\/nested.*overlaps.*models\/generated/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it.each(['node_modules', '@acme/Node_Modules'])(
+  'rejects a reserved segment in the bundle derived from %s',
+  async (name) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/asyncapi'] });
+    const before = tree.listChanges();
+    await expect(
+      contract(tree, { name, directory: 'contracts/events' }),
+    ).rejects.toThrow(/bundle output .* outside reserved directories/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it.each([
+  '{workspaceRoot}/legacy/sdk[[]v2[]]/**/*',
+  '{projectRoot}/sdk[[]v2[]]/**/*',
+])(
+  'protects the literal OpenAPI Go directory declared by %s',
+  async (output) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'legacy/project.json', {
+      name: 'legacy',
+      targets: {
+        codegen: {
+          executor: '@hao-nx-toolkit/openapi-go:codegen',
+          outputs: [output],
+        },
+      },
+    });
+    const before = tree.listChanges();
+    await expect(
+      contract(tree, { name: 'events', directory: 'legacy/sdk[v2]/events' }),
+    ).rejects.toThrow(/overlaps output "legacy\/sdk\[v2\]"/);
+    expect(tree.listChanges()).toEqual(before);
+    await contract(tree, { name: 'events', directory: 'legacy/events' });
+    expect(tree.exists('legacy/events/project.json')).toBe(true);
+  },
+);

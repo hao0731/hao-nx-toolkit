@@ -89,15 +89,14 @@ export async function addGeneratedProject(
   }
   const tags = ['scope:shared', 'role:production'];
   const nx = readNxJson(tree) ?? {};
-  if (
-    nx.plugins?.some(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
-        asyncapiPlugin,
-    )
-  ) {
-    const inferred = readAsyncApiPluginOptions(nx);
-    await preflightBundle(tree, projects, name, root, inferred);
+  const inferred = nx.plugins?.some(
+    (plugin) =>
+      (typeof plugin === 'string' ? plugin : plugin.plugin) === asyncapiPlugin,
+  )
+    ? readAsyncApiPluginOptions(nx)
+    : undefined;
+  await preflightBundle(tree, projects, name, root, inferred);
+  if (inferred) {
     const templatePackage =
       config.mode === 'template'
         ? posix.join(config.template, 'package.json')

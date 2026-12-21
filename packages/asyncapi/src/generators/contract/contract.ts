@@ -7,6 +7,7 @@ import {
 import { posix } from 'node:path';
 import { readAsyncApiPluginOptions, asyncapiPlugin } from '../../config/plugin';
 import { preflightContractDefaults } from '../../config/target-defaults';
+import { resolveAsyncApiBundle } from '../../devkit/contract';
 import { preflightBundle } from '../output-preflight';
 import { stringify } from 'yaml';
 import { checkLocation, projectName, relativePath } from '../paths';
@@ -150,19 +151,15 @@ export default async function contract(tree: Tree, options: ContractOptions) {
   }
 
   const nx = readNxJson(tree) ?? {};
-  if (
-    nx.plugins?.some(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
-        asyncapiPlugin,
-    )
-  ) {
-    const plugin = readAsyncApiPluginOptions(nx);
-    await preflightBundle(tree, projects, name, root, plugin, [
-      ...files.keys(),
-    ]);
-    preflightContractDefaults(nx, { name, root, tags }, plugin);
-  }
+  const plugin = nx.plugins?.some(
+    (plugin) =>
+      (typeof plugin === 'string' ? plugin : plugin.plugin) === asyncapiPlugin,
+  )
+    ? readAsyncApiPluginOptions(nx)
+    : undefined;
+  if (!plugin) resolveAsyncApiBundle(name);
+  await preflightBundle(tree, projects, name, root, plugin, files.keys());
+  if (plugin) preflightContractDefaults(nx, { name, root, tags }, plugin);
 
   addProjectConfiguration(tree, name, {
     root,

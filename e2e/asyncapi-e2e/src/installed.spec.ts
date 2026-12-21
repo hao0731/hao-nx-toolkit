@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import {
   access,
+  copyFile,
   cp,
   mkdir,
   mkdtemp,
@@ -1136,6 +1137,9 @@ async function verifyBundlePathPreflight(
   const relativeRoot = 'contracts/asyncapi/' + name;
   const root = join(workspace, relativeRoot);
   const inferred = join(workspace, 'inferred-fixture');
+  const adoptedRoot = 'foreign-codegen/ports/adopted';
+  const modelContract = 'path-guard-contract';
+  const modelRoot = 'path-guard-models';
   await mkdir(inferred);
   await writeFile(join(inferred, 'case.marker'), '');
   await writeFile(
@@ -1146,6 +1150,9 @@ async function verifyBundlePathPreflight(
         targets: { image: {
           executor: '@hao-nx-toolkit/protobuf:bundle',
           outputs: ['{workspaceRoot}/foreign-image/colliding-events/asyncapi.yaml']
+        }, codegen: {
+          executor: '@hao-nx-toolkit/protobuf:codegen',
+          outputs: ['{workspaceRoot}/foreign-codegen/ports']
         } }
       } } }]
     )];`,
@@ -1201,10 +1208,139 @@ async function verifyBundlePathPreflight(
       expect(await snapshot(workspace)).toBe(before);
       expect(JSON.parse((await show()).stdout)).toEqual(JSON.parse(baseline));
     }
+    await writeFile(
+      nxJson,
+      JSON.stringify({
+        ...config,
+        plugins: ['./inferred-fixture/register.cjs', { plugin }],
+      }),
+    );
+    await nx([
+      'generate',
+      plugin + ':contract',
+      '--name=' + modelContract,
+      '--no-interactive',
+    ]);
+    await nx([
+      'generate',
+      plugin + ':models',
+      '--name=path-guard-models',
+      '--contract=' + modelContract,
+      '--language=go',
+      '--package=events',
+      '--directory=' + modelRoot,
+      '--no-interactive',
+    ]);
+    await mkdir(join(workspace, adoptedRoot), { recursive: true });
+    await copyFile(
+      join(root, 'asyncapi.yaml'),
+      join(workspace, adoptedRoot, 'asyncapi.yaml'),
+    );
+    const show = () => nx(['show', 'projects', '--json']);
+    const { stdout: baseline } = await show();
+    expect(JSON.parse(baseline)).toContain('path-guard-models');
+    for (const [kind, projectName, directory, extra, diagnostic] of [
+      [
+        'contract',
+        'reverse-image',
+        'foreign-image',
+        [],
+        /overlaps output .*foreign-image/,
+      ],
+      [
+        'adopt',
+        'reverse-codegen',
+        adoptedRoot,
+        ['--entry=asyncapi.yaml'],
+        /overlaps output .*foreign-codegen/,
+      ],
+      [
+        'contract',
+        'nested-contract',
+        modelRoot + '/generated/child',
+        [],
+        /overlaps output .*path-guard-models/,
+      ],
+      [
+        'contract',
+        'node_modules',
+        'reserved-contract',
+        [],
+        /bundle output .* outside reserved directories/,
+      ],
+    ] as const) {
+      const before = await snapshot(workspace);
+      await expect(
+        nx([
+          'generate',
+          plugin + ':' + kind,
+          '--name=' + projectName,
+          '--directory=' + directory,
+          ...extra,
+          '--no-interactive',
+        ]),
+      ).rejects.toThrow(diagnostic);
+      await expect(
+        access(join(workspace, directory, 'project.json')),
+      ).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(await snapshot(workspace)).toBe(before);
+      expect(JSON.parse((await show()).stdout)).toEqual(JSON.parse(baseline));
+    }
+    const activePlugins = await readFile(nxJson, 'utf8');
+    await writeFile(
+      nxJson,
+      JSON.stringify({
+        ...config,
+        plugins: ['./inferred-fixture/register.cjs'],
+      }),
+    );
+    const beforeUnregistered = await snapshot(workspace);
+    const unregisteredGraph = JSON.parse((await show()).stdout);
+    await expect(
+      nx([
+        'generate',
+        plugin + ':models',
+        '--name=unregistered-models',
+        '--contract=' + modelContract,
+        '--language=go',
+        '--package=events',
+        '--directory=foreign-codegen/ports/unregistered-models',
+        '--no-interactive',
+      ]),
+    ).rejects.toThrow(/overlaps output .*foreign-codegen/);
+    expect(await snapshot(workspace)).toBe(beforeUnregistered);
+    expect(JSON.parse((await show()).stdout)).toEqual(unregisteredGraph);
+    await writeFile(nxJson, activePlugins);
+
+    const authoredProject = join(
+      workspace,
+      'contracts/asyncapi',
+      modelContract,
+      'project.json',
+    );
+    const authored = JSON.parse(await readFile(authoredProject, 'utf8'));
+    await writeFile(
+      authoredProject,
+      JSON.stringify({ ...authored, name: 'node_modules' }),
+    );
+    await expect(show()).rejects.toThrow(
+      /bundle output .* outside reserved directories/,
+    );
   } finally {
     await writeFile(nxJson, original);
     await rm(root, { recursive: true, force: true });
     await rm(inferred, { recursive: true, force: true });
+    await rm(join(workspace, 'foreign-codegen'), {
+      recursive: true,
+      force: true,
+    });
+    await rm(join(workspace, 'contracts/asyncapi', modelContract), {
+      recursive: true,
+      force: true,
+    });
+    await rm(join(workspace, modelRoot), { recursive: true, force: true });
   }
 }
 

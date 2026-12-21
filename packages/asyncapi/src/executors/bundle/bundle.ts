@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { validateDocument, withStagedDocuments } from '../../tools/parser';
 import { resolveAsyncApiTool } from '../../tools/resolve';
-import { relativePath } from '../../generators/paths';
+import { assertBundleOutputPath, relativePath } from '../../generators/paths';
 import { collectLocalDocuments } from '../../config/sources';
 import { contractFiles, workspacePath } from '../contract';
 
@@ -18,6 +18,7 @@ const bundle: PromiseExecutor<BundleOptions> = async ({ output }, context) => {
     output ?? `dist/contracts/asyncapi/${name}/asyncapi.yaml`,
     'bundle output',
   );
+  assertBundleOutputPath(relative);
   const inferred =
     context.targetName &&
     context.projectGraph.nodes[name]?.data.targets?.[context.targetName];
