@@ -1882,6 +1882,7 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files, _options, context) 
     root,
     targets: {
       ...(require('node:fs').readFileSync(require('node:path').join(context.workspaceRoot, file), 'utf8') === 'override-inputs' ? { 'proto-image': { inputs: [] } } : {}),
+      ...(require('node:fs').readFileSync(require('node:path').join(context.workspaceRoot, file), 'utf8') === 'existing-task' ? { 'proto-lint': { executor: 'nx:run-commands', options: { command: 'echo existing' } } } : {}),
       models: {
         executor: '@hao-nx-toolkit/asyncapi:codegen',
         outputs: ['{workspaceRoot}/foreign model output'],
@@ -2064,7 +2065,95 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files, _options, context) 
           );
           await writeFile(nxJson, JSON.stringify(pathGuardConfig));
 
+          const prospectivePlugin = './prospective-peer.cjs';
+          await writeFile(
+            join(workspace, prospectivePlugin),
+            `
+exports.createNodesV2 = ['**/project.json', files => files
+  .filter(file => file.startsWith('prospective-'))
+  .map(file => {
+    const root = file.slice(0, file.lastIndexOf('/'));
+    return [file, { projects: { [root]: {
+      targets: root === 'prospective-generated'
+        ? { codegen: { inputs: [] } }
+        : { 'proto-image': { inputs: [] } }
+    } } }];
+  })];
+`,
+          );
+          const withProspectivePeer = {
+            ...pathGuardConfig,
+            plugins: [...pathGuardConfig.plugins, prospectivePlugin],
+          };
+          await writeFile(nxJson, JSON.stringify(withProspectivePeer));
+          for (const [generator, args] of [
+            ['contract', ['--name=prospective-contract']],
+            ['adopt', ['--name=prospective-adopt']],
+            [
+              'codegen',
+              [
+                '--name=prospective-generated',
+                '--contract=status-api',
+                '--preset=go-grpc',
+              ],
+            ],
+          ] as const) {
+            const root = args[0].slice('--name='.length);
+            if (generator === 'adopt') {
+              await mkdir(join(workspace, root, 'proto'), { recursive: true });
+              await writeFile(join(workspace, root, 'buf.yaml'), config);
+              await writeFile(
+                join(workspace, root, 'proto/types.proto'),
+                proto,
+              );
+            }
+            const beforeProspective = await workspaceDigest(workspace);
+            const beforeGraph = await listProjects();
+            await expect(
+              generate(generator, ...args, '--directory=' + root),
+            ).rejects.toThrow(/prospective Nx graph failed/);
+            expect(await workspaceDigest(workspace)).toBe(beforeProspective);
+            expect(await listProjects()).toEqual(beforeGraph);
+          }
+          await writeFile(
+            nxJson,
+            JSON.stringify({
+              ...pathGuardConfig,
+              plugins: [prospectivePlugin, ...pathGuardConfig.plugins],
+            }),
+          );
+          await generate(
+            'contract',
+            '--name=prospective-contract',
+            '--directory=prospective-contract',
+          );
+          expect(await listProjects()).toContain('prospective-contract');
+          await rm(join(workspace, 'prospective-contract'), {
+            recursive: true,
+          });
+          await rm(join(workspace, 'prospective-adopt'), { recursive: true });
+          await rm(join(workspace, prospectivePlugin));
+          await writeFile(nxJson, JSON.stringify(pathGuardConfig));
+
           const overrideMarker = join(inferredRoot, 'protobuf-peer.fixture');
+          const peerProjectFile = join(inferredRoot, 'project.json');
+          await writeFile(
+            peerProjectFile,
+            JSON.stringify({ name: 'inferred-owner' }),
+          );
+          await writeFile(overrideMarker, 'existing-task');
+          const originalTask = JSON.parse((await showPeer()).stdout);
+          expect(originalTask.targets['proto-lint']).toMatchObject({
+            executor: 'nx:run-commands',
+            options: { command: 'echo existing' },
+          });
+          const beforeTaskCollision = await workspaceDigest(workspace);
+          await expect(
+            generate('adopt', '--project=inferred-owner'),
+          ).rejects.toThrow(/preserve the existing target/);
+          expect(await workspaceDigest(workspace)).toBe(beforeTaskCollision);
+          expect(JSON.parse((await showPeer()).stdout)).toEqual(originalTask);
+          await rm(peerProjectFile);
           await writeFile(overrideMarker, 'override-inputs');
           const beforeUnsafeTargets = await workspaceDigest(workspace);
           await expect(
@@ -2107,6 +2196,28 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files, _options, context) 
             await rm(join(directory, 'buf.yaml'));
             await rm(join(directory, 'proto'), { recursive: true });
           }
+
+          const inferredPackage = join(inferredRoot, 'package.json');
+          await writeFile(
+            inferredPackage,
+            JSON.stringify({ name: 'inferred-owner', nx: {} }),
+          );
+          await mkdir(join(inferredRoot, 'proto'), { recursive: true });
+          await writeFile(join(inferredRoot, 'buf.yaml'), config);
+          await writeFile(join(inferredRoot, 'proto/types.proto'), proto);
+          await generate('adopt', '--project=inferred-owner');
+          expect(JSON.parse((await showPeer()).stdout)).toMatchObject({
+            root: inferredPath,
+            projectType: 'application',
+            metadata: { protobuf: { config: 'buf.yaml' } },
+            targets: graphBeforeIdentity.targets,
+          });
+          const afterPackageAdopt = await workspaceDigest(workspace);
+          await generate('adopt', '--project=inferred-owner');
+          expect(await workspaceDigest(workspace)).toBe(afterPackageAdopt);
+          await rm(inferredPackage);
+          await rm(join(inferredRoot, 'buf.yaml'));
+          await rm(join(inferredRoot, 'proto'), { recursive: true });
 
           // Nx keeps the inferred executor and outputs when only metadata is authored.
           const authoredPeer = {

@@ -17,6 +17,10 @@ import {
   assertCanAddProjectRoot,
   effectiveWorkspaceGraph,
 } from '../contract/preflight';
+import {
+  candidateProject,
+  validateProspectivePeerGraph,
+} from '../prospective-graph';
 import type { InitGeneratorSchema } from './schema';
 
 const governanceProject = 'protobuf-governance';
@@ -65,9 +69,11 @@ export default async function initGenerator(
   const pluginOptions = typeof entry === 'object' ? entry.options : undefined;
   const { checkDeletionsTargetName: target } =
     parseProtobufPluginOptions(pluginOptions);
+  const graph = options.governance
+    ? await effectiveWorkspaceGraph(tree)
+    : undefined;
   const createGovernance =
-    options.governance &&
-    governanceNeeded(tree, target, await effectiveWorkspaceGraph(tree));
+    options.governance && governanceNeeded(tree, target, graph);
   const pkg = readJson(tree, 'package.json');
   const buf = '@bufbuild/buf';
   const version = toolVersions[buf];
@@ -79,21 +85,46 @@ export default async function initGenerator(
       `Set ${buf} to ${version} in package.json before initializing Protobuf.`,
     );
   }
+  const updated = registered
+    ? nx
+    : {
+        ...nx,
+        plugins: [...plugins, { plugin: protobufPlugin }],
+      };
+  const governance = {
+    root: governanceProject,
+    tags: ['scope:shared', 'role:production'],
+    targets: { [target]: { executor: deletionExecutor, cache: false } },
+  };
+  if (createGovernance && graph) {
+    await validateProspectivePeerGraph(
+      tree,
+      updated,
+      {
+        ...candidateProject(tree, governanceProject, governance),
+        ...(!registered ? { 'nx.json': JSON.stringify(updated) } : {}),
+      },
+      governanceProject,
+      governanceProject,
+      (resolved) => {
+        const task = resolved.targets?.[target];
+        if (
+          task?.executor !== deletionExecutor ||
+          task.cache !== false ||
+          task.continuous
+        )
+          throw new Error(
+            'Governance must remain uncached and non-continuous.',
+          );
+      },
+    );
+  }
   if (!registered) {
-    const updated = {
-      ...nx,
-      plugins: [...plugins, { plugin: protobufPlugin }],
-    };
     if (tree.exists('nx.json')) updateNxJson(tree, updated);
     else writeJson(tree, 'nx.json', updated);
   }
-  if (createGovernance) {
-    addProjectConfiguration(tree, governanceProject, {
-      root: governanceProject,
-      tags: ['scope:shared', 'role:production'],
-      targets: { [target]: { executor: deletionExecutor, cache: false } },
-    });
-  }
+  if (createGovernance)
+    addProjectConfiguration(tree, governanceProject, governance);
   const install =
     declared.length === 0
       ? addDependenciesToPackageJson(tree, {}, { [buf]: version })

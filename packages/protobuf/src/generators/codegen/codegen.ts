@@ -36,6 +36,10 @@ import {
   projectAt,
   relativePath,
 } from '../locations';
+import {
+  candidateProject,
+  validateProspectivePeerGraph,
+} from '../prospective-graph';
 import type { CodegenOptions } from './schema';
 
 export default function codegen(tree: Tree, options: CodegenOptions) {
@@ -148,8 +152,9 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     { contract, cache, outputPath },
     generatedMode,
   );
+  const project = { root, projectType: 'library' as const };
   const scaffold = () => {
-    addProjectConfiguration(tree, name, { root, projectType: 'library' });
+    addProjectConfiguration(tree, name, project);
     for (const [path, data] of Object.entries(files)) tree.write(path, data);
   };
   const { consumer } = options;
@@ -169,23 +174,63 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
         );
       }
     }
-    if (consumer === undefined) return scaffold();
-    const target = inferCodegenName(tree);
-    const connectProject = (projects: ProjectGraph) => {
-      const apply = planConnection(
-        tree,
-        projects,
-        { consumer, generated: name },
-        target,
-        outputPath,
-        contract,
-      );
-      scaffold();
-      apply();
+    const applyScaffold = () => {
+      if (consumer === undefined) return scaffold();
+      const target = inferCodegenName(tree);
+      const connectProject = (projects: ProjectGraph) => {
+        const apply = planConnection(
+          tree,
+          projects,
+          { consumer, generated: name },
+          target,
+          outputPath,
+          contract,
+        );
+        scaffold();
+        apply();
+      };
+      return graph
+        ? connectProject(graph)
+        : createProjectGraphAsync().then(connectProject);
     };
-    return graph
-      ? connectProject(graph)
-      : createProjectGraphAsync().then(connectProject);
+    if (graph) {
+      const nx = readNxJson(tree) ?? {};
+      const validation = validateProspectivePeerGraph(
+        tree,
+        nx,
+        { ...candidateProject(tree, name, project), ...files },
+        name,
+        root,
+        (resolved) => {
+          for (const entry of registrations(nx)) {
+            if (!scansManifest(entry, root + '/project.json')) continue;
+            const {
+              checkGeneratedTargetName,
+              bundleTargetName,
+              codegenTargetName,
+            } = parseProtobufPluginOptions(
+              typeof entry === 'string' ? undefined : entry.options,
+            );
+            assertCodegenTarget(
+              name + ':' + codegenTargetName,
+              resolved.targets?.[codegenTargetName],
+              root,
+              { contract, cache, outputPath },
+              bundleTargetName,
+            );
+            if (generatedMode === 'committed')
+              assertDriftTarget(
+                name + ':' + checkGeneratedTargetName,
+                resolved.targets?.[checkGeneratedTargetName],
+                contract,
+                bundleTargetName,
+              );
+          }
+        },
+      );
+      if (validation) return validation.then(applyScaffold);
+    }
+    return applyScaffold();
   };
   return effectiveWorkspaceGraph(tree)?.then(finish) ?? finish();
 }

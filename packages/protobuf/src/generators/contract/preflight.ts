@@ -38,13 +38,13 @@ export async function preflightContract(
   project: Partial<ProjectConfiguration>,
   manifest: PackageProject = {},
   npmTags: string[] = [],
-  adoption?: { graph: ProjectGraph | undefined },
+  context?: { graph: ProjectGraph | undefined; creating?: boolean },
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
-  const graph = adoption ? adoption.graph : await effectiveWorkspaceGraph(tree);
+  const graph = context ? context.graph : await effectiveWorkspaceGraph(tree);
   const existing = projectAt(tree, name, root, graph);
-  if (existing && !adoption) {
+  if (existing && (!context || context.creating)) {
     throw new Error(
       `Project "${name}" already exists at "${root}". Use protobuf:adopt for existing sources.`,
     );
@@ -64,7 +64,7 @@ export async function preflightContract(
     const options = parseProtobufPluginOptions(
       typeof entry === 'string' ? undefined : entry.options,
     );
-    if (adoption && existing && !projectAt(tree, name, root)) {
+    if (existing) {
       assertContractTargets(existing, {}, options, source);
     }
     assertContractTargets(project, manifest, options, source);
@@ -91,6 +91,31 @@ export async function preflightContract(
       },
       treeOutputs,
     );
+  }
+}
+
+export function assertProspectiveContract(
+  nx: NxJsonConfiguration,
+  source: string,
+  name: string,
+  project: ProjectConfiguration,
+) {
+  for (const entry of registrations(nx)) {
+    if (!scansManifest(entry, source)) continue;
+    const options = parseProtobufPluginOptions(
+      typeof entry === 'string' ? undefined : entry.options,
+    );
+    const targets = inferredContractTargets(project.root, name, options);
+    for (const [target, expected] of Object.entries(targets)) {
+      if (
+        project.targets?.[target]?.executor !== expected.executor ||
+        (expected.cache === false && project.targets[target].cache === true)
+      )
+        throw new Error(
+          `Project "${name}:${target}" must retain its inferred Protobuf task.`,
+        );
+    }
+    assertContractTargets(project, {}, options, source);
   }
 }
 

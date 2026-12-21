@@ -1,11 +1,24 @@
-import { addProjectConfiguration, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  readNxJson,
+  type ProjectConfiguration,
+  type Tree,
+} from '@nx/devkit';
 import {
   checkLocation,
   checkProjectName,
   projectAt,
   relativePath,
 } from '../locations';
-import { preflightContract } from './preflight';
+import {
+  assertProspectiveContract,
+  effectiveWorkspaceGraph,
+  preflightContract,
+} from './preflight';
+import {
+  candidateProject,
+  validateProspectivePeerGraph,
+} from '../prospective-graph';
 import type { ContractOptions } from './schema';
 
 const dotted = /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/;
@@ -109,12 +122,28 @@ export default async function contractGenerator(
         `Cannot create contract because "${path}" already exists.`,
       );
   }
-  await preflightContract(tree, paths[0], root, name, { tags });
-  addProjectConfiguration(tree, name, {
+  const graph = await effectiveWorkspaceGraph(tree);
+  await preflightContract(tree, paths[0], root, name, { tags }, {}, [], {
+    graph,
+    creating: true,
+  });
+  const project: ProjectConfiguration = {
     root,
     projectType: 'library',
     tags,
     metadata: { protobuf: { config } },
-  });
+  };
+  if (graph) {
+    const nx = readNxJson(tree) ?? {};
+    await validateProspectivePeerGraph(
+      tree,
+      nx,
+      { ...candidateProject(tree, name, project), ...files },
+      name,
+      root,
+      (resolved) => assertProspectiveContract(nx, paths[0], name, resolved),
+    );
+  }
+  addProjectConfiguration(tree, name, project);
   for (const [path, data] of Object.entries(files)) tree.write(path, data);
 }

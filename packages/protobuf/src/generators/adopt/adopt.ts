@@ -2,6 +2,7 @@ import {
   addProjectConfiguration,
   getProjects,
   readJson,
+  readNxJson,
   writeJson,
   type ProjectConfiguration,
   type Tree,
@@ -26,10 +27,14 @@ import {
 } from '../locations';
 import type { PackageProject } from '../../config/plugin';
 import {
+  assertProspectiveContract,
   effectiveWorkspaceGraph,
   preflightContract,
 } from '../contract/preflight';
-import { validateProspectivePeerGraph } from './prospective-graph';
+import {
+  candidateProject,
+  validateProspectivePeerGraph,
+} from '../prospective-graph';
 import type { AdoptOptions } from './schema';
 
 export function validateSources(
@@ -204,19 +209,41 @@ export default async function adoptGenerator(
 
   const metadata = { ...current.metadata, protobuf: { config } };
   const type = !existing ? { projectType: 'library' as const } : {};
+  const created = { root, ...type, metadata };
   const configuration = usePackage
-    ? { ...manifest, nx: { ...current, metadata } }
+    ? {
+        ...manifest,
+        nx: {
+          ...current,
+          ...(existing?.projectType
+            ? { projectType: existing.projectType }
+            : {}),
+          metadata,
+        },
+      }
     : tree.isFile(file)
       ? { ...current, metadata }
-      : { name, ...type, metadata };
-  if (graph && existing) {
-    await validateProspectivePeerGraph(tree, file, configuration, name);
+      : created;
+  if (graph) {
+    const nx = readNxJson(tree) ?? {};
+    await validateProspectivePeerGraph(
+      tree,
+      nx,
+      usePackage || tree.isFile(file)
+        ? { [file]: JSON.stringify(configuration) }
+        : candidateProject(tree, name, created),
+      name,
+      root,
+      (resolved) => {
+        assertProspectiveContract(nx, file, name, resolved);
+        if (
+          existing?.projectType &&
+          resolved.projectType !== existing.projectType
+        )
+          throw new Error('Adoption must preserve the project type.');
+      },
+    );
   }
   if (usePackage || tree.isFile(file)) writeJson(tree, file, configuration);
-  else
-    addProjectConfiguration(tree, name, {
-      root,
-      ...type,
-      metadata,
-    });
+  else addProjectConfiguration(tree, name, created);
 }
