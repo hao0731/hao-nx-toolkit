@@ -18,6 +18,7 @@ import {
   parseAsyncApiPluginOptions,
   readAsyncApiPluginOptions,
 } from '../../config/plugin';
+import { preflightContractDefaults } from '../../config/target-defaults';
 import { parseYamlConfig } from '../../config/yaml';
 import {
   checkLocation,
@@ -103,6 +104,12 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
   for (const [target, kind] of contractTargets(targetOptions)) {
     assertContractTargetAvailable(file, target, kind, project, manifest);
   }
+  preflightContractDefaults(
+    nx,
+    { name, root, tags: existing?.tags ?? config.tags },
+    targetOptions,
+    [manifest?.nx?.targets, project?.targets],
+  );
 
   const entry = validateContractFilePath(options.entry);
   const previous = config.metadata?.asyncapi ?? existing?.metadata?.asyncapi;

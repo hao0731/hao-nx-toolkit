@@ -3,6 +3,7 @@ import {
   createProjectGraphAsync,
   getProjects,
   readJson,
+  readNxJson,
   writeJson,
   type ProjectGraph,
   type Tree,
@@ -15,6 +16,8 @@ import {
   projectOutput,
   type GeneratedConfiguration,
 } from '../config/generated';
+import { readAsyncApiPluginOptions, asyncapiPlugin } from '../config/plugin';
+import { assertAsyncApiTargetDefaults } from '../config/target-defaults';
 import { templateInputs } from '../config/template';
 import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
@@ -82,10 +85,34 @@ export async function addGeneratedProject(
         '" because its name or directory is in use.',
     );
   }
+  const tags = ['scope:shared', 'role:production'];
+  const nx = readNxJson(tree) ?? {};
+  if (
+    nx.plugins?.some(
+      (plugin) =>
+        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
+        asyncapiPlugin,
+    )
+  ) {
+    const inferred = readAsyncApiPluginOptions(nx);
+    assertAsyncApiTargetDefaults(
+      nx,
+      { name, root, tags },
+      inferred.codegenTargetName,
+      'codegen',
+    );
+    if (config.generatedMode === 'committed')
+      assertAsyncApiTargetDefaults(
+        nx,
+        { name, root, tags },
+        inferred.checkGeneratedTargetName,
+        'check-generated',
+      );
+  }
   addProjectConfiguration(tree, name, {
     root,
     projectType: 'library',
-    tags: ['scope:shared', 'role:production'],
+    tags,
   });
   writeJson(tree, manifest, contents);
   if (config.generatedMode === 'ephemeral')

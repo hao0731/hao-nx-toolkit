@@ -2,11 +2,13 @@ import {
   assertEffectiveInputs,
   contractInputs as inferredContractInputs,
 } from '../config/cache-inputs';
-import { contractTargets } from '../config/contract-targets';
+import {
+  assertContractTargetShape,
+  contractTargets,
+} from '../config/contract-targets';
 import {
   DependencyType,
   type CreateDependencies,
-  type ProjectConfiguration,
   readJsonFile,
 } from '@nx/devkit';
 import { posix } from 'node:path';
@@ -25,35 +27,6 @@ import { discoverInputs, workspacePath } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit';
-
-function requirePrerequisite(
-  project: ProjectConfiguration,
-  name: string,
-  target: string,
-  prerequisite: string,
-): void {
-  const present = project.targets?.[target]?.dependsOn?.some((dependency) => {
-    if (typeof dependency === 'string')
-      return (
-        dependency === prerequisite || dependency === `${name}:${prerequisite}`
-      );
-    if (dependency.target !== prerequisite || dependency.dependencies)
-      return false;
-    const projects = dependency.projects;
-    return (
-      projects === undefined ||
-      projects === name ||
-      (Array.isArray(projects) &&
-        projects.includes(name) &&
-        !projects.some((item) => item.startsWith('!')))
-    );
-  });
-  if (!present || project.targets?.[prerequisite]?.continuous) {
-    throw new Error(
-      `${name}:${target} must depend on ${name}:${prerequisite}. Keep the inferred dependsOn entry and wait for the prerequisite to complete.`,
-    );
-  }
-}
 
 export const createDependencies: CreateDependencies = (
   rawOptions,
@@ -105,45 +78,9 @@ export const createDependencies: CreateDependencies = (
     )
       continue;
 
-    const { validateTargetName, lintTargetName, bundleTargetName } = options;
-    for (const [target, kind] of [
-      [validateTargetName, 'validate'],
-      [lintTargetName, 'lint'],
-      [bundleTargetName, 'bundle'],
-    ]) {
-      if (project.targets?.[target]?.executor !== asyncapiPlugin + ':' + kind) {
-        throw new Error(
-          `${name}:${target} must use the AsyncAPI ${kind} executor. Remove the override or choose a distinct ${kind}TargetName.`,
-        );
-      }
-    }
-    requirePrerequisite(project, name, lintTargetName, validateTargetName);
-    requirePrerequisite(project, name, bundleTargetName, lintTargetName);
-    const breaking = project.targets?.[options.breakingTargetName];
-    if (breaking?.executor === asyncapiPlugin + ':breaking') {
-      if (breaking.cache !== false || breaking.continuous)
-        throw new Error(
-          `${name} compatibility comparison must remain uncached and run to completion.`,
-        );
-      requirePrerequisite(
-        project,
-        name,
-        options.breakingTargetName,
-        bundleTargetName,
-      );
-    }
-
+    const { bundleTargetName } = options;
     const { output } = resolveAsyncApiBundle(name, options);
-    const bundle = project.targets?.[bundleTargetName];
-    if (
-      bundle?.options?.output !== output ||
-      bundle.outputs?.length !== 1 ||
-      bundle.outputs[0] !== `{workspaceRoot}/${output}`
-    ) {
-      throw new Error(
-        `${name}:${bundleTargetName} must retain the exact inferred AsyncAPI bundle file. Set bundleDirectory in nx.json to change its location.`,
-      );
-    }
+    assertContractTargetShape(name, project, options, output);
 
     const { files, referencesComplete, rulesComplete } = discoverInputs(
       workspaceRoot,

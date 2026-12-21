@@ -197,6 +197,7 @@ it.each(['registry', 'tarball'])(
       expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual(
         plugins.map((name) => ({ plugin: scope + name })),
       );
+      await verifyTargetDefaultsBeforeAdoption(workspace, nx, name);
       if (installation === 'registry') {
         await nx([
           'generate',
@@ -315,6 +316,88 @@ async function withRegistry(
     server.closeAllConnections();
     await closed;
   }
+}
+
+async function verifyTargetDefaultsBeforeAdoption(
+  workspace: string,
+  nx: NxRun,
+  plugin: string,
+) {
+  const configPath = join(workspace, 'nx.json');
+  const originalConfig = await readFile(configPath, 'utf8');
+  const config = JSON.parse(originalConfig);
+  config.plugins[0].options = { bundleTargetName: 'event-bundle' };
+  const root = join(workspace, 'fixture');
+  const project = join(root, 'project.json');
+  const originalProject = await readFile(project, 'utf8');
+  await writeFile(
+    join(root, 'events.json'),
+    JSON.stringify({
+      asyncapi: '3.0.0',
+      info: { title: 'Events', version: '1.0.0' },
+      channels: {},
+    }),
+  );
+  const adopt = () =>
+    nx([
+      'generate',
+      plugin + ':adopt',
+      '--project=fixture',
+      '--entry=events.json',
+      '--no-interactive',
+    ]);
+  const paths = ['{projectRoot}/events.json'];
+  const executor = plugin + ':bundle';
+  for (const [key, defaults, diagnostic] of [
+    [
+      executor,
+      { inputs: paths },
+      /targetDefaults.*event-bundle must retain the inferred AsyncAPI inputs/s,
+    ],
+    [
+      'event-bundle',
+      { inputs: paths },
+      /targetDefaults.*event-bundle must retain the inferred AsyncAPI inputs/s,
+    ],
+    [
+      executor,
+      { dependsOn: [] },
+      /fixture:event-bundle must depend on fixture:lint/,
+    ],
+    [
+      'event-bundle',
+      { outputs: [] },
+      /event-bundle must retain the exact inferred AsyncAPI bundle file/,
+    ],
+  ] as const) {
+    config.targetDefaults = { [key]: defaults };
+    await writeFile(configPath, JSON.stringify(config));
+    const before = await nx(['show', 'projects', '--json']);
+    await expect(adopt()).rejects.toThrow(diagnostic);
+    expect(await readFile(project, 'utf8')).toBe(originalProject);
+    expect(
+      JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+    ).toEqual(JSON.parse(before.stdout));
+  }
+  config.targetDefaults = {
+    'event-bundle': { inputs: paths },
+    [executor]: {
+      inputs: ['...', ...paths],
+      dependsOn: ['lint'],
+      outputs: [
+        '{workspaceRoot}/dist/contracts/asyncapi/fixture/asyncapi.yaml',
+      ],
+    },
+  };
+  await writeFile(configPath, JSON.stringify(config));
+  await adopt();
+  await nx(['run', 'fixture:event-bundle', '--output-style=static']);
+  expect(
+    JSON.parse(await readFile(project, 'utf8')).metadata.asyncapi.entry,
+  ).toBe('events.json');
+  await writeFile(project, originalProject);
+  await writeFile(configPath, originalConfig);
+  await rm(join(root, 'events.json'));
 }
 
 async function verifyContracts(

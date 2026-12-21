@@ -1,5 +1,12 @@
-import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  getProjects,
+  readNxJson,
+  type Tree,
+} from '@nx/devkit';
 import { posix } from 'node:path';
+import { readAsyncApiPluginOptions, asyncapiPlugin } from '../../config/plugin';
+import { preflightContractDefaults } from '../../config/target-defaults';
 import { stringify } from 'yaml';
 import { checkLocation, projectName, relativePath } from '../paths';
 
@@ -138,6 +145,21 @@ export default async function contract(tree: Tree, options: ContractOptions) {
   ) {
     throw new Error(
       `Cannot create "${name}" in "${root}" because a project or scaffold path is in use. Choose a different directory or run asyncapi:adopt.`,
+    );
+  }
+
+  const nx = readNxJson(tree) ?? {};
+  if (
+    nx.plugins?.some(
+      (plugin) =>
+        (typeof plugin === 'string' ? plugin : plugin.plugin) ===
+        asyncapiPlugin,
+    )
+  ) {
+    preflightContractDefaults(
+      nx,
+      { name, root, tags },
+      readAsyncApiPluginOptions(nx),
     );
   }
 

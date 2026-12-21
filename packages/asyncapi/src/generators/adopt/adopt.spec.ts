@@ -77,3 +77,64 @@ it('rejects a package script with an Nx cache override before adoption', async (
   ).rejects.toThrow(/target "lint" collides with a package script/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it('rejects a destructive executor target default before adopting a project', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: ['@hao-nx-toolkit/asyncapi'],
+    targetDefaults: {
+      '@hao-nx-toolkit/asyncapi:bundle': {
+        inputs: ['{projectRoot}/project.json'],
+      },
+    },
+  });
+  writeJson(tree, 'legacy/project.json', { name: 'legacy' });
+  tree.write(
+    'legacy/asyncapi.yaml',
+    'asyncapi: 3.0.0\ninfo: { title: Legacy, version: 1.0.0 }\nchannels: {}\n',
+  );
+  const before = tree.listChanges();
+  await expect(
+    adopt(tree, { project: 'legacy', entry: 'asyncapi.yaml' }),
+  ).rejects.toThrow(/targetDefaults.*must retain the inferred AsyncAPI inputs/);
+  expect(tree.listChanges()).toEqual(before);
+});
+
+it.each([
+  [{ dependsOn: [] }, /event-bundle must depend on shipping_contract:lint/],
+  [
+    { outputs: [] },
+    /event-bundle must retain the exact inferred AsyncAPI bundle file/,
+  ],
+])(
+  'rejects a destructive filtered bundle default before editing package metadata (%j)',
+  async (override, error) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        {
+          plugin: '@hao-nx-toolkit/asyncapi',
+          options: { bundleTargetName: 'event-bundle' },
+        },
+      ],
+      targetDefaults: {
+        'event-bundle': [
+          { filter: { projects: ['name:shipping'] }, ...override },
+        ],
+      },
+    });
+    writeJson(tree, 'legacy/package.json', {
+      name: 'shipping_contract',
+      nx: {},
+    });
+    tree.write(
+      'legacy/asyncapi.yaml',
+      'asyncapi: 3.0.0\ninfo: { title: Legacy, version: 1.0.0 }\nchannels: {}\n',
+    );
+    const before = tree.listChanges();
+    await expect(
+      adopt(tree, { project: 'shipping_contract', entry: 'asyncapi.yaml' }),
+    ).rejects.toThrow(error);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
