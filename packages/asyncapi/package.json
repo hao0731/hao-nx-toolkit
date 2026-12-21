@@ -65,6 +65,7 @@
   },
   "dependencies": {
     "@nx/devkit": "24.0.0",
+    "minimatch": "10.2.5",
     "tslib": "^2.3.0",
     "yaml": "2.9.0"
   },

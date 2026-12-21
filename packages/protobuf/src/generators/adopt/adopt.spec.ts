@@ -205,3 +205,91 @@ it('rejects a continuous bundle default before adopting', async () => {
   ).rejects.toThrow(/specs:bundle.*non-continuous/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it.each(['directory:*/native', '*/native', 'tag:scope/*'])(
+  'rejects unsafe bundle defaults selected by %s before adopting',
+  async (selector) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: ['@hao-nx-toolkit/protobuf'],
+      targetDefaults: {
+        'bun*': [
+          {
+            filter: { projects: [selector] },
+            inputs: ['{projectRoot}/buf.yaml'],
+          },
+        ],
+      },
+    });
+    writeJson(tree, '.contracts/native/project.json', {
+      name: 'native',
+      tags: ['scope/.private'],
+    });
+    tree.write(
+      '.contracts/native/buf.yaml',
+      'version: v2\ndeps: [buf.build/googleapis/googleapis]\n',
+    );
+
+    const before = tree.listChanges();
+    await expect(adopt(tree, { project: 'native' })).rejects.toThrow(
+      /bundle.*retain.*inputs/i,
+    );
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it.each([
+  [
+    'selected additive default',
+    'bun*',
+    ['directory:*/native'],
+    ['...', '{projectRoot}/extra.txt'],
+  ],
+  ['excluded unsafe default', 'bun*', ['!directory:*/native'], []],
+  ['unsafe default under a non-glob key', 'b?ndle', ['*'], []],
+])(
+  'continues adoption validation with a %s',
+  async (_, key, projects, inputs) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: ['@hao-nx-toolkit/protobuf'],
+      targetDefaults: { [key]: [{ filter: { projects }, inputs }] },
+    });
+    writeJson(tree, '.contracts/native/project.json', { name: 'native' });
+    tree.write(
+      '.contracts/native/buf.yaml',
+      'version: v2\ndeps: [buf.build/googleapis/googleapis]\n',
+    );
+    const before = tree.listChanges();
+    await expect(adopt(tree, { project: 'native' })).rejects.toThrow(
+      /Missing .*buf\.lock/,
+    );
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it('preflights an unsafe default for a hidden project included in the plugin scope', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  writeJson(tree, 'nx.json', {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/protobuf',
+        include: ['**/project.json', '!**/archive/**', '**/archive/current/**'],
+        exclude: ['**/archive/**', '!**/archive/current/**'],
+      },
+    ],
+    targetDefaults: { bundle: { inputs: ['{projectRoot}/buf.yaml'] } },
+  });
+  const directory = '.contracts/archive/current';
+  writeJson(tree, directory + '/project.json', { name: 'current' });
+  tree.write(
+    directory + '/buf.yaml',
+    'version: v2\ndeps: [buf.build/googleapis/googleapis]\n',
+  );
+
+  const before = tree.listChanges();
+  await expect(adopt(tree, { project: 'current' })).rejects.toThrow(
+    /bundle.*retain.*inputs/i,
+  );
+  expect(tree.listChanges()).toEqual(before);
+});

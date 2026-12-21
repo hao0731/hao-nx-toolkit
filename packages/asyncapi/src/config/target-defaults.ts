@@ -3,7 +3,7 @@ import type {
   ProjectConfiguration,
   TargetConfiguration,
 } from '@nx/devkit';
-import { posix } from 'node:path';
+import { minimatch } from 'minimatch';
 import { assertInputExtension } from './cache-inputs';
 import { asyncapiPlugin, type ResolvedAsyncApiPluginOptions } from './plugin';
 import { assertContractTargetShape, contractTargets } from './contract-targets';
@@ -16,36 +16,66 @@ import {
 
 type ProjectIdentity = Pick<ProjectConfiguration, 'name' | 'root' | 'tags'>;
 
-function matchesProject(project: ProjectIdentity, selectors: string[]) {
+function isGlobSelector(pattern: string) {
+  // Keep the selector markers aligned with Nx's name, tag, and target key classification.
+  return /[[|*{}()]/.test(pattern);
+}
+
+function matchesProjectGlob(pattern: string, candidates: string[]) {
+  // Nx project selectors include dot-prefixed segments, unlike target key globs.
+  const matcher = minimatch.makeRe(pattern, { dot: true });
+  if (!matcher) throw new Error('Invalid glob pattern ' + pattern);
+  return candidates.some(
+    (candidate) => candidate === pattern || matcher.test(candidate),
+  );
+}
+
+function matchesProjectName(name: string, pattern: string) {
+  if (name === pattern) return true;
+  if (isGlobSelector(pattern)) return matchesProjectGlob(pattern, [name]);
+  // A name token also matches before an underscore, but not before a hyphen.
+  return new RegExp(`(?<![@a-zA-Z0-9-])${pattern}(?![@a-zA-Z0-9-])`, 'i').test(
+    name,
+  );
+}
+
+function matchesProject(
+  { name = '', root, tags = [] }: ProjectIdentity,
+  selectors: string[],
+) {
   let included = selectors[0]?.startsWith('!') ?? false;
   for (const selector of selectors) {
+    if (!selector || selector.startsWith('nx-cloud:')) continue;
     const excluded = selector.startsWith('!');
     const pattern = excluded ? selector.slice(1) : selector;
-    if (!pattern || pattern.startsWith('nx-cloud:')) continue;
-    const match = (candidate: string, value: string) =>
-      candidate === value || posix.matchesGlob(candidate, value);
-    const name = project.name ?? '';
-    const isGlob = (value: string) => /[[|*{}()]/.test(value);
-    const nameMatches = (value: string) =>
-      name === value ||
-      (isGlob(value)
-        ? match(name, value)
-        : new RegExp(
-            '(?<![@a-zA-Z0-9-])' + value + '(?![@a-zA-Z0-9-])',
-            'i',
-          ).test(name));
-    const matches =
-      ['*', 'tag:*', 'name:*', 'directory:*'].includes(pattern) ||
-      (pattern.startsWith('tag:')
-        ? project.tags?.some((tag) => {
-            const value = pattern.slice(4);
-            return tag === value || (isGlob(value) && match(tag, value));
-          })
-        : pattern.startsWith('directory:')
-          ? match(project.root, pattern.slice(10))
-          : pattern.startsWith('name:')
-            ? nameMatches(pattern.slice(5))
-            : nameMatches(pattern) || match(project.root, pattern));
+    if (pattern === name) {
+      included = !excluded;
+      continue;
+    }
+
+    const separator = pattern.indexOf(':');
+    const kind = separator === -1 ? '' : pattern.slice(0, separator);
+    const value = pattern.slice(separator + 1);
+    let matches = true;
+    if (value !== '*') {
+      switch (kind) {
+        case 'tag':
+          matches =
+            tags.includes(value) ||
+            (isGlobSelector(value) && matchesProjectGlob(value, tags));
+          break;
+        case 'name':
+          matches = matchesProjectName(name, value);
+          break;
+        case 'directory':
+          matches = matchesProjectGlob(value, [root]);
+          break;
+        default:
+          matches =
+            matchesProjectName(name, value) ||
+            matchesProjectGlob(value, [root]);
+      }
+    }
     if (matches) included = !excluded;
   }
   return included;
@@ -63,7 +93,13 @@ function asyncApiTargetDefaults(
     executor,
     target,
     ...Object.keys(defaults)
-      .filter((key) => key !== target && posix.matchesGlob(target, key))
+      .filter(
+        (key) =>
+          key !== executor &&
+          key !== target &&
+          isGlobSelector(key) &&
+          minimatch(target, key),
+      )
       .sort((a, b) => b.length - a.length),
   ];
   for (const key of keys) {

@@ -1,5 +1,6 @@
 import type { NxJsonConfiguration, ProjectConfiguration } from '@nx/devkit';
-import { matchesGlob, posix } from 'node:path';
+import { minimatch } from 'minimatch';
+import { posix } from 'node:path';
 import {
   assertContractInputs,
   isCachedContractExecutor,
@@ -76,7 +77,7 @@ function matches(
   let selected = patterns[0].startsWith('!');
   for (const pattern of patterns) {
     const negated = pattern.startsWith('!');
-    if (matchesGlob(file, negated ? pattern.slice(1) : pattern))
+    if (minimatch(file, negated ? pattern.slice(1) : pattern, { dot: true }))
       selected = !negated;
   }
   return selected;

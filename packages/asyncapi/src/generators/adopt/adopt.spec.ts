@@ -227,3 +227,60 @@ it.each([
   ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it.each(['directory:*/native', '*/native', 'tag:scope/*'])(
+  'rejects unsafe bundle defaults selected by %s before adopting',
+  async (selector) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: ['@hao-nx-toolkit/asyncapi'],
+      targetDefaults: {
+        'bun*': [{ filter: { projects: [selector] }, inputs: [] }],
+      },
+    });
+    writeJson(tree, '.contracts/native/project.json', {
+      name: 'native',
+      tags: ['scope/.private'],
+    });
+    tree.write(
+      '.contracts/native/events.yaml',
+      'asyncapi: 3.0.0\nchannels:\n  received:\n    $ref: ./missing.yaml\n',
+    );
+
+    const before = tree.listChanges();
+    await expect(
+      adopt(tree, { project: 'native', entry: 'events.yaml' }),
+    ).rejects.toThrow(/must retain the inferred AsyncAPI inputs/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);
+
+it.each([
+  [
+    'selected additive default',
+    'bun*',
+    ['directory:*/native'],
+    ['...', '{projectRoot}/extra.txt'],
+  ],
+  ['excluded unsafe default', 'bun*', ['!directory:*/native'], []],
+  ['unsafe default under a non-glob key', 'b?ndle', ['*'], []],
+])(
+  'continues adoption validation with a %s',
+  async (_, key, projects, inputs) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: ['@hao-nx-toolkit/asyncapi'],
+      targetDefaults: { [key]: [{ filter: { projects }, inputs }] },
+    });
+    writeJson(tree, '.contracts/native/project.json', { name: 'native' });
+    tree.write(
+      '.contracts/native/events.yaml',
+      'asyncapi: 3.0.0\nchannels:\n  received:\n    $ref: ./missing.yaml\n',
+    );
+    const before = tree.listChanges();
+    await expect(
+      adopt(tree, { project: 'native', entry: 'events.yaml' }),
+    ).rejects.toThrow(/Missing AsyncAPI document.*missing\.yaml/);
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

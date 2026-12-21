@@ -1,5 +1,5 @@
 import type { NxJsonConfiguration, TargetConfiguration } from '@nx/devkit';
-import { matchesGlob } from 'node:path';
+import { minimatch } from 'minimatch';
 
 type Defaults = NonNullable<NxJsonConfiguration['targetDefaults']>;
 type DefaultEntry = Extract<Defaults[string], unknown[]>[number];
@@ -13,43 +13,68 @@ interface TargetContext {
 }
 
 function isGlobSelector(pattern: string) {
-  // Nx classifies name and tag selectors before attempting any glob matching.
-  return [...'*|{}()['].some((marker) => pattern.includes(marker));
+  // Keep the selector markers aligned with Nx's name, tag, and target key classification.
+  return /[[|*{}()]/.test(pattern);
+}
+
+function matchesProjectGlob(pattern: string, candidates: string[]) {
+  // Nx project selectors include dot-prefixed segments, unlike target key globs.
+  const matcher = minimatch.makeRe(pattern, { dot: true });
+  if (!matcher) throw new Error('Invalid glob pattern ' + pattern);
+  return candidates.some(
+    (candidate) => candidate === pattern || matcher.test(candidate),
+  );
 }
 
 function matchesProjectName(name: string, pattern: string) {
-  // Nx also accepts a name token, e.g. "shipping" selects "shipping_contract".
   if (name === pattern) return true;
-  if (isGlobSelector(pattern)) return matchesGlob(name, pattern);
+  if (isGlobSelector(pattern)) return matchesProjectGlob(pattern, [name]);
+  // A name token also matches before an underscore, but not before a hyphen.
   return new RegExp(`(?<![@a-zA-Z0-9-])${pattern}(?![@a-zA-Z0-9-])`, 'i').test(
     name,
   );
 }
 
-function selectsProject(patterns: string[], context: TargetContext) {
-  let selected = patterns[0]?.startsWith('!') ?? false;
-  for (const pattern of patterns) {
-    const excludes = pattern.startsWith('!');
-    const value = excludes ? pattern.slice(1) : pattern;
-    if (!value || value.startsWith('nx-cloud:')) continue;
-    const separator = value.indexOf(':');
-    const kind = value.slice(0, separator);
-    const filter = value.slice(separator + 1);
-    const matches =
-      value === context.name ||
-      filter === '*' ||
-      (kind === 'tag' &&
-        (context.tags.includes(filter) ||
-          (isGlobSelector(filter) &&
-            context.tags.some((tag) => matchesGlob(tag, filter))))) ||
-      (kind === 'name' && matchesProjectName(context.name, filter)) ||
-      (kind === 'directory' && matchesGlob(context.root, filter)) ||
-      (!['tag', 'name', 'directory'].includes(kind) &&
-        (matchesProjectName(context.name, filter) ||
-          matchesGlob(context.root, filter)));
-    if (matches) selected = !excludes;
+function selectsProject(
+  selectors: string[],
+  { name, root, tags }: TargetContext,
+) {
+  let included = selectors[0]?.startsWith('!') ?? false;
+  for (const selector of selectors) {
+    if (!selector || selector.startsWith('nx-cloud:')) continue;
+    const excluded = selector.startsWith('!');
+    const pattern = excluded ? selector.slice(1) : selector;
+    if (pattern === name) {
+      included = !excluded;
+      continue;
+    }
+
+    const separator = pattern.indexOf(':');
+    const kind = separator === -1 ? '' : pattern.slice(0, separator);
+    const value = pattern.slice(separator + 1);
+    let matches = true;
+    if (value !== '*') {
+      switch (kind) {
+        case 'tag':
+          matches =
+            tags.includes(value) ||
+            (isGlobSelector(value) && matchesProjectGlob(value, tags));
+          break;
+        case 'name':
+          matches = matchesProjectName(name, value);
+          break;
+        case 'directory':
+          matches = matchesProjectGlob(value, [root]);
+          break;
+        default:
+          matches =
+            matchesProjectName(name, value) ||
+            matchesProjectGlob(value, [root]);
+      }
+    }
+    if (matches) included = !excluded;
   }
-  return selected;
+  return included;
 }
 
 function applies({ filter }: DefaultEntry, context: TargetContext) {
@@ -71,7 +96,13 @@ export function matchingDefaults(
     context.executor,
     target,
     ...Object.keys(defaults)
-      .filter((key) => key !== target && matchesGlob(target, key))
+      .filter(
+        (key) =>
+          key !== context.executor &&
+          key !== target &&
+          isGlobSelector(key) &&
+          minimatch(target, key),
+      )
       .sort((a, b) => b.length - a.length),
   ];
   for (const key of keys) {

@@ -135,6 +135,9 @@ importers:
       '@nx/devkit':
         specifier: 24.0.0
         version: 24.0.0(nx@24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23)))
+      minimatch:
+        specifier: 10.2.5
+        version: 10.2.5
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
@@ -230,6 +233,9 @@ importers:
       '@nx/devkit':
         specifier: 24.0.0
         version: 24.0.0(nx@24.0.0(@swc-node/register@1.11.1(@swc/core@1.15.47(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.47(@swc/helpers@0.5.23)))
+      minimatch:
+        specifier: 10.2.5
+        version: 10.2.5
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
