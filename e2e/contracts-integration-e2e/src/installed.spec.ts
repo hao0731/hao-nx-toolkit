@@ -42,6 +42,8 @@ it('counts toolkit packages at each install depth', () => {
   ]);
 });
 
+// On Windows, the sequential installs, Nx invocations and workspace cleanup
+// can exceed four minutes even when every command finishes within its limit.
 it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one workspace', async () => {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'toolkit-contracts-')),
@@ -304,7 +306,7 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
       );
     });
   }
-}, 240_000);
+}, 360_000);
 
 it.runIf(
   process.env.TOOLKIT_E2E_JAVA_GRPC === '1' &&
