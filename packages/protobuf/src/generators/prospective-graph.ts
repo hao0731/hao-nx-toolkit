@@ -3,6 +3,7 @@ import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
   type Tree,
+  workspaceRoot,
 } from '@nx/devkit';
 import { execFile } from 'node:child_process';
 import {
@@ -59,15 +60,29 @@ export function validateProspectivePeerGraph(
     )
   )
     return;
-  return replayGraph(tree, files, name, root, validate);
+  return replayGraph(tree, files, { name, root, validate });
+}
+
+type ProjectCheck = {
+  name: string;
+  root: string;
+  validate?: (project: ProjectConfiguration) => void;
+};
+
+export async function validateProspectiveInitialization(
+  tree: Tree,
+  files: Record<string, string | Buffer>,
+  project?: ProjectCheck,
+): Promise<void> {
+  if (tree.listChanges().length || !tree.isFile('package.json')) return;
+  if ((await realpath(tree.root)) !== (await realpath(workspaceRoot))) return;
+  await replayGraph(tree, files, project);
 }
 
 async function replayGraph(
   tree: Tree,
   files: Record<string, string | Buffer>,
-  name: string,
-  projectRoot: string,
-  validate?: (project: ProjectConfiguration) => void,
+  projectCheck?: ProjectCheck,
 ): Promise<void> {
   // Nx omits targets without executors from the current graph. Replay plugin
   // inference with the candidate manifest to see the actual merge order.
@@ -97,7 +112,12 @@ async function replayGraph(
     }
     const { stdout } = await run(
       process.execPath,
-      [resolve.resolve('nx/bin/nx.js'), 'show', 'project', name, '--json'],
+      [
+        resolve.resolve('nx/bin/nx.js'),
+        'show',
+        ...(projectCheck ? ['project', projectCheck.name] : ['projects']),
+        '--json',
+      ],
       {
         cwd: root,
         timeout: 120_000,
@@ -113,14 +133,18 @@ async function replayGraph(
         },
       },
     );
-    const project: ProjectConfiguration = JSON.parse(stdout);
-    if (project.name !== name || project.root !== projectRoot) {
-      throw new Error('The generated project identity does not match.');
+    if (projectCheck) {
+      const project: ProjectConfiguration = JSON.parse(stdout);
+      if (
+        project.name !== projectCheck.name ||
+        project.root !== projectCheck.root
+      )
+        throw new Error('The generated project identity does not match.');
+      projectCheck.validate?.(project);
     }
-    validate?.(project);
   } catch {
     throw new Error(
-      `Cannot configure "${name}" because the prospective Nx graph failed. Check the project's inferred target settings and plugin order.`,
+      `Cannot configure ${projectCheck ? `"${projectCheck.name}"` : 'Protobuf'} because the prospective Nx graph failed. Check the project's inferred target settings and plugin order.`,
     );
   } finally {
     await rm(scratch, { recursive: true, force: true });

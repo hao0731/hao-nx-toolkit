@@ -46,3 +46,20 @@ it('enables a single uncached governance target on an already initialized worksp
   expect(tree.read('protobuf-governance/project.json')).toEqual(config);
   expect(readNxJson(tree)?.plugins).toEqual([{ plugin }]);
 });
+
+it('rejects a continuous deletion check before creating governance', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  updateNxJson(tree, {
+    plugins: [{ plugin, options: { checkDeletionsTargetName: 'audit' } }],
+    targetDefaults: {
+      audit: [
+        { filter: { projects: ['protobuf-governance'] }, continuous: true },
+      ],
+    },
+  });
+  const before = tree.listChanges();
+  await expect(
+    init(tree, { governance: true, skipFormat: true }),
+  ).rejects.toThrow(/governance.*must remain uncached and run to completion/i);
+  expect(tree.listChanges()).toEqual(before);
+});

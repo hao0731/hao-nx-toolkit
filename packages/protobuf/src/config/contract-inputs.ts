@@ -61,3 +61,18 @@ export function hasInputExclusion(inputs: Inputs | undefined) {
     ) ?? false
   );
 }
+
+export function assertGovernanceTarget(
+  label: string,
+  target?: TargetConfiguration,
+): void {
+  if (
+    target?.executor !== protobufPlugin + ':check-deletions' ||
+    target.cache !== false ||
+    target.continuous
+  ) {
+    throw new Error(
+      `${label} governance must remain uncached and run to completion using the Protobuf deletion check.`,
+    );
+  }
+}

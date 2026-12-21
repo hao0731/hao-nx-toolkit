@@ -232,6 +232,27 @@ it.each(['tarball', 'nx add'])(
         '--skipFormat',
         '--no-interactive',
       ];
+      if (mode === 'tarball') {
+        const original = await readFile(nxJson, 'utf8');
+        const config = JSON.parse(original);
+        await writeFile(
+          nxJson,
+          JSON.stringify({
+            ...config,
+            targetDefaults: { 'check-deletions': { continuous: true } },
+          }),
+        );
+        const before = await workspaceDigest(workspace);
+        const projects = (await nx(['show', 'projects', '--json'])).stdout;
+        await expect(nx(init)).rejects.toThrow(
+          /governance.*run to completion/i,
+        );
+        expect(await workspaceDigest(workspace)).toBe(before);
+        expect((await nx(['show', 'projects', '--json'])).stdout).toBe(
+          projects,
+        );
+        await writeFile(nxJson, original);
+      }
       const before = await workspaceDigest(workspace);
       const dry = await nx([...init, '--dry-run']);
       expect(dry.stdout).toContain('protobuf-governance/project.json');
@@ -558,19 +579,25 @@ message Detail { string value = 1; }
           'protobuf-governance/project.json',
         );
         const savedGovernance = await readFile(governanceProject, 'utf8');
-        const overriddenGovernance = JSON.parse(savedGovernance);
-        overriddenGovernance.targets['check-deletions'].cache = true;
-        await writeFile(
-          governanceProject,
-          JSON.stringify(overriddenGovernance),
-        );
-        await expect(
-          nx([
-            'run',
-            'protobuf-governance:check-deletions',
-            '--output-style=static',
-          ]),
-        ).rejects.toThrow(/check-deletions.*uncached/is);
+        for (const override of [{ cache: true }, { continuous: true }]) {
+          const overriddenGovernance = JSON.parse(savedGovernance);
+          Object.assign(
+            overriddenGovernance.targets['check-deletions'],
+            override,
+          );
+          await writeFile(
+            governanceProject,
+            JSON.stringify(overriddenGovernance),
+          );
+          const changed = await workspaceDigest(workspace);
+          await expect(nx(['show', 'projects', '--json'])).rejects.toThrow(
+            /check-deletions.*uncached and run to completion/is,
+          );
+          await expect(nx(init)).rejects.toThrow(
+            /check-deletions.*uncached and run to completion/is,
+          );
+          expect(await workspaceDigest(workspace)).toBe(changed);
+        }
         await writeFile(governanceProject, savedGovernance);
         const baselineFile = 'reference.binpb';
         await writeFile(join(workspace, baselineFile), originalImage);
@@ -616,6 +643,41 @@ message Detail { string value = 1; }
           '-qm',
           'Baseline',
         );
+        const activeNx = await readFile(nxJson, 'utf8');
+        const dormantNx = JSON.parse(activeNx);
+        delete dormantNx.plugins;
+        const plainInit = init.filter(
+          (argument) => argument !== '--governance',
+        );
+        await writeFile(
+          nxJson,
+          JSON.stringify({
+            ...dormantNx,
+            targetDefaults: {
+              [packageName + ':bundle']: { inputs: [] },
+            },
+          }),
+        );
+        const dormantBytes = await workspaceDigest(workspace);
+        const dormantIndex = (await git('ls-files', '-s')).stdout;
+        const dormantGraph = (await nx(['show', 'projects', '--json'])).stdout;
+        for (const args of [plainInit, [...plainInit, '--dry-run'], init]) {
+          await expect(nx(args)).rejects.toThrow(/prospective Nx graph failed/);
+          expect(await workspaceDigest(workspace)).toBe(dormantBytes);
+          expect((await git('ls-files', '-s')).stdout).toBe(dormantIndex);
+          expect((await nx(['show', 'projects', '--json'])).stdout).toBe(
+            dormantGraph,
+          );
+        }
+        await writeFile(nxJson, JSON.stringify(dormantNx));
+        await nx(plainInit);
+        expect(JSON.parse(await readFile(nxJson, 'utf8')).plugins).toEqual([
+          { plugin: packageName },
+        ]);
+        const reactivated = await workspaceDigest(workspace);
+        await nx(init);
+        expect(await workspaceDigest(workspace)).toBe(reactivated);
+        await writeFile(nxJson, activeNx);
         const { stdout: baselineSha } = await git('rev-parse', 'HEAD');
         const { stdout: beforeIndex } = await git('write-tree');
         await breaking('--against=' + baselineSha);

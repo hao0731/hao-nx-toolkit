@@ -4,6 +4,7 @@ import { escapeOutputPath } from '../config/nx-output';
 import { relativePath } from '../generators/locations';
 import {
   assertContractInputs,
+  assertGovernanceTarget,
   isCachedContractExecutor,
   protobufPlugin,
 } from '../config/contract-inputs';
@@ -115,12 +116,8 @@ export function validateBundles(
       );
     }
     for (const [target, config] of Object.entries(project.targets ?? {})) {
-      if (
-        config.executor === protobufPlugin + ':check-deletions' &&
-        config.cache === true
-      ) {
-        throw new Error(`${name}:${target} must remain uncached.`);
-      }
+      if (config.executor === protobufPlugin + ':check-deletions')
+        assertGovernanceTarget(`${name}:${target}`, config);
     }
     if (
       project.metadata?.protobuf?.config !== 'buf.yaml' ||

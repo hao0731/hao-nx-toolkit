@@ -10,8 +10,14 @@ import {
   writeJson,
   type Tree,
   type ProjectGraph,
+  type TargetConfiguration,
 } from '@nx/devkit';
 import { parseProtobufPluginOptions, protobufPlugin } from '../../devkit';
+import { assertGovernanceTarget } from '../../config/contract-inputs';
+import {
+  matchingDefaults,
+  mergeContractTarget,
+} from '../contract/target-defaults';
 import { toolVersions } from '../../tools/versions';
 import {
   assertCanAddProjectRoot,
@@ -19,7 +25,7 @@ import {
 } from '../contract/preflight';
 import {
   candidateProject,
-  validateProspectivePeerGraph,
+  validateProspectiveInitialization,
 } from '../prospective-graph';
 import type { InitGeneratorSchema } from './schema';
 
@@ -34,12 +40,13 @@ function governanceNeeded(
   const existing =
     graph?.nodes[governanceProject]?.data ??
     getProjects(tree).get(governanceProject);
-  if (
-    existing?.root === governanceProject &&
-    existing.targets?.[target]?.executor === deletionExecutor &&
-    existing.targets[target].cache === false
-  )
+  if (existing?.root === governanceProject) {
+    assertGovernanceTarget(
+      governanceProject + ':' + target,
+      existing.targets?.[target],
+    );
     return false;
+  }
   if (
     existing ||
     tree.exists(governanceProject) ||
@@ -96,27 +103,59 @@ export default async function initGenerator(
     tags: ['scope:shared', 'role:production'],
     targets: { [target]: { executor: deletionExecutor, cache: false } },
   };
-  if (createGovernance && graph) {
-    await validateProspectivePeerGraph(
+  if (options.governance && (!graph || createGovernance)) {
+    const identity = {
+      name: governanceProject,
+      root: governanceProject,
+      tags: governance.tags,
+      executor: deletionExecutor,
+      plugin: undefined,
+    };
+    const authored = createGovernance
+      ? governance.targets[target]
+      : getProjects(tree).get(governanceProject)?.targets?.[target];
+    let effective: TargetConfiguration = {};
+    for (const layer of matchingDefaults(
+      updated.targetDefaults ?? {},
+      target,
+      identity,
+    ))
+      effective = mergeContractTarget(effective, layer);
+    if (authored)
+      effective = {
+        ...mergeContractTarget(effective, authored),
+        executor: authored.executor,
+      };
+    assertGovernanceTarget(governanceProject + ':' + target, effective);
+  }
+  if (!registered || createGovernance) {
+    await validateProspectiveInitialization(
       tree,
-      updated,
       {
-        ...candidateProject(tree, governanceProject, governance),
         ...(!registered ? { 'nx.json': JSON.stringify(updated) } : {}),
+        ...(createGovernance
+          ? candidateProject(tree, governanceProject, governance)
+          : {}),
+        ...(!declared.length
+          ? {
+              'package.json': JSON.stringify({
+                ...pkg,
+                devDependencies: { ...pkg.devDependencies, [buf]: version },
+              }),
+            }
+          : {}),
       },
-      governanceProject,
-      governanceProject,
-      (resolved) => {
-        const task = resolved.targets?.[target];
-        if (
-          task?.executor !== deletionExecutor ||
-          task.cache !== false ||
-          task.continuous
-        )
-          throw new Error(
-            'Governance must remain uncached and non-continuous.',
-          );
-      },
+      options.governance
+        ? {
+            name: governanceProject,
+            root: governanceProject,
+            validate: (resolved) =>
+              assertGovernanceTarget(
+                governanceProject + ':' + target,
+                resolved.targets?.[target],
+              ),
+          }
+        : undefined,
     );
   }
   if (!registered) {
