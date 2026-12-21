@@ -25,7 +25,10 @@ import {
   relativePath,
 } from '../locations';
 import type { PackageProject } from '../../config/plugin';
-import { preflightContract } from '../contract/preflight';
+import {
+  effectiveWorkspaceGraph,
+  preflightContract,
+} from '../contract/preflight';
 import type { AdoptOptions } from './schema';
 
 export function validateSources(
@@ -118,8 +121,9 @@ export default async function adoptGenerator(
     throw new Error('Supply --project or both --name and --directory.');
   }
   checkProjectName(name);
+  const graph = await effectiveWorkspaceGraph(tree);
   const directory = project
-    ? getProjects(tree).get(project)?.root
+    ? (graph?.nodes[project]?.data.root ?? getProjects(tree).get(project)?.root)
     : options.directory;
   if (!directory)
     throw new Error(
@@ -144,7 +148,7 @@ export default async function adoptGenerator(
       `Expected an existing Buf workspace config at "${configPath}".`,
     );
   const { modulePath, hasDependencies } = readBufWorkspace(source, configPath);
-  const existing = projectAt(tree, name, root);
+  const existing = projectAt(tree, name, root, graph);
   const projectConfig: Partial<ProjectConfiguration> = tree.isFile(projectFile)
     ? readJson<ProjectConfiguration>(tree, projectFile)
     : {};
@@ -192,6 +196,7 @@ export default async function adoptGenerator(
     projectConfig,
     manifest,
     npmTags,
+    { graph },
   );
   validateSources(tree, root, modulePath, hasDependencies);
   if (previous?.config === config) return;

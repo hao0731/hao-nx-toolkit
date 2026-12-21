@@ -27,6 +27,7 @@ import {
   validateBundles,
   validateNewProjectRoot,
 } from '../../graph/validate-bundles';
+import { projectAt } from '../locations';
 import { matchingDefaults, mergeContractTarget } from './target-defaults';
 
 export async function preflightContract(
@@ -37,10 +38,17 @@ export async function preflightContract(
   project: Partial<ProjectConfiguration>,
   manifest: PackageProject = {},
   npmTags: string[] = [],
+  adoption?: { graph: ProjectGraph | undefined },
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
-  const graph = await effectiveWorkspaceGraph(tree);
+  const graph = adoption ? adoption.graph : await effectiveWorkspaceGraph(tree);
+  const existing = projectAt(tree, name, root, graph);
+  if (existing && !adoption) {
+    throw new Error(
+      `Project "${name}" already exists at "${root}". Use protobuf:adopt for existing sources.`,
+    );
+  }
   const { peers, treeOutputs } = peerProjects(tree, nx, name, graph);
   validateNewProjectRoot(root, name, peers, treeOutputs);
   validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
@@ -49,6 +57,9 @@ export async function preflightContract(
     const options = parseProtobufPluginOptions(
       typeof entry === 'string' ? undefined : entry.options,
     );
+    if (adoption && existing && !projectAt(tree, name, root)) {
+      assertContractTargets(existing, {}, options, source);
+    }
     assertContractTargets(project, manifest, options, source);
     const targets = effectiveTargets(
       nx,
@@ -82,6 +93,9 @@ export function assertCanAddProjectRoot(
   name: string,
   graph: ProjectGraph | undefined,
 ) {
+  if (projectAt(tree, name, root, graph)) {
+    throw new Error(`Project "${name}" already exists at "${root}".`);
+  }
   const nx = readNxJson(tree) ?? {};
   const { peers, treeOutputs } = peerProjects(tree, nx, name, graph);
   validateNewProjectRoot(root, name, peers, treeOutputs);

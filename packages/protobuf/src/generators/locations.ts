@@ -1,4 +1,4 @@
-import { getProjects, type Tree } from '@nx/devkit';
+import { getProjects, type ProjectGraph, type Tree } from '@nx/devkit';
 import { lstatSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
@@ -41,8 +41,15 @@ export function checkLocation(tree: Tree, path: string): void {
   }
 }
 
-export function projectAt(tree: Tree, name: string, directory: string) {
-  const projects = getProjects(tree);
+export function projectAt(
+  tree: Tree,
+  name: string,
+  directory: string,
+  graph?: ProjectGraph,
+) {
+  const projects = graph
+    ? new Map(Object.values(graph.nodes).map(({ name, data }) => [name, data]))
+    : getProjects(tree);
   const existing = projects.get(name);
   if (existing && existing.root !== directory) {
     throw new Error(`Project "${name}" already exists at "${existing.root}".`);

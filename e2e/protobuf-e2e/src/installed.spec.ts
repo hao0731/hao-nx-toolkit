@@ -1910,6 +1910,96 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           );
           await mkdir(inferredRoot, { recursive: true });
           await writeFile(join(inferredRoot, 'protobuf-peer.fixture'), '');
+          const inferredPath = 'image ownership/inferred-guard';
+          const identityBefore = await workspaceDigest(workspace);
+          const indexBeforeIdentity = (await git('ls-files', '-s')).stdout;
+          const showPeer = () =>
+            nx(['show', 'project', 'inferred-owner', '--json']);
+          const graphBeforeIdentity = JSON.parse((await showPeer()).stdout);
+          for (const generator of ['contract', 'codegen']) {
+            const extras =
+              generator === 'codegen'
+                ? ['--contract=status-api', '--preset=go-grpc']
+                : [];
+            for (const [name, root, diagnostic] of [
+              [
+                'inferred-owner',
+                'distinct-project',
+                /already exists at .*inferred-guard/,
+              ],
+              [
+                'requested-name',
+                inferredPath,
+                /already contains project "inferred-owner"/,
+              ],
+              ['inferred-owner', inferredPath, /already exists/],
+            ] as const) {
+              await expect(
+                generate(
+                  generator,
+                  '--name=' + name,
+                  '--directory=' + root,
+                  ...extras,
+                ),
+              ).rejects.toThrow(diagnostic);
+            }
+          }
+          expect(JSON.parse((await showPeer()).stdout)).toEqual(
+            graphBeforeIdentity,
+          );
+          expect(await workspaceDigest(workspace)).toBe(identityBefore);
+          expect((await git('ls-files', '-s')).stdout).toBe(
+            indexBeforeIdentity,
+          );
+
+          const adoptionSource = join(workspace, 'identity-adopt');
+          for (const directory of [adoptionSource, inferredRoot]) {
+            await mkdir(join(directory, 'proto'), { recursive: true });
+            await writeFile(join(directory, 'buf.yaml'), config);
+            await writeFile(join(directory, 'proto', 'types.proto'), proto);
+          }
+          const beforeIdentityAdoption = await workspaceDigest(workspace);
+          await expect(
+            generate(
+              'adopt',
+              '--name=inferred-owner',
+              '--directory=identity-adopt',
+            ),
+          ).rejects.toThrow(/already exists at .*inferred-guard/);
+          await expect(
+            generate(
+              'adopt',
+              '--name=requested-name',
+              '--directory=' + inferredPath,
+            ),
+          ).rejects.toThrow(/already contains project "inferred-owner"/);
+          expect(await workspaceDigest(workspace)).toBe(beforeIdentityAdoption);
+          expect(JSON.parse((await showPeer()).stdout)).toEqual(
+            graphBeforeIdentity,
+          );
+          expect((await git('ls-files', '-s')).stdout).toBe(
+            indexBeforeIdentity,
+          );
+
+          await generate('adopt', '--project=inferred-owner');
+          const adoptedPeer = JSON.parse((await showPeer()).stdout);
+          expect(adoptedPeer).toMatchObject({
+            root: inferredPath,
+            metadata: { protobuf: { config: 'buf.yaml' } },
+            targets: graphBeforeIdentity.targets,
+          });
+          expect(await readFile(join(inferredRoot, 'buf.yaml'), 'utf8')).toBe(
+            config,
+          );
+          expect(
+            await readFile(join(inferredRoot, 'proto', 'types.proto'), 'utf8'),
+          ).toBe(proto);
+          await rm(join(inferredRoot, 'project.json'));
+          for (const directory of [adoptionSource, inferredRoot]) {
+            await rm(join(directory, 'buf.yaml'));
+            await rm(join(directory, 'proto'), { recursive: true });
+          }
+
           // Nx keeps the inferred executor and outputs when only metadata is authored.
           const authoredPeer = {
             models: { metadata: { description: 'Events' } },
