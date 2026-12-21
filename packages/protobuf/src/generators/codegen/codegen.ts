@@ -136,17 +136,6 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       `Cannot scaffold "${name}" over existing project, settings or output files.`,
     );
   }
-  for (const project of projects.values()) {
-    if (
-      project.root !== '.' &&
-      (root.startsWith(project.root + '/') ||
-        project.root.startsWith(root + '/'))
-    ) {
-      throw new Error(
-        `Generated project "${root}" overlaps "${project.root}".`,
-      );
-    }
-  }
   const cache = readLocalTemplate(
     templateText,
     'buf.gen.yaml',
@@ -166,6 +155,20 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
   const { consumer } = options;
   const finish = (graph?: ProjectGraph) => {
     assertCanAddProjectRoot(tree, root, name, graph);
+    const peers = graph
+      ? Object.values(graph.nodes).map(({ data }) => data)
+      : projects.values();
+    for (const project of peers) {
+      if (
+        project.root !== '.' &&
+        (root.startsWith(project.root + '/') ||
+          project.root.startsWith(root + '/'))
+      ) {
+        throw new Error(
+          `Generated project "${root}" overlaps "${project.root}".`,
+        );
+      }
+    }
     if (consumer === undefined) return scaffold();
     const target = inferCodegenName(tree);
     const connectProject = (projects: ProjectGraph) => {

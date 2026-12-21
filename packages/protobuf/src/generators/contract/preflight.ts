@@ -27,7 +27,7 @@ import {
   validateBundles,
   validateNewProjectRoot,
 } from '../../graph/validate-bundles';
-import { projectAt } from '../locations';
+import { checkLocation, projectAt } from '../locations';
 import { matchingDefaults, mergeContractTarget } from './target-defaults';
 
 export async function preflightContract(
@@ -49,6 +49,13 @@ export async function preflightContract(
       `Project "${name}" already exists at "${root}". Use protobuf:adopt for existing sources.`,
     );
   }
+  const generatedFile = root + '/' + codegenManifest;
+  checkLocation(tree, generatedFile);
+  if (tree.exists(generatedFile) || tree.children(generatedFile).length) {
+    throw new Error(
+      `Declare a separate Protobuf generated project instead of placing "${codegenManifest}" beside the contract at "${root}".`,
+    );
+  }
   const { peers, treeOutputs } = peerProjects(tree, nx, name, graph);
   validateNewProjectRoot(root, name, peers, treeOutputs);
   validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
@@ -68,7 +75,7 @@ export async function preflightContract(
       options,
       project,
       manifest,
-      npmTags,
+      [...npmTags, ...(existing?.tags ?? [])],
     );
 
     validateBundles(

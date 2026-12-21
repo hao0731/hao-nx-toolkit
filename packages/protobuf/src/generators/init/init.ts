@@ -9,16 +9,27 @@ import {
   updateNxJson,
   writeJson,
   type Tree,
+  type ProjectGraph,
 } from '@nx/devkit';
 import { parseProtobufPluginOptions, protobufPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
+import {
+  assertCanAddProjectRoot,
+  effectiveWorkspaceGraph,
+} from '../contract/preflight';
 import type { InitGeneratorSchema } from './schema';
 
 const governanceProject = 'protobuf-governance';
 const deletionExecutor = `${protobufPlugin}:check-deletions`;
 
-function governanceNeeded(tree: Tree, target: string): boolean {
-  const existing = getProjects(tree).get(governanceProject);
+function governanceNeeded(
+  tree: Tree,
+  target: string,
+  graph: ProjectGraph | undefined,
+): boolean {
+  const existing =
+    graph?.nodes[governanceProject]?.data ??
+    getProjects(tree).get(governanceProject);
   if (
     existing?.root === governanceProject &&
     existing.targets?.[target]?.executor === deletionExecutor &&
@@ -34,6 +45,7 @@ function governanceNeeded(tree: Tree, target: string): boolean {
       `Cannot create ${governanceProject} because its name or directory is already in use.`,
     );
   }
+  assertCanAddProjectRoot(tree, governanceProject, governanceProject, graph);
   return true;
 }
 
@@ -53,7 +65,9 @@ export default async function initGenerator(
   const pluginOptions = typeof entry === 'object' ? entry.options : undefined;
   const { checkDeletionsTargetName: target } =
     parseProtobufPluginOptions(pluginOptions);
-  const createGovernance = options.governance && governanceNeeded(tree, target);
+  const createGovernance =
+    options.governance &&
+    governanceNeeded(tree, target, await effectiveWorkspaceGraph(tree));
   const pkg = readJson(tree, 'package.json');
   const buf = '@bufbuild/buf';
   const version = toolVersions[buf];

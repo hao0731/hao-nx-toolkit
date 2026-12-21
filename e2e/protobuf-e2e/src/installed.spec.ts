@@ -1870,12 +1870,18 @@ message Detail { string value = 1; }
         await writeFile(
           join(workspace, inferencePlugin),
           `
-exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file) => {
+exports.createNodesV2 = ['**/protobuf-peer.fixture', (files, _options, context) => files.map((file) => {
   const root = file.slice(0, file.lastIndexOf('/'));
+  if (root === 'governance-owner') {
+    return [file, { projects: { [root]: { name: 'protobuf-governance', root } } }];
+  }
   return [file, { projects: { [root]: {
     name: 'inferred-owner',
+    projectType: 'application',
+    tags: ['peer:inferred'],
     root,
     targets: {
+      ...(require('node:fs').readFileSync(require('node:path').join(context.workspaceRoot, file), 'utf8') === 'override-inputs' ? { 'proto-image': { inputs: [] } } : {}),
       models: {
         executor: '@hao-nx-toolkit/asyncapi:codegen',
         outputs: ['{workspaceRoot}/foreign model output'],
@@ -1944,6 +1950,15 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
               ).rejects.toThrow(diagnostic);
             }
           }
+          await expect(
+            generate(
+              'codegen',
+              '--name=nested-peer',
+              '--directory=' + inferredPath + '/nested-peer',
+              '--contract=status-api',
+              '--preset=go-grpc',
+            ),
+          ).rejects.toThrow(/Generated project .* overlaps .*inferred-guard/);
           expect(JSON.parse((await showPeer()).stdout)).toEqual(
             graphBeforeIdentity,
           );
@@ -1951,6 +1966,54 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           expect((await git('ls-files', '-s')).stdout).toBe(
             indexBeforeIdentity,
           );
+
+          const governanceRoot = join(workspace, 'governance-owner');
+          await mkdir(governanceRoot);
+          await writeFile(join(governanceRoot, 'protobuf-peer.fixture'), '');
+          const governanceFile = join(
+            workspace,
+            'protobuf-governance/project.json',
+          );
+          const governanceSave = join(workspace, 'governance-backup.json');
+          await rename(governanceFile, governanceSave);
+          const beforeGovernance = await workspaceDigest(workspace);
+          const governanceGraph = await listProjects();
+          await expect(
+            generate('init', '--governance', '--skipInstall', '--skipFormat'),
+          ).rejects.toThrow(/name or directory is already in use/);
+          expect(await workspaceDigest(workspace)).toBe(beforeGovernance);
+          expect(await listProjects()).toEqual(governanceGraph);
+          await rm(governanceRoot, { recursive: true });
+          await rename(governanceSave, governanceFile);
+
+          const orphan = join(workspace, 'orphan-generated');
+          await mkdir(orphan);
+          await writeFile(join(orphan, 'protobuf.codegen.json'), '{}');
+          const beforeOrphan = await workspaceDigest(workspace);
+          const orphanGraph = await listProjects();
+          await expect(
+            generate(
+              'contract',
+              '--name=orphan-generated',
+              '--directory=orphan-generated',
+            ),
+          ).rejects.toThrow(/Declare a separate Protobuf generated project/);
+          expect(await workspaceDigest(workspace)).toBe(beforeOrphan);
+          expect(await listProjects()).toEqual(orphanGraph);
+          await rm(orphan, { recursive: true });
+
+          await mkdir(join(generatedRoot, 'proto'), { recursive: true });
+          await writeFile(join(generatedRoot, 'buf.yaml'), config);
+          await writeFile(join(generatedRoot, 'proto', 'types.proto'), proto);
+          const beforeMixedRole = await workspaceDigest(workspace);
+          const roleGraph = await listProjects();
+          await expect(
+            generate('adopt', '--project=status-go'),
+          ).rejects.toThrow(/Declare a separate Protobuf generated project/);
+          expect(await workspaceDigest(workspace)).toBe(beforeMixedRole);
+          expect(await listProjects()).toEqual(roleGraph);
+          await rm(join(generatedRoot, 'buf.yaml'));
+          await rm(join(generatedRoot, 'proto'), { recursive: true });
 
           const adoptionSource = join(workspace, 'identity-adopt');
           for (const directory of [adoptionSource, inferredRoot]) {
@@ -1981,10 +2044,53 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
             indexBeforeIdentity,
           );
 
+          const unsafeConfig = {
+            ...pathGuardConfig,
+            targetDefaults: {
+              ...pathGuardConfig.targetDefaults,
+              [packageName + ':bundle']: [
+                { filter: { projects: ['tag:peer:inferred'] }, inputs: [] },
+              ],
+            },
+          };
+          await writeFile(nxJson, JSON.stringify(unsafeConfig));
+          const beforeUnsafeTags = await workspaceDigest(workspace);
+          await expect(
+            generate('adopt', '--project=inferred-owner'),
+          ).rejects.toThrow(/retain the inferred Protobuf inputs/);
+          expect(await workspaceDigest(workspace)).toBe(beforeUnsafeTags);
+          expect(JSON.parse((await showPeer()).stdout)).toEqual(
+            graphBeforeIdentity,
+          );
+          await writeFile(nxJson, JSON.stringify(pathGuardConfig));
+
+          const overrideMarker = join(inferredRoot, 'protobuf-peer.fixture');
+          await writeFile(overrideMarker, 'override-inputs');
+          const beforeUnsafeTargets = await workspaceDigest(workspace);
+          await expect(
+            generate('adopt', '--project=inferred-owner'),
+          ).rejects.toThrow(/prospective Nx graph failed/);
+          expect(await workspaceDigest(workspace)).toBe(beforeUnsafeTargets);
+          expect(JSON.parse((await showPeer()).stdout)).toEqual(
+            graphBeforeIdentity,
+          );
+          const safeOrder = {
+            ...pathGuardConfig,
+            plugins: [
+              inferencePlugin,
+              ...pathGuardConfig.plugins.filter(
+                (plugin: string | { plugin: string }) =>
+                  plugin !== inferencePlugin,
+              ),
+            ],
+          };
+          await writeFile(nxJson, JSON.stringify(safeOrder));
           await generate('adopt', '--project=inferred-owner');
           const adoptedPeer = JSON.parse((await showPeer()).stdout);
           expect(adoptedPeer).toMatchObject({
             root: inferredPath,
+            projectType: 'application',
+            tags: ['peer:inferred'],
             metadata: { protobuf: { config: 'buf.yaml' } },
             targets: graphBeforeIdentity.targets,
           });
@@ -1995,6 +2101,8 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
             await readFile(join(inferredRoot, 'proto', 'types.proto'), 'utf8'),
           ).toBe(proto);
           await rm(join(inferredRoot, 'project.json'));
+          await writeFile(overrideMarker, '');
+          await writeFile(nxJson, JSON.stringify(pathGuardConfig));
           for (const directory of [adoptionSource, inferredRoot]) {
             await rm(join(directory, 'buf.yaml'));
             await rm(join(directory, 'proto'), { recursive: true });

@@ -29,6 +29,7 @@ import {
   effectiveWorkspaceGraph,
   preflightContract,
 } from '../contract/preflight';
+import { validateProspectivePeerGraph } from './prospective-graph';
 import type { AdoptOptions } from './schema';
 
 export function validateSources(
@@ -202,13 +203,20 @@ export default async function adoptGenerator(
   if (previous?.config === config) return;
 
   const metadata = { ...current.metadata, protobuf: { config } };
-  if (usePackage)
-    writeJson(tree, file, { ...manifest, nx: { ...current, metadata } });
-  else if (tree.isFile(file)) writeJson(tree, file, { ...current, metadata });
+  const type = !existing ? { projectType: 'library' as const } : {};
+  const configuration = usePackage
+    ? { ...manifest, nx: { ...current, metadata } }
+    : tree.isFile(file)
+      ? { ...current, metadata }
+      : { name, ...type, metadata };
+  if (graph && existing) {
+    await validateProspectivePeerGraph(tree, file, configuration, name);
+  }
+  if (usePackage || tree.isFile(file)) writeJson(tree, file, configuration);
   else
     addProjectConfiguration(tree, name, {
       root,
-      projectType: 'library',
+      ...type,
       metadata,
     });
 }
