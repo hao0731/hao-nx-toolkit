@@ -198,6 +198,8 @@ it.each(['registry', 'tarball'])(
         plugins.map((name) => ({ plugin: scope + name })),
       );
       await verifyTargetDefaultsBeforeAdoption(workspace, nx, name);
+      if (installation === 'tarball')
+        await verifyBundlePathPreflight(workspace, nx, name);
       if (installation === 'registry') {
         await nx([
           'generate',
@@ -217,6 +219,9 @@ it.each(['registry', 'tarball'])(
         await verifyRejectedGeneratedDirectory(workspace, nx, modelArgs, [
           'contracts/asyncapi/events/models',
         ]);
+        await verifyReservedGeneratedPaths(workspace, nx, modelArgs);
+        if (nxVersion.startsWith('24.'))
+          await verifyAuthoredReservedOutput(workspace, nx);
         await verifyGeneratedDefaults(workspace, nx, modelArgs);
         await nx([...modelArgs, '--directory=.generated/events-go']);
         await verifyContinuousCodegenRejected(workspace, nx);
@@ -250,7 +255,7 @@ it.each(['registry', 'tarball'])(
       await rm(workspace, { recursive: true, force: true });
     }
   },
-  240_000,
+  300_000,
 );
 
 async function snapshot(workspace: string): Promise<string> {
@@ -1119,6 +1124,144 @@ type FixtureRun = (
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
 
+async function verifyBundlePathPreflight(
+  workspace: string,
+  nx: NxRun,
+  plugin: string,
+) {
+  const nxJson = join(workspace, 'nx.json');
+  const original = await readFile(nxJson, 'utf8');
+  const config = JSON.parse(original);
+  const name = 'colliding-events';
+  const relativeRoot = 'contracts/asyncapi/' + name;
+  const root = join(workspace, relativeRoot);
+  const inferred = join(workspace, 'inferred-fixture');
+  await mkdir(inferred);
+  await writeFile(join(inferred, 'case.marker'), '');
+  await writeFile(
+    join(inferred, 'register.cjs'),
+    `exports.createNodesV2 = ['**/case.marker', (files) => files.map((file) =>
+      [file, { projects: { 'inferred-fixture': {
+        name: 'inferred-fixture', root: 'inferred-fixture',
+        targets: { image: {
+          executor: '@hao-nx-toolkit/protobuf:bundle',
+          outputs: ['{workspaceRoot}/foreign-image/colliding-events/asyncapi.yaml']
+        } }
+      } } }]
+    )];`,
+  );
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, 'asyncapi.yaml'),
+    'asyncapi: 3.0.0\ninfo: { title: Legacy, version: 1.0.0 }\nchannels: {}\n',
+  );
+  try {
+    for (const [bundleDirectory, kind, args] of [
+      [
+        'contracts/asyncapi',
+        'contract',
+        ['--format=json', '--directory=' + relativeRoot],
+      ],
+      [
+        'contracts/asyncapi',
+        'adopt',
+        ['--entry=asyncapi.yaml', '--directory=' + relativeRoot],
+      ],
+      ['fixture', 'contract', ['--directory=separate-collision']],
+      [
+        'inferred-fixture/bundles',
+        'contract',
+        ['--directory=separate-collision'],
+      ],
+      ['foreign-image', 'contract', ['--directory=separate-collision']],
+    ] as const) {
+      await writeFile(
+        nxJson,
+        JSON.stringify({
+          ...config,
+          plugins: [
+            './inferred-fixture/register.cjs',
+            { plugin, options: { bundleDirectory } },
+          ],
+        }),
+      );
+      const before = await snapshot(workspace);
+      const show = () => nx(['show', 'projects', '--json']);
+      const { stdout: baseline } = await show();
+      expect(JSON.parse(baseline)).toContain('inferred-fixture');
+      await expect(
+        nx([
+          'generate',
+          plugin + ':' + kind,
+          '--name=' + name,
+          ...args,
+          '--no-interactive',
+        ]),
+      ).rejects.toThrow(/colliding-events:bundle bundle output .* overlaps/);
+      expect(await snapshot(workspace)).toBe(before);
+      expect(JSON.parse((await show()).stdout)).toEqual(JSON.parse(baseline));
+    }
+  } finally {
+    await writeFile(nxJson, original);
+    await rm(root, { recursive: true, force: true });
+    await rm(inferred, { recursive: true, force: true });
+  }
+}
+
+async function verifyReservedGeneratedPaths(
+  workspace: string,
+  nx: NxRun,
+  args: string[],
+) {
+  const show = () => nx(['show', 'projects', '--json']);
+  const { stdout: baseline } = await show();
+  const before = await snapshot(workspace);
+  for (const directory of [
+    '.nx/reserved-generation',
+    'node_modules/reserved-generation',
+  ]) {
+    await expect(nx([...args, '--directory=' + directory])).rejects.toThrow(
+      /generated output .* contains a reserved directory/,
+    );
+    await expect(access(join(workspace, directory))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(await snapshot(workspace)).toBe(before);
+    expect(JSON.parse((await show()).stdout)).toEqual(JSON.parse(baseline));
+  }
+}
+
+async function verifyAuthoredReservedOutput(workspace: string, nx: NxRun) {
+  const directory = join(workspace, '.nx', 'authored-models');
+  await mkdir(directory, { recursive: true });
+  const show = () => nx(['show', 'projects', '--json']);
+  try {
+    await writeFile(
+      join(directory, 'project.json'),
+      JSON.stringify({ name: 'authored-models' }),
+    );
+    expect(JSON.parse((await show()).stdout)).toContain('authored-models');
+    const manifest = JSON.stringify({
+      mode: 'models',
+      language: 'go',
+      package: 'events',
+      contract: 'events',
+    });
+    const path = join(directory, 'asyncapi.codegen.json');
+    await writeFile(path, manifest);
+    await expect(show()).rejects.toThrow(
+      /generated output .* contains a reserved directory/,
+    );
+    expect(await readFile(path, 'utf8')).toBe(manifest);
+    await expect(access(join(directory, 'generated'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  expect(JSON.parse((await show()).stdout)).not.toContain('authored-models');
+}
+
 async function verifyGeneratedDefaults(
   workspace: string,
   nx: NxRun,
@@ -1300,12 +1443,14 @@ async function verifyModels(
     ],
     ['contracts/asyncapi/order-events/ports', 'contracts/asyncapi'],
   );
-  await verifyGeneratedDefaults(workspace, nx, [
+  const templateCommand = [
     'generate',
     '@hao-nx-toolkit/asyncapi:template',
     ...templateArgs,
     '--no-interactive',
-  ]);
+  ];
+  await verifyReservedGeneratedPaths(workspace, nx, templateCommand);
+  await verifyGeneratedDefaults(workspace, nx, templateCommand);
   const hiddenTemplateArgs = [
     ...templateArgs,
     '--directory=.generated/sample-ports',

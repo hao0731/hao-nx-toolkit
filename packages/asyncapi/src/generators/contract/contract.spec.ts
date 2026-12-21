@@ -27,3 +27,24 @@ it('rejects an occupied directory without partially writing a scaffold', async (
   ).rejects.toThrow(/path is in use/);
   expect(tree.listChanges()).toEqual(before);
 });
+
+it.each([
+  { bundleDirectory: 'contracts/asyncapi', peer: undefined },
+  { bundleDirectory: 'artifacts', peer: 'artifacts/events' },
+])(
+  'preflights the bundle path before scaffolding (%j)',
+  async ({ bundleDirectory, peer }) => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        { plugin: '@hao-nx-toolkit/asyncapi', options: { bundleDirectory } },
+      ],
+    });
+    if (peer) writeJson(tree, peer + '/project.json', { name: 'peer' });
+    const before = tree.listChanges();
+    await expect(contract(tree, { name: 'events' })).rejects.toThrow(
+      /events:bundle bundle output .* overlaps/,
+    );
+    expect(tree.listChanges()).toEqual(before);
+  },
+);

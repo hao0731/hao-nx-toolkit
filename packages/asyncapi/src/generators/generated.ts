@@ -20,6 +20,7 @@ import { readAsyncApiPluginOptions, asyncapiPlugin } from '../config/plugin';
 import { preflightGeneratedDefaults } from '../config/target-defaults';
 import { templateInputs } from '../config/template';
 import { codegenTarget } from '../graph/generated';
+import { preflightBundle } from './output-preflight';
 import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
 
@@ -96,6 +97,7 @@ export async function addGeneratedProject(
     )
   ) {
     const inferred = readAsyncApiPluginOptions(nx);
+    await preflightBundle(tree, projects, name, root, inferred);
     const templatePackage =
       config.mode === 'template'
         ? posix.join(config.template, 'package.json')

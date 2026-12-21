@@ -7,6 +7,7 @@ import {
 import { posix } from 'node:path';
 import { readAsyncApiPluginOptions, asyncapiPlugin } from '../../config/plugin';
 import { preflightContractDefaults } from '../../config/target-defaults';
+import { preflightBundle } from '../output-preflight';
 import { stringify } from 'yaml';
 import { checkLocation, projectName, relativePath } from '../paths';
 
@@ -156,11 +157,11 @@ export default async function contract(tree: Tree, options: ContractOptions) {
         asyncapiPlugin,
     )
   ) {
-    preflightContractDefaults(
-      nx,
-      { name, root, tags },
-      readAsyncApiPluginOptions(nx),
-    );
+    const plugin = readAsyncApiPluginOptions(nx);
+    await preflightBundle(tree, projects, name, root, plugin, [
+      ...files.keys(),
+    ]);
+    preflightContractDefaults(nx, { name, root, tags }, plugin);
   }
 
   addProjectConfiguration(tree, name, {

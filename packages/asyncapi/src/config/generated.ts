@@ -133,7 +133,19 @@ export function projectOutput(
 ) {
   if (root === '.')
     throw new Error('Create the generated project below the workspace root.');
-  return posix.join(root, config.outputDirectory);
+  const output = relativePath(
+    posix.join(root, config.outputDirectory),
+    'generated output',
+  );
+  if (
+    output
+      .split('/')
+      .some((part) => /^(?:\.git|\.nx|node_modules)$/i.test(part))
+  )
+    throw new Error(
+      `AsyncAPI generated output "${output}" contains a reserved directory.`,
+    );
+  return output;
 }
 
 export function overlaps(first: string, second: string): boolean {

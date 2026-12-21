@@ -38,6 +38,16 @@ export function discoverInputs(
   root: string,
   metadata: AsyncApiContractMetadata,
 ) {
+  return discoverContractFiles(root, metadata, (file) =>
+    readWorkspaceFile(workspace, file),
+  );
+}
+
+export function discoverContractFiles(
+  root: string,
+  metadata: AsyncApiContractMetadata,
+  read: (file: string) => string | null,
+) {
   const entry = posix.join(root, metadata.entry);
   const ruleset =
     metadata.ruleset === undefined
@@ -46,7 +56,7 @@ export function discoverInputs(
   const files = new Set([entry, ...(ruleset ? [ruleset] : [])]);
   let referencesComplete = false;
   try {
-    for (const file of readContractDocuments(workspace, root, metadata).keys())
+    for (const file of collectLocalDocuments(entry, read).keys())
       files.add(file);
     referencesComplete = true;
   } catch {
@@ -55,9 +65,7 @@ export function discoverInputs(
   let rulesComplete = !ruleset;
   if (ruleset) {
     try {
-      const { documents, complete } = collectRulesets(ruleset, (file) =>
-        readWorkspaceFile(workspace, file),
-      );
+      const { documents, complete } = collectRulesets(ruleset, read);
       for (const file of documents.keys()) files.add(file);
       rulesComplete = complete;
     } catch {

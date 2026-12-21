@@ -26,6 +26,8 @@ import {
   relativePath,
   validateContractFilePath,
 } from '../paths';
+import { discoverContractFiles } from '../../config/files';
+import { preflightBundle } from '../output-preflight';
 import { validateAdoption } from './preflight';
 
 export interface AdoptOptions {
@@ -170,6 +172,11 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
       throw new Error(`Ruleset "${rulesPath}" must be an existing local file.`);
     parseYamlConfig(contents, rulesPath);
   }
+  const { files } = discoverContractFiles(root, settings, (path) => {
+    checkLocation(tree, path);
+    return tree.read(path, 'utf8');
+  });
+  await preflightBundle(tree, projects, name, root, targetOptions, files);
   await validateAdoption(tree, posix.join(root, entry));
 
   const metadata = { ...config.metadata, asyncapi: settings };
