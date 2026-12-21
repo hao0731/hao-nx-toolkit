@@ -55,6 +55,9 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
     NX_DAEMON: 'false',
     NX_ISOLATE_PLUGINS: 'false',
     NX_NO_CLOUD: 'true',
+    // Keep nested task lines and cache markers stable on GitHub Actions.
+    NX_SKIP_LOG_GROUPING: 'true',
+    FORCE_COLOR: '0',
   });
   const run = (program: string, args: string[], cwd = workspace) =>
     execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
