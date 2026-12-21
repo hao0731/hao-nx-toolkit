@@ -1,4 +1,9 @@
 import type { ProjectConfiguration } from '@nx/devkit';
+import {
+  assertContractInputs,
+  isCachedContractExecutor,
+  protobufPlugin,
+} from '../config/contract-inputs';
 import { posix } from 'node:path';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import { safePath } from '../executors/contract';
@@ -12,12 +17,31 @@ export function validateBundles(
   );
   const images = new Map<string, string>();
   for (const [name, project] of Object.entries(projects)) {
+    for (const [target, config] of Object.entries(project.targets ?? {})) {
+      if (
+        config.executor === protobufPlugin + ':check-deletions' &&
+        config.cache === true
+      ) {
+        throw new Error(`${name}:${target} must remain uncached.`);
+      }
+    }
     if (
       project.metadata?.protobuf?.config !== 'buf.yaml' ||
       typeof project.metadata.protobufModule !== 'string'
     )
       continue;
     const targets = Object.entries(project.targets ?? {});
+    for (const [target, config] of targets) {
+      if (!config.executor?.startsWith(protobufPlugin + ':')) continue;
+      const executor = config.executor.slice(protobufPlugin.length + 1);
+      if (isCachedContractExecutor(executor) && config.cache === true) {
+        assertContractInputs(config.inputs, project.root, `${name}:${target}`);
+      }
+      if (executor === 'format' && config.cache === true) {
+        throw new Error(`${name}:${target} must remain uncached.`);
+      }
+    }
+
     const bundles = targets.filter(
       ([, target]) => target.executor === protobufBundleExecutor,
     );

@@ -7,6 +7,7 @@ import {
 } from '@nx/devkit';
 import { lstatSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
+import { contractInputs } from '../config/contract-inputs';
 import { escapeOutputPath } from '../config/nx-output';
 import {
   assertContractTargets,
@@ -175,25 +176,7 @@ export const createNodesV2: CreateNodesV2 = [
           'schema.binpb',
         );
         safePath(workspaceRoot, outputPath);
-        const inputs: NonNullable<TargetConfiguration['inputs']> = [
-          '{projectRoot}/**/*',
-          '{workspaceRoot}/package.json',
-          ...[
-            'pnpm-lock.yaml',
-            'package-lock.json',
-            'npm-shrinkwrap.json',
-            'yarn.lock',
-            'bun.lock',
-            'bun.lockb',
-          ].map((file) => '{workspaceRoot}/' + file),
-          { externalDependencies: [plugin, '@bufbuild/buf'] },
-          {
-            runtime: `node --no-warnings -e "const p=require('node:path');const r=p.dirname(require.resolve('${plugin}/package.json'));process.stdout.write(require(p.join(r,'dist/tools/cache-identity.js')).bufCacheIdentity(process.cwd(),Buffer.from('${Buffer.from(root).toString('base64')}','base64').toString('utf8')))"`,
-          },
-          { env: 'NODE_OPTIONS' },
-          { env: 'NODE_PATH' },
-          { env: 'BUF_CACHE_DIR' },
-        ];
+        const inputs = contractInputs(root);
         const targets: Record<string, TargetConfiguration> = {
           [options.lintTargetName]: {
             executor: plugin + ':lint',

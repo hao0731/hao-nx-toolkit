@@ -1,5 +1,10 @@
 import type { NxJsonConfiguration, ProjectConfiguration } from '@nx/devkit';
-import { matchesGlob } from 'node:path';
+import { matchesGlob, posix } from 'node:path';
+import {
+  assertContractInputs,
+  isCachedContractExecutor,
+  protobufPlugin,
+} from './contract-inputs';
 import { relativePath } from '../generators/locations';
 
 const defaults = {
@@ -51,7 +56,7 @@ export function parseProtobufPluginOptions(raw?: unknown) {
   return { ...targetNames, bundleDirectory };
 }
 
-export const protobufPlugin = '@hao-nx-toolkit/protobuf';
+export { protobufPlugin };
 
 export function registrations(config: NxJsonConfiguration) {
   return (
@@ -129,6 +134,21 @@ export function assertContractTargets(
       throw new Error(
         `${source}: rename Protobuf target "${name}" with the plugin TargetName option to preserve the existing target.`,
       );
+    }
+    for (const target of existing) {
+      if (isCachedContractExecutor(executor) && target?.cache !== false) {
+        assertContractInputs(
+          target?.inputs,
+          posix.dirname(source),
+          `${source}:${name}`,
+          true,
+        );
+      } else if (
+        !isCachedContractExecutor(executor) &&
+        target?.cache === true
+      ) {
+        throw new Error(`${source}:${name} must remain uncached.`);
+      }
     }
   }
 }

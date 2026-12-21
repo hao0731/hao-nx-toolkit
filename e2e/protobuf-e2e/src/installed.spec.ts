@@ -442,6 +442,76 @@ message Detail { string value = 1; }
           'dist/proto images/status-api/schema.binpb',
         );
         const originalImage = await readFile(image);
+        const statusProject = join(status, 'project.json');
+        const savedStatusProject = await readFile(statusProject, 'utf8');
+        const withInputs = async (name: string, inputs: string[]) => {
+          const configuration = JSON.parse(savedStatusProject);
+          configuration.targets = {
+            ...configuration.targets,
+            [name]: { inputs },
+          };
+          await writeFile(statusProject, JSON.stringify(configuration));
+        };
+        for (const name of ['proto-image', 'proto-lint', 'format-check']) {
+          await withInputs(name, ['{projectRoot}/buf.yaml']);
+          await expect(target('bundle')).rejects.toThrow(
+            new RegExp(name + '.*retain.*inputs', 'is'),
+          );
+        }
+        expect(await readFile(image)).toEqual(originalImage);
+        await withInputs('proto-image', ['...', '!{projectRoot}/**/*']);
+        await expect(target('bundle')).rejects.toThrow(
+          /proto-image.*retain.*inputs/is,
+        );
+        await withInputs('proto-image', ['...', '{workspaceRoot}/extra.txt']);
+        await target('bundle');
+        expect(await readFile(image)).toEqual(originalImage);
+        await writeFile(statusProject, savedStatusProject);
+
+        const originalNxConfig = await readFile(nxJson, 'utf8');
+        const overrideDefault = async (
+          key: string,
+          configuration: { inputs?: string[]; cache?: boolean },
+        ) => {
+          const config = JSON.parse(originalNxConfig);
+          config.targetDefaults = {
+            ...config.targetDefaults,
+            [key]: configuration,
+          };
+          await writeFile(nxJson, JSON.stringify(config));
+        };
+        await overrideDefault(packageName + ':bundle', {
+          inputs: ['{projectRoot}/buf.yaml'],
+        });
+        await expect(target('bundle')).rejects.toThrow(
+          /proto-image.*retain.*inputs/is,
+        );
+        await overrideDefault('proto-image', {
+          inputs: ['...', '{workspaceRoot}/extra.txt'],
+        });
+        await target('bundle');
+        await overrideDefault('format', { cache: true });
+        await expect(target('format')).rejects.toThrow(/format.*uncached/is);
+        await writeFile(nxJson, originalNxConfig);
+        const governanceProject = join(
+          workspace,
+          'protobuf-governance/project.json',
+        );
+        const savedGovernance = await readFile(governanceProject, 'utf8');
+        const overriddenGovernance = JSON.parse(savedGovernance);
+        overriddenGovernance.targets['check-deletions'].cache = true;
+        await writeFile(
+          governanceProject,
+          JSON.stringify(overriddenGovernance),
+        );
+        await expect(
+          nx([
+            'run',
+            'protobuf-governance:check-deletions',
+            '--output-style=static',
+          ]),
+        ).rejects.toThrow(/check-deletions.*uncached/is);
+        await writeFile(governanceProject, savedGovernance);
         const baselineFile = 'reference.binpb';
         await writeFile(join(workspace, baselineFile), originalImage);
         const breaking = (...options: string[]) =>

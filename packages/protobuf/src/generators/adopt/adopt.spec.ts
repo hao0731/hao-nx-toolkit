@@ -66,3 +66,17 @@ it('rejects a package script with a cache-only target before adopting', async ()
   ).rejects.toThrow(/rename Protobuf target "lint"/);
   expect(tree.listChanges()).toEqual(changes);
 });
+
+it('refuses to adopt a bundle whose authored inputs discard Protobuf cache inputs', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  tree.write('specs/buf.yaml', 'version: v2\n');
+  writeJson(tree, 'specs/project.json', {
+    name: 'specs',
+    targets: { bundle: { inputs: ['{projectRoot}/buf.yaml'] } },
+  });
+  const changes = tree.listChanges();
+  await expect(
+    adopt(tree, { name: 'specs', directory: 'specs' }),
+  ).rejects.toThrow(/bundle.*retain.*inputs/i);
+  expect(tree.listChanges()).toEqual(changes);
+});

@@ -35,6 +35,8 @@ The `bundle` executor builds a binary Buf image with imports and source location
 
 ## Inferred Protobuf tasks
 
+Keep the inferred inputs on cacheable `lint`, `format-check` and `bundle` targets. To add inputs in an authored target or a matching `targetDefaults` entry, use `"inputs": ["...", "{workspaceRoot}/extra.txt"]`. Replacing required inputs or adding exclusion patterns directly to these arrays is rejected. `format`, `breaking` and `check-deletions` run without caching.
+
 An adopted contract with `metadata.protobuf.config: "buf.yaml"` receives
 `lint`, `format-check`, `format`, and `bundle` targets. Bundle runs lint
 and writes `dist/contracts/protobuf/<project>/schema.binpb`. Only `format`
