@@ -39,7 +39,7 @@ function source(direction: 'send' | 'receive') {
 type Source = ReturnType<typeof source>;
 const payload = (value: Source) =>
   value.channels.orders.messages.created.payload;
-function compare(old: Source, current: unknown) {
+function compare(old: unknown, current: unknown) {
   return compareBundles(JSON.stringify(old), JSON.stringify(current));
 }
 
@@ -221,6 +221,88 @@ it.each([undefined, null])(
     );
   },
 );
+
+it.each(['orders', undefined, null])(
+  'requires review when an operation switches servers with channel address %s',
+  (address) => {
+    const before = source('send');
+    const baseline = {
+      ...before,
+      servers: {
+        primary: { host: 'primary.example.com:9092', protocol: 'kafka' },
+        secondary: { host: 'secondary.example.com:9092', protocol: 'kafka' },
+      },
+      channels: {
+        orders: {
+          ...before.channels.orders,
+          address,
+          servers: [{ $ref: '#/servers/primary' }],
+        },
+        standby: {
+          ...before.channels.orders,
+          address,
+          servers: [{ $ref: '#/servers/secondary' }],
+        },
+      },
+    };
+    const current = structuredClone(baseline);
+    current.operations.handle.channel.$ref = '#/channels/standby';
+    current.operations.handle.messages[0].$ref =
+      '#/channels/standby/messages/created';
+
+    expect(compare(baseline, current)).toContainEqual(
+      expect.objectContaining({
+        severity: 'review-required',
+        location: '/operations/handle/channel/servers',
+      }),
+    );
+  },
+);
+
+it('requires review when an operation switches to a channel with different bindings', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    channels: {
+      orders: {
+        ...before.channels.orders,
+        bindings: { kafka: { partitions: 1 } },
+      },
+      standby: {
+        ...before.channels.orders,
+        bindings: { kafka: { partitions: 2 } },
+      },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.operations.handle.channel.$ref = '#/channels/standby';
+  current.operations.handle.messages[0].$ref =
+    '#/channels/standby/messages/created';
+
+  expect(compare(baseline, current)).toContainEqual(
+    expect.objectContaining({
+      severity: 'review-required',
+      location: '/operations/handle/channel/bindings',
+    }),
+  );
+});
+
+it('accepts a switch to an equivalent channel with a different description', () => {
+  const before = source('send');
+  const baseline = {
+    ...before,
+    channels: {
+      orders: { ...before.channels.orders, description: 'Original' },
+      alias: { ...before.channels.orders, description: 'Alias' },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.operations.handle.channel.$ref = '#/channels/alias';
+  current.operations.handle.messages[0].$ref =
+    '#/channels/alias/messages/created';
+
+  expect(compare(baseline, current)).toEqual([]);
+});
 
 it('accepts aliases reorganized into local references', () => {
   const before = source('send');

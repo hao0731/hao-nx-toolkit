@@ -439,12 +439,20 @@ export function compareBundles(before: string, after: string): Finding[] {
       continue;
     }
     const current = mapping(newOperations[name]);
-    if (mapping(previous.channel).address !== mapping(current.channel).address)
+    const previousChannel = mapping(previous.channel);
+    const currentChannel = mapping(current.channel);
+    const channelPath = pointer(path, 'channel');
+    if (previousChannel.address !== currentChannel.address)
       diff.breaking(
         'operation-address-changed',
-        pointer(path, 'channel'),
+        channelPath,
         'This operation points to a new address.',
       );
+    diff.residual(previousChannel, currentChannel, channelPath, [
+      'address',
+      'messages',
+      ...descriptive,
+    ]);
     if (previous.action !== current.action)
       diff.breaking(
         'operation-direction-changed',
