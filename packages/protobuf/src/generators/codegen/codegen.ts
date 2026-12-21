@@ -3,6 +3,7 @@ import {
   createProjectGraphAsync,
   getProjects,
   readNxJson,
+  type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
 import { stringify } from 'yaml';
@@ -24,7 +25,10 @@ import {
   mergeContractTarget,
 } from '../contract/target-defaults';
 import { protobufPlugin } from '../../devkit';
-import { assertCanAddProjectRoot } from '../contract/preflight';
+import {
+  assertCanAddProjectRoot,
+  effectiveWorkspaceGraph,
+} from '../contract/preflight';
 import connect, { planConnection } from '../connect/connect';
 import {
   checkLocation,
@@ -143,7 +147,6 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       );
     }
   }
-  assertCanAddProjectRoot(tree, root, name);
   const cache = readLocalTemplate(
     templateText,
     'buf.gen.yaml',
@@ -161,20 +164,27 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     for (const [path, data] of Object.entries(files)) tree.write(path, data);
   };
   const { consumer } = options;
-  if (consumer === undefined) return scaffold();
-  const target = inferCodegenName(tree);
-  return createProjectGraphAsync().then((graph) => {
-    const apply = planConnection(
-      tree,
-      graph,
-      { consumer, generated: name },
-      target,
-      outputPath,
-      contract,
-    );
-    scaffold();
-    apply();
-  });
+  const finish = (graph?: ProjectGraph) => {
+    assertCanAddProjectRoot(tree, root, name, graph);
+    if (consumer === undefined) return scaffold();
+    const target = inferCodegenName(tree);
+    const connectProject = (projects: ProjectGraph) => {
+      const apply = planConnection(
+        tree,
+        projects,
+        { consumer, generated: name },
+        target,
+        outputPath,
+        contract,
+      );
+      scaffold();
+      apply();
+    };
+    return graph
+      ? connectProject(graph)
+      : createProjectGraphAsync().then(connectProject);
+  };
+  return effectiveWorkspaceGraph(tree)?.then(finish) ?? finish();
 }
 
 function preflightGeneratedTargets(

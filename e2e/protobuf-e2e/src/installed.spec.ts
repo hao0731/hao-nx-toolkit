@@ -1910,6 +1910,52 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
           );
           await mkdir(inferredRoot, { recursive: true });
           await writeFile(join(inferredRoot, 'protobuf-peer.fixture'), '');
+          // Nx keeps the inferred executor and outputs when only metadata is authored.
+          const authoredPeer = {
+            models: { metadata: { description: 'Events' } },
+          };
+          await writeFile(
+            join(inferredRoot, 'project.json'),
+            JSON.stringify({
+              name: 'inferred-owner',
+              targets: authoredPeer,
+            }),
+          );
+          const peerPackage = join(inferredRoot, 'package.json');
+          await writeFile(
+            peerPackage,
+            JSON.stringify({
+              name: 'inferred-owner',
+              private: true,
+              nx: {
+                targets: { openapi: { metadata: { description: 'Client' } } },
+              },
+            }),
+          );
+          const rootPackage = await readFile(manifest, 'utf8');
+          await writeFile(
+            manifest,
+            JSON.stringify({
+              ...JSON.parse(rootPackage),
+              workspaces: ['image ownership/inferred-guard'],
+            }),
+          );
+          const { targets: peerTargets } = JSON.parse(
+            (await nx(['show', 'project', 'inferred-owner', '--json'])).stdout,
+          );
+          expect(peerTargets.models).toMatchObject({
+            executor: '@hao-nx-toolkit/asyncapi:codegen',
+            outputs: ['{workspaceRoot}/foreign model output'],
+            metadata: { description: 'Events' },
+          });
+          expect(peerTargets.openapi).toMatchObject({
+            executor: '@hao-nx-toolkit/openapi-go:codegen',
+            outputs: [
+              '{projectRoot}/api[[]v1[]]/**/*',
+              '{workspaceRoot}/image ownership/inferred-guard/api[[]v1[]]/**/*',
+            ],
+            metadata: { description: 'Client' },
+          });
           const pendingRoot = join(workspace, 'pending-adopt');
           await mkdir(pendingRoot);
           await writeFile(join(pendingRoot, 'buf.yaml'), config);
@@ -1947,6 +1993,31 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
                 '--directory=' + output + '/pending-adopt',
               ),
             ).rejects.toThrow(/project root .* overlaps output/);
+          }
+          env.NX_CACHE_PROJECT_GRAPH = 'false';
+          try {
+            await expect(
+              generate(
+                'contract',
+                '--name=uncached-contract',
+                '--directory=foreign model output/uncached-contract',
+              ),
+            ).rejects.toThrow(
+              /project root .* overlaps output .*inferred-owner:models/,
+            );
+            await expect(
+              generate(
+                'codegen',
+                '--contract=status-api',
+                '--name=uncached-models',
+                '--directory=foreign model output/uncached-models',
+                '--preset=go-grpc',
+              ),
+            ).rejects.toThrow(
+              /project root .* overlaps output .*inferred-owner:models/,
+            );
+          } finally {
+            delete env.NX_CACHE_PROJECT_GRAPH;
           }
           await expect(
             generate('contract', '--name=node_modules', '--directory=regular'),
@@ -2008,6 +2079,7 @@ exports.createNodesV2 = ['**/protobuf-peer.fixture', (files) => files.map((file)
             await rename(authoredRoot, join(workspace, siblingRoot));
           }
           expect(await listProjects()).toEqual(cleanProjects);
+          await writeFile(manifest, rootPackage);
         } finally {
           await writeFile(nxJson, beforeAdoptionDefaults);
         }

@@ -1,14 +1,17 @@
 import {
+  createProjectGraphAsync,
   getProjects,
-  readCachedProjectGraph,
   readJson,
   readNxJson,
   type NxJsonConfiguration,
   type ProjectConfiguration,
+  type ProjectGraph,
+  type TargetConfiguration,
   type Tree,
   workspaceRoot,
 } from '@nx/devkit';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { codegenManifest, readCodegenManifest } from '../../config/codegen';
 import { inferredContractTargets } from '../../config/contract-targets';
 import {
@@ -26,7 +29,7 @@ import {
 } from '../../graph/validate-bundles';
 import { matchingDefaults, mergeContractTarget } from './target-defaults';
 
-export function preflightContract(
+export async function preflightContract(
   tree: Tree,
   source: string,
   root: string,
@@ -37,7 +40,8 @@ export function preflightContract(
 ) {
   const nx = readNxJson(tree) ?? {};
   const entries = registrations(nx);
-  const { peers, treeOutputs } = peerProjects(tree, nx, name);
+  const graph = await effectiveWorkspaceGraph(tree);
+  const { peers, treeOutputs } = peerProjects(tree, nx, name, graph);
   validateNewProjectRoot(root, name, peers, treeOutputs);
   validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
   for (const entry of entries.length ? entries : [protobufPlugin]) {
@@ -76,22 +80,32 @@ export function assertCanAddProjectRoot(
   tree: Tree,
   root: string,
   name: string,
+  graph: ProjectGraph | undefined,
 ) {
   const nx = readNxJson(tree) ?? {};
-  const { peers, treeOutputs } = peerProjects(tree, nx, name);
+  const { peers, treeOutputs } = peerProjects(tree, nx, name, graph);
   validateNewProjectRoot(root, name, peers, treeOutputs);
   validateBundles(tree.root, { ...peers, [name]: { root } }, treeOutputs);
 }
 
-function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
+function peerProjects(
+  tree: Tree,
+  nx: NxJsonConfiguration,
+  name: string,
+  graph: ProjectGraph | undefined,
+) {
   const entries = registrations(nx);
-  const peers = cachedPeers(tree, name);
+  const peers: Record<string, ProjectConfiguration> = Object.fromEntries(
+    Object.values(graph?.nodes ?? {})
+      .filter((node) => node.name !== name)
+      .map(({ name, data }) => [name, data]),
+  );
   const treeOutputs: ContractOutput[] = [];
   for (const [peer, { root }] of getProjects(tree)) {
     if (peer === name) continue;
-    const cached = peers[peer];
-    const knownTargets = cached?.root === root ? cached.targets : undefined;
-    peers[peer] = { root, targets: knownTargets };
+    // The graph has already merged plugin inference, defaults, and manifest layers.
+    if (peers[peer]?.root === root) continue;
+    peers[peer] = { root };
     if (root === '.') continue;
     const projectFile = root + '/project.json';
     const packageFile = root + '/package.json';
@@ -107,8 +121,12 @@ function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
           ...(manifest.keywords ?? []).map((keyword) => 'npm:' + keyword),
         ]
       : [];
-    const authoredTargets = { ...manifest.nx?.targets, ...project.targets };
-    peers[peer].targets = { ...knownTargets, ...authoredTargets };
+    const authoredTargets = { ...manifest.nx?.targets };
+    for (const [target, layer] of Object.entries(project.targets ?? {})) {
+      const base = authoredTargets[target];
+      authoredTargets[target] = mergeAuthoredTarget(base, layer);
+    }
+    peers[peer].targets = authoredTargets;
     const codegenFile = root + '/' + codegenManifest;
     const codegen = tree.read(codegenFile, 'utf8');
     if (
@@ -151,24 +169,29 @@ function peerProjects(tree: Tree, nx: NxJsonConfiguration, name: string) {
   return { peers, treeOutputs };
 }
 
-function cachedPeers(
-  tree: Tree,
-  name: string,
-): Record<string, ProjectConfiguration> {
-  // Nx builds the graph before invoking a CLI generator. A composed Tree has its
-  // own source of truth and may already change the graph on disk.
-  if (tree.listChanges().length || !tree.isFile('nx.json')) return {};
-  try {
-    if (realpathSync(tree.root) !== realpathSync(workspaceRoot)) return {};
-    return Object.fromEntries(
-      Object.entries(readCachedProjectGraph().nodes)
-        .filter(([peer]) => peer !== name)
-        .map(([peer, { data }]) => [peer, data]),
-    );
-  } catch {
-    // Standalone generator calls can run before Nx has built a graph.
-    return {};
-  }
+export function effectiveWorkspaceGraph(tree: Tree) {
+  // The disk graph cannot reflect the changes in a composed generator's Tree.
+  if (
+    tree.listChanges().length ||
+    !existsSync(join(tree.root, 'nx.json')) ||
+    realpathSync(tree.root) !== realpathSync(workspaceRoot)
+  )
+    return;
+  return createProjectGraphAsync();
+}
+
+function mergeAuthoredTarget(
+  base: TargetConfiguration | undefined,
+  layer: TargetConfiguration,
+) {
+  if (
+    !base ||
+    layer.command ||
+    (base.executor && layer.executor && base.executor !== layer.executor)
+  )
+    return layer;
+  const result = mergeContractTarget(base, layer);
+  return { ...result, executor: layer.executor ?? base.executor };
 }
 
 function effectiveTargets(

@@ -184,7 +184,15 @@ export default async function adoptGenerator(
           ...(manifest.keywords ?? []).map((keyword) => 'npm:' + keyword),
         ]
       : [];
-  preflightContract(tree, file, root, name, projectConfig, manifest, npmTags);
+  await preflightContract(
+    tree,
+    file,
+    root,
+    name,
+    projectConfig,
+    manifest,
+    npmTags,
+  );
   validateSources(tree, root, modulePath, hasDependencies);
   if (previous?.config === config) return;
 

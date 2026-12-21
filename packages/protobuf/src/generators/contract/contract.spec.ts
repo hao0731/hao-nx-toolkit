@@ -103,3 +103,30 @@ it.each([
     'lib/api-v1/sibling',
   );
 });
+
+it('preserves package output ownership when a composed Tree adds project target metadata', async () => {
+  const tree = createTreeWithEmptyWorkspace();
+  tree.write(
+    'lib/package.json',
+    JSON.stringify({
+      name: 'peer',
+      nx: {
+        targets: {
+          models: {
+            executor: '@hao-nx-toolkit/asyncapi:codegen',
+            outputs: ['{projectRoot}/generated'],
+          },
+        },
+      },
+    }),
+  );
+  addProjectConfiguration(tree, 'peer', {
+    root: 'lib',
+    targets: { models: { metadata: { description: 'Events' } } },
+  });
+  const before = tree.listChanges();
+  await expect(
+    contract(tree, { name: 'child', directory: 'lib/generated/child' }),
+  ).rejects.toThrow(/overlaps output "lib\/generated"/);
+  expect(tree.listChanges()).toEqual(before);
+});

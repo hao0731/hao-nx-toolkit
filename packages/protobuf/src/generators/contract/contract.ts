@@ -109,7 +109,7 @@ export default async function contractGenerator(
         `Cannot create contract because "${path}" already exists.`,
       );
   }
-  preflightContract(tree, paths[0], root, name, { tags });
+  await preflightContract(tree, paths[0], root, name, { tags });
   addProjectConfiguration(tree, name, {
     root,
     projectType: 'library',
