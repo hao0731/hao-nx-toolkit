@@ -109,7 +109,6 @@ export async function addGeneratedProject(
       nx,
       { name, root, tags },
       inferred,
-      output,
       codegenTarget(config, output, inferred, dependencies),
       config.generatedMode === 'committed',
     );

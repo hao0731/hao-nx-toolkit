@@ -49,9 +49,14 @@ it.each([
   },
 );
 
-it.each([true, false])(
-  'rejects a contract root containing a foreign bundle (AsyncAPI registered: %s)',
-  async (registered) => {
+it.each([
+  [true, 'images', 'images'],
+  [false, 'images', 'images'],
+  [true, '!images', './{!}images'],
+  [false, '!images', './{!}images'],
+])(
+  'rejects a contract root containing a foreign bundle (registered: %s, directory: %s)',
+  async (registered, directory, declaration) => {
     const tree = createTreeWithEmptyWorkspace();
     if (registered)
       writeJson(tree, 'nx.json', { plugins: ['@hao-nx-toolkit/asyncapi'] });
@@ -60,13 +65,13 @@ it.each([true, false])(
       targets: {
         image: {
           executor: '@hao-nx-toolkit/protobuf:bundle',
-          outputs: ['{workspaceRoot}/images/native/schema.binpb'],
+          outputs: ['{workspaceRoot}/' + declaration + '/native/schema.binpb'],
         },
       },
     });
     const before = tree.listChanges();
     await expect(
-      contract(tree, { name: 'events', directory: 'images/native' }),
+      contract(tree, { name: 'events', directory: directory + '/native' }),
     ).rejects.toThrow(/images\/native.*overlaps/);
     expect(tree.listChanges()).toEqual(before);
   },

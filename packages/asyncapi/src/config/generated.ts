@@ -145,7 +145,26 @@ export function projectOutput(
     throw new Error(
       `AsyncAPI generated output "${output}" contains a reserved directory.`,
     );
+  // Nx 23.2 cannot reliably capture these literal output paths.
+  if (output.startsWith('!') || /[()]/.test(output)) {
+    throw new Error(
+      `AsyncAPI generated output "${output}" cannot be cached safely. Choose an output path that does not start with "!" or contain parentheses.`,
+    );
+  }
   return output;
+}
+
+export function generatedOutputGlob(output: string): string {
+  return output.replace(/[[\]{}*?]/g, '[$&]') + '/**/*';
+}
+
+export function generatedOutputPattern(output: string): string {
+  const glob = generatedOutputGlob(output);
+  if (glob === output + '/**/*') return '{workspaceRoot}/' + output;
+  // Nx 23.2 needs a descendant pattern for an escaped directory. Anchor
+  // escaped first segments so Nx accepts the output declaration.
+  const anchor = glob.split('/')[0] === output.split('/')[0] ? '' : './';
+  return '{workspaceRoot}/' + anchor + glob;
 }
 
 export function overlaps(first: string, second: string): boolean {

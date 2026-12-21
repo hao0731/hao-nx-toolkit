@@ -224,7 +224,6 @@ export function preflightGeneratedDefaults(
   nx: NxJsonConfiguration,
   project: ProjectIdentity & { name: string },
   options: ResolvedAsyncApiPluginOptions,
-  output: string,
   codegen: TargetConfiguration,
   committed: boolean,
 ) {
@@ -254,13 +253,7 @@ export function preflightGeneratedDefaults(
       }),
     },
   };
-  checkGeneratedTarget(
-    project.name,
-    prospective,
-    output,
-    codegenTargetName,
-    codegen,
-  );
+  checkGeneratedTarget(project.name, prospective, codegenTargetName, codegen);
   if (committed)
     assertDriftTarget(
       project.name,

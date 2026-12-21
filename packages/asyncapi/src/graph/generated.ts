@@ -9,6 +9,7 @@ import { workspacePath } from '../config/files';
 import { templateInputs } from '../config/template';
 import {
   codegenManifest,
+  generatedOutputPattern,
   overlaps,
   parseGeneratedConfiguration,
   projectOutput,
@@ -95,7 +96,7 @@ export function codegenTarget(
         env,
       })),
     ],
-    outputs: ['{workspaceRoot}/' + output],
+    outputs: [generatedOutputPattern(output)],
   };
 }
 
@@ -151,7 +152,6 @@ function sameBundleDependency(
 export function checkGeneratedTarget(
   name: string,
   project: ProjectConfiguration,
-  output: string,
   targetName: string,
   expected: TargetConfiguration,
 ) {
@@ -161,7 +161,7 @@ export function checkGeneratedTarget(
     target?.executor !== expected.executor ||
     target?.continuous ||
     target?.outputs?.length !== 1 ||
-    target.outputs[0] !== '{workspaceRoot}/' + output ||
+    target.outputs[0] !== expected.outputs?.[0] ||
     (target.options && Object.keys(target.options).length > 0) ||
     (target.configurations && Object.keys(target.configurations).length > 0) ||
     !target.dependsOn?.some((dependency) =>

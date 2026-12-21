@@ -227,6 +227,7 @@ it.each(['registry', 'tarball'])(
         await nx([...modelArgs, '--directory=.generated/events-go']);
         await verifyContinuousCodegenRejected(workspace, nx);
         await nx(['run', 'events-go:codegen', '--output-style=static']);
+        await verifyBracketedModelRestore(workspace, nx, modelArgs);
         expect(local('@asyncapi/modelina/package.json').version).toBe('5.10.1');
       }
       if (installation === 'tarball') {
@@ -1150,6 +1151,9 @@ async function verifyBundlePathPreflight(
         targets: { image: {
           executor: '@hao-nx-toolkit/protobuf:bundle',
           outputs: ['{workspaceRoot}/foreign-image/colliding-events/asyncapi.yaml']
+        }, escapedImage: {
+          executor: '@hao-nx-toolkit/protobuf:bundle',
+          outputs: ['{workspaceRoot}/./{!}images/inventory/schema.binpb']
         }, codegen: {
           executor: '@hao-nx-toolkit/protobuf:codegen',
           outputs: ['{workspaceRoot}/foreign-codegen/ports']
@@ -1236,6 +1240,12 @@ async function verifyBundlePathPreflight(
       join(root, 'asyncapi.yaml'),
       join(workspace, adoptedRoot, 'asyncapi.yaml'),
     );
+    const escapedAdoptionRoot = '!images/inventory';
+    await mkdir(join(workspace, escapedAdoptionRoot), { recursive: true });
+    await copyFile(
+      join(root, 'asyncapi.yaml'),
+      join(workspace, escapedAdoptionRoot, 'asyncapi.yaml'),
+    );
     const show = () => nx(['show', 'projects', '--json']);
     const { stdout: baseline } = await show();
     expect(JSON.parse(baseline)).toContain('path-guard-models');
@@ -1246,6 +1256,20 @@ async function verifyBundlePathPreflight(
         'foreign-image',
         [],
         /overlaps output .*foreign-image/,
+      ],
+      [
+        'contract',
+        'reverse-escaped-image',
+        '!images',
+        [],
+        /overlaps output .*schema\.binpb/,
+      ],
+      [
+        'adopt',
+        'adopt-escaped-image',
+        escapedAdoptionRoot,
+        ['--entry=asyncapi.yaml'],
+        /overlaps output .*schema\.binpb/,
       ],
       [
         'adopt',
@@ -1332,6 +1356,7 @@ async function verifyBundlePathPreflight(
     await writeFile(nxJson, original);
     await rm(root, { recursive: true, force: true });
     await rm(inferred, { recursive: true, force: true });
+    await rm(join(workspace, '!images'), { recursive: true, force: true });
     await rm(join(workspace, 'foreign-codegen'), {
       recursive: true,
       force: true,
@@ -1342,6 +1367,35 @@ async function verifyBundlePathPreflight(
     });
     await rm(join(workspace, modelRoot), { recursive: true, force: true });
   }
+}
+
+async function verifyBracketedModelRestore(
+  workspace: string,
+  nx: NxRun,
+  args: string[],
+) {
+  const root = 'bracketed/model[v1]';
+  const lookalike = join(workspace, 'bracketed/modelv/generated/manual.go');
+  const output = join(workspace, root, 'generated');
+  await mkdir(dirname(lookalike), { recursive: true });
+  await writeFile(lookalike, 'package manual\n');
+  await nx([
+    ...args.filter((arg) => !arg.startsWith('--name=')),
+    '--name=bracketed-model',
+    '--directory=' + root,
+  ]);
+  const run = () =>
+    nx(['run', 'bracketed-model:codegen', '--output-style=static']);
+  await run();
+  const before = await snapshot(output);
+  expect(await readdir(output)).not.toHaveLength(0);
+  await rm(output, { recursive: true });
+  await writeFile(lookalike, 'package changed\n');
+  expect((await run()).stdout).toMatch(
+    /bracketed-model:codegen +\[local cache\]/,
+  );
+  expect(await snapshot(output)).toEqual(before);
+  expect(await readFile(lookalike, 'utf8')).toBe('package changed\n');
 }
 
 async function verifyReservedGeneratedPaths(

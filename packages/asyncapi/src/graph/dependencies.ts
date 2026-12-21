@@ -144,13 +144,7 @@ export const createDependencies: CreateDependencies = (
           ' must refer to an AsyncAPI contract with an inferred bundle target.',
       );
     }
-    checkGeneratedTarget(
-      name,
-      project,
-      output,
-      options.codegenTargetName,
-      target,
-    );
+    checkGeneratedTarget(name, project, options.codegenTargetName, target);
     if (config.generatedMode === 'committed')
       assertDriftTarget(
         name,

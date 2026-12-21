@@ -43,6 +43,7 @@ export function foreignContractOutputs(
             : declaration;
         const path = literal
           .replace(/^\{(?:workspaceRoot|projectRoot)\}\/(?:\.\/)?/, '')
+          .replace(/^\{!\}/, '!')
           .replace(/\[([[\]{}()*?])\]/g, '$1');
         outputs.push([
           name + ':' + target,
