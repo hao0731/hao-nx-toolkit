@@ -4,10 +4,9 @@ import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
 } from '@nx/devkit';
-import { minimatch } from 'minimatch';
 import { posix } from 'node:path';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
-import { asyncapiPlugin } from '../config/plugin';
+import { asyncapiPlugin, matchesPluginManifest } from '../config/plugin';
 import { readWorkspaceFile } from '../config/files';
 import { projectName } from '../generators/paths';
 import type { GitBaseline } from './git';
@@ -57,22 +56,6 @@ export function workspaceRegistration(root: string) {
   return asyncApiRegistration(text ? parseJson<NxJsonConfiguration>(text) : {});
 }
 
-function matchesManifest(
-  file: string,
-  patterns: string[] | undefined,
-  fallback: boolean,
-) {
-  if (!patterns?.length) return fallback;
-  // As in Nx plugin registration, the last matching include or exclude wins.
-  let selected = patterns[0].startsWith('!');
-  for (const pattern of patterns) {
-    const negated = pattern.startsWith('!');
-    if (minimatch(file, negated ? pattern.slice(1) : pattern, { dot: true }))
-      selected = !negated;
-  }
-  return selected;
-}
-
 export function historicalInventory(git: GitBaseline) {
   function read<T extends object>(file: string): T | undefined {
     const text = git.read(file)?.toString('utf8');
@@ -102,11 +85,7 @@ export function historicalInventory(git: GitBaseline) {
       file.includes('/node_modules/')
     )
       return false;
-    if (typeof registration === 'string') return true;
-    return (
-      matchesManifest(file, registration.include, true) &&
-      !matchesManifest(file, registration.exclude, false)
-    );
+    return matchesPluginManifest(file, registration);
   };
   for (const file of git.paths.filter(
     (path) => /(?:^|\/)(?:project|package)\.json$/.test(path) && visible(path),

@@ -5,6 +5,7 @@ import {
   readJson,
   readNxJson,
   writeJson,
+  type GeneratorCallback,
   type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
@@ -20,6 +21,7 @@ import { readAsyncApiPluginOptions, asyncapiPlugin } from '../config/plugin';
 import { preflightGeneratedDefaults } from '../config/target-defaults';
 import { templateInputs } from '../config/template';
 import { codegenTarget } from '../graph/generated';
+import { validateProjectWrites } from './prospective-graph';
 import { preflightBundle } from './output-preflight';
 import { planConnection } from './connect/connect';
 import { checkLocation, projectName, relativePath } from './paths';
@@ -32,6 +34,7 @@ export async function addGeneratedProject(
     consumer?: string;
   },
   config: GeneratedConfiguration,
+  prepare?: (candidate: Tree) => GeneratorCallback,
 ) {
   const name = projectName(options.name);
   const root = relativePath(
@@ -50,7 +53,7 @@ export async function addGeneratedProject(
       'Project "' + config.contract + '" must declare metadata.asyncapi.',
     );
   }
-  let connect: () => void = () => undefined;
+  let connect: (destination?: Tree) => void = () => undefined;
   if (options.consumer !== undefined) {
     const graph = await createProjectGraphAsync();
     connect = planConnection(tree, graph, options.consumer, {
@@ -70,7 +73,7 @@ export async function addGeneratedProject(
     const current = readJson(tree, manifest);
     if (JSON.stringify(current) === JSON.stringify(contents)) {
       connect();
-      return;
+      return prepare?.(tree);
     }
   }
   if (
@@ -113,18 +116,40 @@ export async function addGeneratedProject(
       config.generatedMode === 'committed',
     );
   }
-  addProjectConfiguration(tree, name, {
+  return validateProjectWrites(
+    tree,
+    nx,
+    name,
     root,
-    projectType: 'library',
-    tags,
-  });
-  writeJson(tree, manifest, contents);
-  if (config.generatedMode === 'ephemeral')
-    tree.write(
-      posix.join(root, '.gitignore'),
-      '/' + config.outputDirectory + '/\n',
-    );
-  connect();
+    inferred
+      ? [
+          [inferred.codegenTargetName, asyncapiPlugin + ':codegen'],
+          ...(config.generatedMode === 'committed'
+            ? [
+                [
+                  inferred.checkGeneratedTargetName,
+                  asyncapiPlugin + ':check-generated',
+                ] as const,
+              ]
+            : []),
+        ]
+      : [],
+    (candidate) => {
+      addProjectConfiguration(candidate, name, {
+        root,
+        projectType: 'library',
+        tags,
+      });
+      writeJson(candidate, manifest, contents);
+      if (config.generatedMode === 'ephemeral')
+        candidate.write(
+          posix.join(root, '.gitignore'),
+          '/' + config.outputDirectory + '/\n',
+        );
+      connect(candidate);
+      return prepare?.(candidate);
+    },
+  );
 }
 
 /** A new template project has no graph edges yet. Plan the edges that could close a cycle. */

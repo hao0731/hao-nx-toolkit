@@ -79,8 +79,12 @@ function editConfiguration(
     : document;
   return {
     config,
-    write(next: ProjectConfiguration) {
-      writeJson(tree, file, packageConfig ? { ...document, nx: next } : next);
+    write(next: ProjectConfiguration, destination: Tree) {
+      writeJson(
+        destination,
+        file,
+        packageConfig ? { ...document, nx: next } : next,
+      );
     },
   };
 }
@@ -184,7 +188,7 @@ export function planConnection(
   consumer: string,
   generated: GeneratedOutput,
   targets?: string,
-): () => void {
+): (destination?: Tree) => void {
   const data = project(graph, consumer, 'consumer');
   if (targets !== undefined && typeof targets !== 'string') {
     throw new Error(
@@ -334,5 +338,5 @@ export function planConnection(
       next.implicitDependencies = [...existing, generated.name];
   }
   if (isDeepStrictEqual(file.config, next)) return () => undefined;
-  return () => file.write(next);
+  return (destination = tree) => file.write(next, destination);
 }

@@ -30,16 +30,17 @@ import {
 } from '../devkit/contract';
 import { checkLocation } from './paths';
 
-export function effectiveWorkspaceGraph(tree: Tree) {
+export function isDiskWorkspace(tree: Tree): boolean {
   // A disk graph cannot reflect edits in a composed generator's Tree.
-  if (
+  return (
     tree.listChanges().length === 0 &&
     existsSync(join(tree.root, 'nx.json')) &&
     realpathSync(tree.root) === realpathSync(workspaceRoot)
-  ) {
-    return createProjectGraphAsync();
-  }
-  return undefined;
+  );
+}
+
+export function effectiveWorkspaceGraph(tree: Tree) {
+  return isDiskWorkspace(tree) ? createProjectGraphAsync() : undefined;
 }
 
 export async function preflightBundle(

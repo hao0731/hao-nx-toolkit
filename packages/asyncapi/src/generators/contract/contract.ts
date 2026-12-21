@@ -8,6 +8,8 @@ import { posix } from 'node:path';
 import { readAsyncApiPluginOptions, asyncapiPlugin } from '../../config/plugin';
 import { preflightContractDefaults } from '../../config/target-defaults';
 import { resolveAsyncApiBundle } from '../../devkit/contract';
+import { contractTargets } from '../../config/contract-targets';
+import { validateProjectWrites } from '../prospective-graph';
 import { preflightBundle } from '../output-preflight';
 import { stringify } from 'yaml';
 import { checkLocation, projectName, relativePath } from '../paths';
@@ -161,11 +163,25 @@ export default async function contract(tree: Tree, options: ContractOptions) {
   await preflightBundle(tree, projects, name, root, plugin, files.keys());
   if (plugin) preflightContractDefaults(nx, { name, root, tags }, plugin);
 
-  addProjectConfiguration(tree, name, {
+  await validateProjectWrites(
+    tree,
+    nx,
+    name,
     root,
-    projectType: 'library',
-    tags,
-    metadata: { asyncapi: { entry, ruleset } },
-  });
-  for (const [path, content] of files) tree.write(path, content);
+    plugin
+      ? contractTargets(plugin).map(([target, kind]) => [
+          target,
+          asyncapiPlugin + ':' + kind,
+        ])
+      : [],
+    (candidate) => {
+      addProjectConfiguration(candidate, name, {
+        root,
+        projectType: 'library',
+        tags,
+        metadata: { asyncapi: { entry, ruleset } },
+      });
+      for (const [path, content] of files) candidate.write(path, content);
+    },
+  );
 }

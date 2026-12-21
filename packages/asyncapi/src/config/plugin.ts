@@ -1,4 +1,5 @@
-import type { NxJsonConfiguration } from '@nx/devkit';
+import { minimatch } from 'minimatch';
+import type { NxJsonConfiguration, PluginConfiguration } from '@nx/devkit';
 import { relativePath } from '../generators/paths';
 
 export const asyncapiPlugin = '@hao-nx-toolkit/asyncapi';
@@ -93,5 +94,32 @@ export function readAsyncApiPluginOptions(
   const entry = entries[0];
   return parseAsyncApiPluginOptions(
     typeof entry === 'string' ? undefined : entry.options,
+  );
+}
+
+function matchesManifest(
+  file: string,
+  patterns: string[] | undefined,
+  fallback: boolean,
+) {
+  if (!patterns?.length) return fallback;
+  // As in Nx plugin registration, the last matching include or exclude wins.
+  let selected = patterns[0].startsWith('!');
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith('!');
+    if (minimatch(file, negated ? pattern.slice(1) : pattern, { dot: true }))
+      selected = !negated;
+  }
+  return selected;
+}
+
+export function matchesPluginManifest(
+  file: string,
+  registration: PluginConfiguration,
+) {
+  return (
+    typeof registration === 'string' ||
+    (matchesManifest(file, registration.include, true) &&
+      !matchesManifest(file, registration.exclude, false))
   );
 }

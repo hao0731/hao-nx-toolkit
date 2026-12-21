@@ -293,6 +293,7 @@ it(
       await nx(governanceArgs);
       await verifyTargetDefaultsBeforeAdoption(workspace, nx, pluginName);
       await verifyBundlePathPreflight(workspace, nx, pluginName);
+      await verifyProspectiveScaffold(workspace, nx, pluginName);
       const { stdout } = await nx(['show', 'projects', '--json']);
       expect(JSON.parse(stdout)).toEqual(
         expect.arrayContaining(['fixture', 'asyncapi-governance']),
@@ -1166,6 +1167,104 @@ type FixtureRun = (
   args: string[],
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
+
+async function verifyProspectiveScaffold(
+  workspace: string,
+  nx: NxRun,
+  plugin: string,
+) {
+  const nxFile = join(workspace, 'nx.json');
+  const original = await readFile(nxFile, 'utf8');
+  const config = JSON.parse(original);
+  const peer = './scaffold-peer.cjs';
+  const root = 'scaffold-candidate';
+  const show = async () =>
+    JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+  const generate = () =>
+    nx([
+      'generate',
+      plugin + ':contract',
+      '--name=' + root,
+      '--directory=' + root,
+      '--no-interactive',
+    ]);
+  const modelRoot = 'scaffold-candidate-models';
+  const governanceRoot = 'asyncapi-governance';
+  const governanceFile = join(workspace, governanceRoot, 'project.json');
+  const governance = await readFile(governanceFile);
+  await writeFile(
+    join(workspace, peer),
+    `const targets = {
+      '${root}': { bundle: { inputs: [] } },
+      '${modelRoot}': { codegen: { inputs: [] } },
+      '${governanceRoot}': {
+        'check-deletions': { executor: 'nx:run-commands', options: { command: 'echo peer' } }
+      }
+    };
+    exports.createNodesV2 = ['**/project.json', (files) =>
+      files.flatMap((file) => {
+        const root = file.slice(0, -'/project.json'.length);
+        return targets[root] ? [[file, { projects: { [root]: { root, targets: targets[root] } } }]] : [];
+      })
+    ];`,
+  );
+  const models = () =>
+    nx([
+      'generate',
+      plugin + ':models',
+      '--contract=' + root,
+      '--name=' + modelRoot,
+      '--directory=' + modelRoot,
+      '--language=go',
+      '--package=events',
+      '--no-interactive',
+    ]);
+  const expectUnchanged = async (operation: () => PromiseLike<unknown>) => {
+    const before = await snapshot(workspace);
+    const graph = await show();
+    await expect(operation()).rejects.toThrow(
+      /prospective Nx project graph is invalid/,
+    );
+    expect(await snapshot(workspace)).toBe(before);
+    expect(await show()).toEqual(graph);
+  };
+  try {
+    await writeFile(
+      nxFile,
+      JSON.stringify({ ...config, plugins: [plugin, peer] }),
+    );
+    await expectUnchanged(generate);
+
+    await writeFile(
+      nxFile,
+      JSON.stringify({ ...config, plugins: [peer, plugin] }),
+    );
+    await generate();
+    expect(await show()).toContain(root);
+    // Remove the candidate override for the already-validated contract before
+    // checking generation with the peer registered last.
+    const registration = await readFile(join(workspace, peer), 'utf8');
+    await writeFile(
+      join(workspace, peer),
+      registration.replace(`'${root}': { bundle: { inputs: [] } },`, ''),
+    );
+    await rm(governanceFile);
+    await rmdir(dirname(governanceFile));
+    await writeFile(
+      nxFile,
+      JSON.stringify({ ...config, plugins: [plugin, peer] }),
+    );
+    await expectUnchanged(models);
+    await expectUnchanged(() => nx([...governanceArgs, '--skipInstall']));
+  } finally {
+    await writeFile(nxFile, original);
+    await rm(join(workspace, peer), { force: true });
+    await rm(join(workspace, root), { recursive: true, force: true });
+    await rm(join(workspace, modelRoot), { recursive: true, force: true });
+    await mkdir(dirname(governanceFile), { recursive: true });
+    await writeFile(governanceFile, governance);
+  }
+}
 
 async function verifyBundlePathPreflight(
   workspace: string,

@@ -11,6 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { readAsyncApiPluginOptions } from '../../config/plugin';
+import { validateProjectWrites } from '../prospective-graph';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { asyncapiPlugin } from '../../devkit';
 import { toolVersions } from '../../tools/versions';
@@ -54,24 +55,43 @@ export default async function initGenerator(
       registered ? readAsyncApiPluginOptions(nx) : undefined,
     );
   }
-  if (createGovernance) {
-    addProjectConfiguration(tree, governance, {
-      root: governance,
-      tags: ['scope:shared', 'role:production'],
-      metadata: { asyncapiGovernance: true },
-    });
-  }
-  if (!registered) {
-    const updated = {
-      ...nx,
-      plugins: [...plugins, { plugin: asyncapiPlugin }],
-    };
-    if (tree.exists('nx.json')) updateNxJson(tree, updated);
-    else writeJson(tree, 'nx.json', updated);
-  }
-  const install = Object.keys(pending).length
-    ? addDependenciesToPackageJson(tree, {}, pending)
-    : undefined;
+  const updated = registered
+    ? nx
+    : {
+        ...nx,
+        plugins: [...plugins, { plugin: asyncapiPlugin }],
+      };
+  const configure = (candidate: Tree) => {
+    if (createGovernance) {
+      addProjectConfiguration(candidate, governance, {
+        root: governance,
+        tags: ['scope:shared', 'role:production'],
+        metadata: { asyncapiGovernance: true },
+      });
+    }
+    if (!registered) {
+      if (candidate.exists('nx.json')) updateNxJson(candidate, updated);
+      else writeJson(candidate, 'nx.json', updated);
+    }
+    return Object.keys(pending).length
+      ? addDependenciesToPackageJson(candidate, {}, pending)
+      : undefined;
+  };
+  const install = createGovernance
+    ? await validateProjectWrites(
+        tree,
+        updated,
+        governance,
+        governance,
+        [
+          [
+            readAsyncApiPluginOptions(updated).checkDeletionsTargetName,
+            asyncapiPlugin + ':check-deletions',
+          ],
+        ],
+        configure,
+      )
+    : configure(tree);
   if (!options.skipFormat && (!registered || createGovernance || install)) {
     await formatFiles(tree, { sortRootTsconfigPaths: false });
   }

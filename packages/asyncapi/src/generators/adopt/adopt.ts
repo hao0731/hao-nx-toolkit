@@ -29,7 +29,7 @@ import {
 import { discoverContractFiles } from '../../config/files';
 import { effectiveWorkspaceGraph, preflightBundle } from '../output-preflight';
 import { validateAdoption } from './preflight';
-import { validateProspectiveAdoption } from './prospective-graph';
+import { validateProjectWrites } from '../prospective-graph';
 
 export interface AdoptOptions {
   name?: string;
@@ -209,22 +209,25 @@ export default async function adopt(tree: Tree, options: AdoptOptions) {
     ...(!existing ? { projectType: 'library' as const, tags } : {}),
     metadata,
   };
-  const manifestContents = newProject
-    ? { ...created, name }
-    : usePackage
-      ? { ...manifest, nx: next }
-      : next;
-  if (
-    graph &&
-    registered &&
-    nx.plugins?.some(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) !==
-        asyncapiPlugin,
-    )
-  ) {
-    await validateProspectiveAdoption(tree.root, file, manifestContents, name);
-  }
-  if (newProject) addProjectConfiguration(tree, name, created);
-  else writeJson(tree, file, manifestContents);
+  await validateProjectWrites(
+    tree,
+    nx,
+    name,
+    root,
+    registered
+      ? contractTargets(targetOptions).map(([target, kind]) => [
+          target,
+          asyncapiPlugin + ':' + kind,
+        ])
+      : [],
+    (candidate) => {
+      if (newProject) addProjectConfiguration(candidate, name, created);
+      else
+        writeJson(
+          candidate,
+          file,
+          usePackage ? { ...manifest, nx: next } : next,
+        );
+    },
+  );
 }

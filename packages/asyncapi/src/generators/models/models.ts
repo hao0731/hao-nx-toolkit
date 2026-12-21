@@ -25,13 +25,13 @@ export default async function models(tree: Tree, options: Options) {
       `${name} requires the pinned version ${version}. Resolve the conflicting version in package.json.`,
     );
   }
-  await addGeneratedProject(
+  return addGeneratedProject(
     tree,
     options,
     parseModelConfiguration({ ...options, mode: 'models' }),
+    declared.length === 0
+      ? (candidate) =>
+          addDependenciesToPackageJson(candidate, {}, { [name]: version })
+      : undefined,
   );
-  if (declared.length === 0) {
-    return addDependenciesToPackageJson(tree, {}, { [name]: version });
-  }
-  return undefined;
 }
