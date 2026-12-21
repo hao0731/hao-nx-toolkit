@@ -1,4 +1,9 @@
 import {
+  assertEffectiveInputs,
+  contractInputs as inferredContractInputs,
+} from '../config/cache-inputs';
+import { contractTargets } from '../config/contract-targets';
+import {
   DependencyType,
   type CreateDependencies,
   type ProjectConfiguration,
@@ -140,11 +145,28 @@ export const createDependencies: CreateDependencies = (
       );
     }
 
-    const { files } = discoverInputs(
+    const { files, referencesComplete, rulesComplete } = discoverInputs(
       workspaceRoot,
       project.root,
       parseAsyncApiContractMetadata(metadata, name),
     );
+    for (const [target, kind, tools] of contractTargets(options)) {
+      const actual = project.targets?.[target];
+      if (kind === 'breaking' || !actual) continue;
+      if (
+        actual.cache &&
+        (!referencesComplete || (kind === 'lint' && !rulesComplete))
+      ) {
+        throw new Error(
+          `${name}:${target} must remain uncached when AsyncAPI inputs cannot be fully discovered.`,
+        );
+      }
+      assertEffectiveInputs(
+        `${name}:${target}`,
+        actual.inputs,
+        inferredContractInputs(files, tools),
+      );
+    }
     workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
     for (const file of files) contractInputs.add(file);
     bundleOutputs.set(name + ':' + bundleTargetName, output);

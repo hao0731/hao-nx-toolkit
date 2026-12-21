@@ -1,3 +1,4 @@
+import { assertInputExtension } from './cache-inputs';
 import type { ProjectConfiguration } from '@nx/devkit';
 import { asyncapiPlugin, type ResolvedAsyncApiPluginOptions } from './plugin';
 
@@ -37,6 +38,9 @@ export function assertContractTargetAvailable(
     project?.targets?.[target],
     manifest?.nx?.targets?.[target],
   ]) {
+    if (kind !== 'breaking') {
+      assertInputExtension(`${source}:${target}`, authored?.inputs);
+    }
     if (
       authored?.command ||
       (authored?.executor && authored.executor !== executor)

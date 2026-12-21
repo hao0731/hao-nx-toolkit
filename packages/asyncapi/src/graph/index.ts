@@ -1,3 +1,4 @@
+import { contractInputs } from '../config/cache-inputs';
 import {
   assertContractTargetAvailable,
   contractTargets,
@@ -16,27 +17,6 @@ import { discoverInputs, workspacePath } from '../config/files';
 import { codegenManifest } from '../config/generated';
 import { driftTarget, generatedTarget } from './generated';
 export { createDependencies } from './dependencies';
-
-/** Include actual installed identities so a removed or replaced tool cannot reuse a cached result. */
-function installedToolsInput(tools: readonly string[]): { runtime: string } {
-  const names = tools.map((tool) => "'" + tool + "'").join(',');
-  const script = [
-    `[${names}].map(name => {`,
-    'try {',
-    "const fs = require('node:fs');",
-    "const root = 'node_modules/' + name + '/';",
-    "const manifest = fs.readFileSync(root + 'package.json');",
-    'const pkg = JSON.parse(manifest);',
-    "const binary = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.spectral;",
-    'const entry = binary || pkg.main;',
-    "const hash = require('node:crypto').createHash('sha256').update(manifest);",
-    'if (entry) hash.update(fs.readFileSync(root + entry));',
-    "return hash.digest('hex');",
-    "} catch { return 'unavailable'; }",
-    "}).join(',')",
-  ].join(' ');
-  return { runtime: `node --no-warnings -p "${script}"` };
-}
 
 interface PackageConfig {
   name?: string;
@@ -189,30 +169,6 @@ export const createNodesV2: CreateNodesV2 = [
       const { output } = resolveAsyncApiBundle(name, options);
       workspacePath(context.workspaceRoot, 'bundle output', output);
       const outputPattern = `{workspaceRoot}/${output}`;
-      const inputs = [
-        '{projectRoot}/**/*',
-        ...Array.from(
-          inputFiles,
-          (file) => `{workspaceRoot}/${file.replace(/[[\]{}()*?]/g, '[$&]')}`,
-        ),
-        ...[
-          'nx.json',
-          'package.json',
-          'pnpm-lock.yaml',
-          'package-lock.json',
-          'npm-shrinkwrap.json',
-          'yarn.lock',
-          'bun.lock',
-          'bun.lockb',
-        ].map((file) => `{workspaceRoot}/${file}`),
-        {
-          runtime:
-            'node --no-warnings -p "process.version + process.platform + process.arch"',
-        },
-        ...['NODE_OPTIONS', 'NODE_PATH', 'TZ', 'LANG', 'LC_ALL'].map((env) => ({
-          env,
-        })),
-      ];
       const targets: Record<string, TargetConfiguration> = {};
       for (const [target, kind, tools, dependsOn] of contractTargets(options)) {
         const executor = assertContractTargetAvailable(
@@ -228,11 +184,7 @@ export const createNodesV2: CreateNodesV2 = [
             kind !== 'breaking' &&
             referencesComplete &&
             (kind !== 'lint' || rulesComplete),
-          inputs: [
-            ...inputs,
-            installedToolsInput(tools),
-            { externalDependencies: [asyncapiPlugin, ...tools] },
-          ],
+          inputs: contractInputs(inputFiles, tools),
           dependsOn: [...dependsOn],
           outputs: kind === 'bundle' ? [outputPattern] : [],
           ...(kind === 'bundle' ? { options: { output } } : {}),

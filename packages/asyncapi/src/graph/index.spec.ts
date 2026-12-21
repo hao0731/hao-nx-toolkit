@@ -113,6 +113,15 @@ it('adds a dependency on the project owning a shared payload referenced by a con
     expect(dependencies).toEqual([
       { source: 'events', target: 'shared', type: 'implicit' },
     ]);
+    const inferred = targets.bundle.inputs;
+    targets.bundle = {
+      ...targets.bundle,
+      inputs: ['{projectRoot}/project.json'],
+    };
+    await expect(
+      Promise.resolve().then(() => createDependencies(undefined, context)),
+    ).rejects.toThrow('events:bundle must retain the inferred AsyncAPI inputs');
+    targets.bundle = { ...targets.bundle, inputs: inferred };
     targets.bundle = { ...targets.bundle, dependsOn: [] };
     await expect(
       Promise.resolve().then(() => createDependencies(undefined, context)),

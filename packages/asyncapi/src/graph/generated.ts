@@ -1,3 +1,4 @@
+import { assertEffectiveInputs } from '../config/cache-inputs';
 import {
   readJsonFile,
   type ProjectConfiguration,
@@ -159,4 +160,9 @@ export function checkGeneratedTarget(
         ' must retain the AsyncAPI codegen executor, bundle prerequisite, and exact output.',
     );
   }
+  assertEffectiveInputs(
+    name + ':' + targetName,
+    target.inputs,
+    expected.inputs ?? [],
+  );
 }

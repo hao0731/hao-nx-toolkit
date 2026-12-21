@@ -73,6 +73,13 @@ Nx infers these targets for projects with `metadata.asyncapi.entry` in
 references add dependencies on the projects that own the referenced files, so
 a shared schema change affects its consumers. Keep these inputs visible to Nx.
 
+If you add cache inputs to an inferred AsyncAPI target, retain its inputs with
+the Nx spread entry. For example, set
+`"inputs": ["...", "{projectRoot}/generation-settings.json"]`.
+Additional positive file paths, environment inputs and runtime inputs are
+supported. Keep these settings additive so changes to contracts, tool versions
+and generated prerequisites invalidate the correct tasks.
+
 The plugin registration accepts `validateTargetName`, `lintTargetName`,
 `bundleTargetName`, and `bundleDirectory`. For example, set
 `"bundleTargetName": "event-bundle"` when another plugin owns `bundle`.

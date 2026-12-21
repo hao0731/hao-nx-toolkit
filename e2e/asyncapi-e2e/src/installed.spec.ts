@@ -380,6 +380,20 @@ async function verifyContracts(
     '../contracts/asyncapi/modular-json/schemas/status.json';
   const modularSource = JSON.stringify(modular);
   await writeFile(join(inherited, 'spec.json'), modularSource);
+  const fixtureFile = join(inherited, 'project.json');
+  const replaceInputs = JSON.stringify({
+    ...originalProject,
+    targets: {
+      ...originalProject.targets,
+      bundle: { inputs: ['{projectRoot}/project.json'] },
+    },
+  });
+  await writeFile(fixtureFile, replaceInputs);
+  await expect(
+    generate('adopt', '--project=fixture', '--entry=spec.json'),
+  ).rejects.toThrow(/bundle must retain the inferred AsyncAPI inputs/);
+  expect(await readFile(fixtureFile, 'utf8')).toBe(replaceInputs);
+  await writeFile(fixtureFile, JSON.stringify(originalProject));
   await generate('adopt', '--project=fixture', '--entry=spec.json');
   expect(
     JSON.parse(await readFile(join(inherited, 'project.json'), 'utf8')),
@@ -1052,6 +1066,33 @@ async function verifyModels(
     );
   } finally {
     await writeFile(owner, projectConfiguration);
+  }
+  const generatedProject = JSON.parse(projectConfiguration);
+  const withInputs = (inputs: string[]) =>
+    writeFile(
+      owner,
+      JSON.stringify({
+        ...generatedProject,
+        targets: { ...generatedProject.targets, codegen: { inputs } },
+      }),
+    );
+  try {
+    await withInputs(['{projectRoot}/asyncapi.codegen.json']);
+    await expect(target('order-go')).rejects.toThrow(
+      /order-go:codegen must retain the inferred AsyncAPI inputs/,
+    );
+    expect(await readFile(model, 'utf8')).toBe(original);
+    await withInputs(['...', '{projectRoot}/project.json']);
+    await target('order-go');
+    messages.StatusChanged.payload.properties.cacheProbe = { type: 'string' };
+    await writeFile(source, JSON.stringify(document));
+    await target('order-go');
+    expect(await readFile(model, 'utf8')).toContain('json:"cacheProbe,');
+  } finally {
+    delete messages.StatusChanged.payload.properties.cacheProbe;
+    await writeFile(source, JSON.stringify(document));
+    await writeFile(owner, projectConfiguration);
+    await target('order-go');
   }
   expect((await run('git', ['ls-files', '--stage'])).stdout).toBe(index);
   const handWritten = join(output, 'manual.go');
