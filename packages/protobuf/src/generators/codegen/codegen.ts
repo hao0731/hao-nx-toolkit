@@ -10,7 +10,11 @@ import { lstatSync } from 'node:fs';
 import { stringify } from 'yaml';
 import { loadCodegen } from '../../tools/codegen-identity';
 import { readLocalTemplate } from '../../config/template';
-import { readCodegenManifest } from '../../config/codegen';
+import {
+  assertWorkingDirectoryOutsideOutput,
+  codegenManifest,
+  readCodegenManifest,
+} from '../../config/codegen';
 import {
   parseProtobufPluginOptions,
   registrations,
@@ -44,6 +48,7 @@ import {
   candidateProject,
   validateProspectiveProject,
 } from '../prospective-graph';
+import { otherCodegenOutputs } from '../../graph/validate-bundles';
 import type { CodegenOptions } from './schema';
 
 export default function codegen(tree: Tree, options: CodegenOptions) {
@@ -146,7 +151,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     );
   }
   const runtime = workspaceCodegenRuntime(readNxJson(tree) ?? {}, root);
-  const { cache } = loadCodegen(
+  const { cache, workingDirectory } = loadCodegen(
     tree.root,
     root,
     (file) =>
@@ -172,9 +177,45 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
   const finish = (graph?: ProjectGraph) => {
     assertCanAddProjectRoot(tree, root, name, graph);
     const peers = graph
-      ? Object.values(graph.nodes).map(({ data }) => data)
-      : projects.values();
-    for (const project of peers) {
+      ? Object.fromEntries(
+          Object.entries(graph.nodes).map(([key, { data }]) => [key, data]),
+        )
+      : Object.fromEntries(projects);
+    if (workingDirectory !== undefined) {
+      for (const { path } of otherCodegenOutputs(peers)) {
+        assertWorkingDirectoryOutsideOutput(
+          name,
+          workingDirectory,
+          path,
+          false,
+        );
+      }
+    }
+    const entries = registrations(readNxJson(tree) ?? {});
+    for (const project of Object.values(peers)) {
+      const file = project.root + '/' + codegenManifest;
+      const source = tree.read(file, 'utf8');
+      if (
+        source !== null &&
+        (entries.length ? entries : [protobufPlugin]).some((entry) =>
+          ['project.json', 'package.json'].some((file) => {
+            const path = project.root + '/' + file;
+            return tree.isFile(path) && scansManifest(entry, path);
+          }),
+        )
+      ) {
+        const peer = readCodegenManifest(source, file, project.root);
+        assertWorkingDirectoryOutsideOutput(
+          name,
+          workingDirectory,
+          peer.outputPath,
+        );
+        assertWorkingDirectoryOutsideOutput(
+          file,
+          peer.workingDirectory,
+          outputPath,
+        );
+      }
       if (
         project.root !== '.' &&
         (root.startsWith(project.root + '/') ||

@@ -186,14 +186,58 @@ it.skipIf(process.platform === 'win32')(
         await readFile(join(root, goProject, 'buf.gen.yaml'), 'utf8'),
       ).toBe(goTemplate);
       await task('inventory-go:check-generated');
-      const affected = await nx([
-        'show',
-        'projects',
-        '--affected',
-        '--json',
-        '--files=' + tools + '/go.mod',
-      ]);
-      expect(JSON.parse(affected.stdout)).toContain('inventory-go');
+      await json(tools + '/project.json', {
+        name: 'inventory-go-tools',
+      });
+      await mkdir(join(root, 'inventory-client'));
+      await json('inventory-client/project.json', {
+        name: 'inventory-client',
+        targets: {
+          build: { command: 'node --version' },
+        },
+      });
+      await generate(
+        'connect',
+        '--consumer=inventory-client',
+        '--generated=inventory-go',
+        '--targets=build',
+      );
+      for (const file of [
+        tools + '/go.mod',
+        goProject + '/buf.gen.yaml',
+        'package-lock.json',
+      ]) {
+        const { stdout } = await nx([
+          'affected',
+          '-t',
+          'codegen,build',
+          '--files=' + file,
+          '--graph=stdout',
+        ]);
+        const { tasks: taskGraph } = JSON.parse(stdout);
+        expect(Object.keys(taskGraph.tasks), file).toEqual(
+          expect.arrayContaining([
+            'inventory-go:codegen',
+            'inventory-client:build',
+          ]),
+        );
+        const dependencies = (task: string) =>
+          (taskGraph.dependencies[task] as (string | { id: string })[]).map(
+            (dependency) =>
+              typeof dependency === 'string' ? dependency : dependency.id,
+          );
+        expect(dependencies('inventory-client:build'), file).toContain(
+          'inventory-go:codegen',
+        );
+        const upstream = new Set<string>();
+        const visit = (task: string) => {
+          if (upstream.has(task)) return;
+          upstream.add(task);
+          dependencies(task).forEach(visit);
+        };
+        visit('inventory-go:codegen');
+        expect(upstream.has('inventory-client:build'), file).toBe(false);
+      }
       const alternate = 'alternate-go';
       await mkdir(join(root, alternate), { recursive: true });
       for (const file of ['go.mod', 'go.sum']) {

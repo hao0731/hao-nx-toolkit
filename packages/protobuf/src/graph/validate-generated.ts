@@ -161,7 +161,7 @@ export function validateCodegenTarget(
   name: string,
   projects: Record<string, ProjectConfiguration>,
   nx: NxJsonConfiguration,
-): void {
+) {
   const project = projects[name];
   const settings = loadCodegen(
     workspaceRoot,
@@ -211,4 +211,5 @@ export function validateCodegenTarget(
       );
     }
   }
+  return settings;
 }

@@ -27,11 +27,14 @@ const directoryOutputExecutors = new Set([
 
 export type ContractOutput = { path: string; owner: string; project: string };
 
-function declaredOutputs(projects: Record<string, ProjectConfiguration>) {
+function declaredOutputs(
+  projects: Record<string, ProjectConfiguration>,
+  executors = outputExecutors,
+) {
   const outputs: ContractOutput[] = [];
   for (const [name, project] of Object.entries(projects)) {
     for (const [target, config] of Object.entries(project.targets ?? {})) {
-      if (!config.executor || !outputExecutors.has(config.executor)) continue;
+      if (!config.executor || !executors.has(config.executor)) continue;
       for (const output of config.outputs ?? []) {
         const match = /^\{(workspaceRoot|projectRoot)\}\/(.+)$/.exec(output);
         if (!match) continue;
@@ -63,6 +66,12 @@ function declaredOutputs(projects: Record<string, ProjectConfiguration>) {
     }
   }
   return outputs;
+}
+
+export function otherCodegenOutputs(
+  projects: Record<string, ProjectConfiguration>,
+) {
+  return declaredOutputs(projects, directoryOutputExecutors);
 }
 
 function assertNoOutputOverlap(

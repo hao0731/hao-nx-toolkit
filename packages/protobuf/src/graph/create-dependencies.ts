@@ -1,13 +1,14 @@
 import {
   DependencyType,
-  readJsonFile,
   validateDependency,
   type CreateDependencies,
 } from '@nx/devkit';
-import { lstatSync } from 'node:fs';
-import { join, posix } from 'node:path';
-import { safePath } from '../executors/contract';
-import { validateBundles } from './validate-bundles';
+import { posix } from 'node:path';
+import {
+  assertWorkingDirectoryOutsideOutput,
+  codegenManifest,
+} from '../config/codegen';
+import { otherCodegenOutputs, validateBundles } from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
 
 import { validateCodegenTarget } from './validate-generated';
@@ -15,22 +16,39 @@ import { validateCodegenTarget } from './validate-generated';
 export const createDependencies: CreateDependencies = (_options, context) => {
   const { workspaceRoot, projects, filesToProcess, fileMap } = context;
   validateBundles(workspaceRoot, projects);
+  const generated = Object.entries(projects)
+    .filter(([, project]) => project.metadata?.protobufCodegen === true)
+    .map(([name, project]) => ({
+      source: name,
+      sourceFile: posix.join(project.root, codegenManifest),
+      settings: validateCodegenTarget(
+        workspaceRoot,
+        name,
+        projects,
+        context.nxJsonConfiguration,
+      ),
+    }));
+  const otherOutputs = otherCodegenOutputs(projects);
   const links = [];
-  for (const [source, project] of Object.entries(projects)) {
-    if (project.metadata?.protobufCodegen !== true) continue;
-    validateCodegenTarget(
-      workspaceRoot,
-      source,
-      projects,
-      context.nxJsonConfiguration,
-    );
-    const sourceFile = posix.join(project.root, 'protobuf.codegen.json');
-    if (!lstatSync(join(workspaceRoot, sourceFile), { throwIfNoEntry: false }))
-      continue;
-    const settings = readJsonFile<{ contract: string }>(
-      safePath(workspaceRoot, sourceFile),
-    );
-    const target = settings?.contract;
+  for (const { source, sourceFile, settings } of generated) {
+    if (settings.workingDirectory !== undefined) {
+      for (const { path } of otherOutputs) {
+        assertWorkingDirectoryOutsideOutput(
+          sourceFile,
+          settings.workingDirectory,
+          path,
+          false,
+        );
+      }
+      for (const peer of generated) {
+        assertWorkingDirectoryOutsideOutput(
+          sourceFile,
+          settings.workingDirectory,
+          peer.settings.outputPath,
+        );
+      }
+    }
+    const target = settings.contract;
     checkProjectName(target);
     if (
       source === target ||

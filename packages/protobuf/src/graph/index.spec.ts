@@ -115,6 +115,69 @@ it('links the codegen manifest only to an explicitly adopted Protobuf contract',
         sourceFile: marker.file,
       },
     ]);
+    // Adding a peer output must invalidate an otherwise valid cwd before Nx
+    // schedules any tasks that could replace that directory.
+    mkdirSync(join(workspaceRoot, 'other/generated.protobuf-staging'), {
+      recursive: true,
+    });
+    const generatedManifest = {
+      contract: 'api',
+      config: 'buf.gen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'committed',
+    };
+    writeFileSync(
+      join(workspaceRoot, 'gen/protobuf.codegen.json'),
+      JSON.stringify({
+        ...generatedManifest,
+        workingDirectory: 'other/generated.protobuf-staging',
+      }),
+    );
+    writeFileSync(
+      join(workspaceRoot, 'other/protobuf.codegen.json'),
+      JSON.stringify(generatedManifest),
+    );
+    writeFileSync(
+      join(workspaceRoot, 'other/project.json'),
+      '{"name":"other"}',
+    );
+    writeFileSync(
+      join(workspaceRoot, 'other/buf.gen.yaml'),
+      'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]\n',
+    );
+    const entries = await createNodesV2[1](
+      ['gen/project.json', 'other/project.json'],
+      {},
+      { workspaceRoot, nxJsonConfiguration: {} },
+    );
+    const affectedProjects = {
+      api: context.projects.api,
+      stubs: { ...entries[0][1].projects?.gen, name: 'stubs', root: 'gen' },
+      other: { ...entries[1][1].projects?.other, name: 'other', root: 'other' },
+    };
+    const files = {
+      projectFileMap: {
+        stubs: [marker],
+        other: [{ file: 'other/protobuf.codegen.json', hash: 'peer' }],
+      },
+      nonProjectFiles: [],
+    };
+    expect(() =>
+      createDependencies(
+        {},
+        {
+          ...context,
+          projects: affectedProjects,
+          fileMap: files,
+          filesToProcess: files,
+        },
+      ),
+    ).toThrow(/workingDirectory.*other\/generated\.protobuf-staging/);
+    writeFileSync(
+      join(workspaceRoot, 'gen/protobuf.codegen.json'),
+      JSON.stringify(generatedManifest),
+    );
+
     const drift = context.projects.stubs.targets?.['check-generated'];
     if (!drift) throw new Error('Expected a committed drift target.');
     drift.cache = true;

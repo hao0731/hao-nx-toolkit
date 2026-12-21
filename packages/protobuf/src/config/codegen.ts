@@ -76,16 +76,7 @@ export function readCodegenManifest(
       `${label} output "${outputPath}" must be outside reserved directories.`,
     );
   }
-  if (
-    workingDirectory !== undefined &&
-    [outputPath, outputPath + '.protobuf-staging'].some((path) =>
-      containsPath(path, workingDirectory),
-    )
-  ) {
-    throw new Error(
-      `${label} workingDirectory overlaps the generated output or staging.`,
-    );
-  }
+  assertWorkingDirectoryOutsideOutput(label, workingDirectory, outputPath);
   return {
     runtime: executionRuntime,
     workingDirectory,
@@ -102,6 +93,24 @@ export function overlaps(left: string, right: string): boolean {
   const a = left.toLowerCase();
   const b = right.toLowerCase();
   return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+}
+
+export function assertWorkingDirectoryOutsideOutput(
+  label: string,
+  workingDirectory: string | undefined,
+  outputPath: string,
+  hasProtobufStaging = true,
+): void {
+  if (
+    workingDirectory !== undefined &&
+    (containsPath(outputPath, workingDirectory) ||
+      (hasProtobufStaging &&
+        containsPath(outputPath + '.protobuf-staging', workingDirectory)))
+  ) {
+    throw new Error(
+      `${label} workingDirectory "${workingDirectory}" overlaps generated output or staging for "${outputPath}".`,
+    );
+  }
 }
 
 function containsPath(parent: string, entry: string): boolean {
