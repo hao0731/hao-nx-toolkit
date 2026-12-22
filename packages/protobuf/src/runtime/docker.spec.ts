@@ -97,39 +97,48 @@ describe.skipIf(!verifyDocker)('Docker generation', () => {
     await rm(folder, { recursive: true, force: true });
   });
 
-  it('gives Buf only read-only inputs and an isolated writable output', async () => {
-    const imagePath = join(folder, 'schema.binpb');
-    const templatePath = join(folder, 'buf.gen.yaml');
-    const outputBase = join(folder, 'output, with spaces');
-    await mkdir(outputBase);
-    await writeFile(imagePath, 'schema');
-    await writeFile(templatePath, 'template');
-    const identity = await exec('docker', [
-      'image',
-      'inspect',
-      '--format',
-      '{{.Id}} {{.Os}}/{{.Architecture}}',
-      runtime.image,
-    ]);
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
-    try {
-      await runDockerGeneration(runtime, {
-        imagePath,
-        templatePath,
-        outputBase,
-      });
-      expect(info).toHaveBeenCalledWith(
-        'Buf Docker image ' + identity.stdout.trim(),
+  it.each([undefined, 'mount'] as const)(
+    'gives Buf only read-only inputs and an isolated writable output with mode %s',
+    async (mode) => {
+      const imagePath = join(folder, 'schema.binpb');
+      const templatePath = join(folder, 'buf.gen.yaml');
+      const outputBase = join(folder, 'output, with spaces ' + mode);
+      await mkdir(outputBase);
+      await writeFile(imagePath, 'schema');
+      await writeFile(templatePath, 'template');
+      const identity = await exec('docker', [
+        'image',
+        'inspect',
+        '--format',
+        '{{.Id}} {{.Os}}/{{.Architecture}}',
+        runtime.image,
+      ]);
+      const info = vi
+        .spyOn(console, 'info')
+        .mockImplementation(() => undefined);
+      try {
+        await runDockerGeneration(
+          { ...runtime, mode },
+          {
+            imagePath,
+            templatePath,
+            outputBase,
+          },
+        );
+        expect(info).toHaveBeenCalledWith(
+          'Buf Docker image ' + identity.stdout.trim(),
+        );
+      } finally {
+        info.mockRestore();
+      }
+      await expect(readFile(join(outputBase, 'result'), 'utf8')).resolves.toBe(
+        'template',
       );
-    } finally {
-      info.mockRestore();
-    }
-    await expect(readFile(join(outputBase, 'result'), 'utf8')).resolves.toBe(
-      'template',
-    );
-    await expect(readFile(imagePath, 'utf8')).resolves.toBe('schema');
-    await expect(readFile(templatePath, 'utf8')).resolves.toBe('template');
-  }, 30_000);
+      await expect(readFile(imagePath, 'utf8')).resolves.toBe('schema');
+      await expect(readFile(templatePath, 'utf8')).resolves.toBe('template');
+    },
+    30_000,
+  );
   it('cleans up the cancelled container without touching a concurrent one', async () => {
     const imagePath = join(folder, 'cancel.binpb');
     const templatePath = join(folder, 'cancel.yaml');

@@ -219,7 +219,9 @@ contract image, and select a separate output base with `--output`.
 
 See [Node code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-node.md) for a Windows and POSIX example.
 See [Docker code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-runtime.md) for the container
-workflow.
+workflow. Docker uses local bind mounts by default. Set `runtime.mode` to
+`build` to use Buildx with a remote builder and a client-side exporter.
+Generation and drift checks run uncached in this mode.
 
 ## Connect a consumer build
 

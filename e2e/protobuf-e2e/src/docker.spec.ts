@@ -289,3 +289,203 @@ it.skipIf(process.env.TOOLKIT_E2E_BUF_RUNTIME !== '1')(
   },
   360_000,
 );
+
+it.skipIf(process.env.TOOLKIT_E2E_BUF_RUNTIME !== '1')(
+  'uses installed Nx Buildx targets for generation and read-only drift checks with both Dockerfiles',
+  async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'toolkit-buildx-buf-')),
+    );
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !key.startsWith('NX_') && key !== 'NODE_PATH',
+        ),
+      ),
+      NX_DAEMON: 'false',
+      NX_ISOLATE_PLUGINS: 'false',
+      NX_NO_CLOUD: 'true',
+      FORCE_COLOR: '0',
+    };
+    const command = (name: string, args: string[]) =>
+      execa(name, args, { cwd: root, env, extendEnv: false, timeout: 120_000 });
+    const local = createRequire(join(root, 'package.json'));
+    const nx = (...args: string[]) =>
+      command(process.execPath, [local.resolve('nx/bin/nx.js'), ...args]);
+    const generate = (name: string, ...args: string[]) =>
+      nx('generate', plugin + ':' + name, '--no-interactive', ...args);
+    const task = (target: string) => nx('run', target, '--output-style=static');
+    const write = (file: string, data: string) =>
+      writeFile(join(root, file), data);
+    const json = (file: string, value: unknown) =>
+      write(file, JSON.stringify(value));
+    const projectRoot = (name: string) => 'libs/generated/protobuf/' + name;
+    const tool = 'tools/grpc-plugin';
+    try {
+      await execa('pnpm', ['pack', '--out', join(root, 'protobuf.tgz')], {
+        cwd: join(repository, 'packages/protobuf'),
+      });
+      await json('package.json', {
+        name: 'toolkit-buildx-buf',
+        private: true,
+        devDependencies: {
+          nx: process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0',
+          [plugin]: 'file:./protobuf.tgz',
+        },
+      });
+      await json('nx.json', { analytics: false, neverConnectToCloud: true });
+      await command('npm', [
+        'install',
+        '--no-audit',
+        '--no-fund',
+        '--include=dev',
+      ]);
+      await generate('init', '--skipFormat');
+      await generate('contract', '--name=inventory-rpc');
+      await write(
+        'inventory.yaml',
+        JSON.stringify({
+          version: 'v2',
+          plugins: [{ local: '/tools/grpc-plugin', out: 'generated' }],
+        }),
+      );
+      await mkdir(join(root, 'tools'));
+      await json('tools/project.json', {
+        name: 'build-tools',
+        targets: {
+          prepare: { command: 'node tools/prepare.cjs', cache: false },
+        },
+      });
+      await write(
+        'tools/prepare.cjs',
+        [
+          "const { writeFileSync } = require('node:fs');",
+          "writeFileSync('tools/grpc-plugin', '#!/bin/sh\\nexec /usr/local/bin/protoc-gen-grpc-java\\n', { mode: 0o755 });",
+        ].join('\n'),
+      );
+      const config = JSON.parse(await readFile(join(root, 'nx.json'), 'utf8'));
+      const { stdout: platform } = await command('docker', [
+        'image',
+        'inspect',
+        '--format',
+        '{{.Os}}/{{.Architecture}}',
+        image,
+      ]);
+      // CI passes the local image ID to the mount test. Dockerfiles need an image reference.
+      const baseImage = image.startsWith('sha256:')
+        ? JSON.parse(
+            (
+              await command('docker', [
+                'image',
+                'inspect',
+                '--format',
+                '{{json .RepoTags}}',
+                image,
+              ])
+            ).stdout,
+          )[0]
+        : image;
+      expect(baseImage).toBeTruthy();
+      const runtime = {
+        type: 'docker',
+        mode: 'build',
+        image: baseImage,
+        platform,
+        files: [{ source: tool, target: '/tools/grpc-plugin' }],
+      };
+      const registration = config.plugins.find(
+        (entry: { plugin: string }) => entry.plugin === plugin,
+      );
+      registration.options = { ...registration.options, runtime };
+      const dependsOn = [
+        '...',
+        { projects: ['build-tools'], target: 'prepare' },
+      ];
+      config.targetDefaults = {
+        ...config.targetDefaults,
+        codegen: { dependsOn },
+        'check-generated': { dependsOn },
+      };
+      await json('nx.json', config);
+      await write(
+        'Generator.Dockerfile',
+        [
+          'ARG BASE_IMAGE',
+          'FROM ${BASE_IMAGE} AS generator',
+          'ARG BUF_PATH',
+          'COPY files/ /',
+          'COPY schema.binpb buf.gen.yaml /input/',
+          'WORKDIR /work',
+          'RUN "$BUF_PATH" generate /input/schema.binpb --template /input/buf.gen.yaml --output /work --disable-symlinks',
+          'FROM scratch AS export',
+          'COPY --from=generator /work/ /',
+        ].join('\n'),
+      );
+      for (const name of ['inventory-bundled', 'inventory-custom']) {
+        await generate(
+          'codegen',
+          '--contract=inventory-rpc',
+          '--name=' + name,
+          '--preset=custom',
+          '--template=inventory.yaml',
+        );
+        if (name === 'inventory-custom') {
+          const file = projectRoot(name) + '/protobuf.codegen.json';
+          const settings = JSON.parse(await readFile(join(root, file), 'utf8'));
+          await json(file, {
+            ...settings,
+            runtime: { ...runtime, dockerfile: './Generator.Dockerfile' },
+          });
+        }
+        const { targets } = JSON.parse(
+          (await nx('show', 'project', name, '--json')).stdout,
+        );
+        for (const target of ['codegen', 'check-generated']) {
+          expect(targets[target].cache).toBe(false);
+          expect(targets[target].dependsOn).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                projects: ['inventory-rpc'],
+                target: 'bundle',
+              }),
+              expect.objectContaining({
+                projects: ['build-tools'],
+                target: 'prepare',
+              }),
+            ]),
+          );
+        }
+        await rm(join(root, tool), { force: true });
+        await task(name + ':codegen');
+        const output = join(root, projectRoot(name), 'generated');
+        const { files } = JSON.parse(
+          await readFile(join(output, '.protobuf-generated.json'), 'utf8'),
+        );
+        expect(files).toEqual(['api/v1/StatusServiceGrpc.java']);
+        expect((await readdir(output, { recursive: true })).sort()).toEqual([
+          '.protobuf-generated.json',
+          'api',
+          'api/v1',
+          'api/v1/StatusServiceGrpc.java',
+        ]);
+        const stub = join(output, files[0]);
+        const content = await readFile(stub, 'utf8');
+        expect(content).toContain('@io.grpc.stub.annotations.GrpcGenerated');
+        await writeFile(stub, content + '\n// intentional drift\n');
+        await rm(join(root, tool));
+        await expect(task(name + ':check-generated')).rejects.toThrow(
+          'modified: ' + files[0],
+        );
+        expect(await readFile(stub, 'utf8')).toBe(
+          content + '\n// intentional drift\n',
+        );
+        expect(await readFile(join(root, tool), 'utf8')).toContain(
+          'protoc-gen-grpc-java',
+        );
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  },
+  360_000,
+);

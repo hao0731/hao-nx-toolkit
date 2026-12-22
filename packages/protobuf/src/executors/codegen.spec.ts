@@ -6,12 +6,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import codegen from './codegen';
+import codegen, { checkGenerated } from './codegen';
 
 function fixture(): ExecutorContext {
   const root = mkdtempSync(join(tmpdir(), 'protobuf-executor-docker-'));
@@ -190,6 +191,298 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     } finally {
       vi.unstubAllEnvs();
       if (existsSync(staging)) chmodSync(staging, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+function configureBuild(root: string, settings: object = {}) {
+  const manifest = join(root, 'gen/protobuf.codegen.json');
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(manifest, 'utf8')),
+      runtime: {
+        type: 'docker',
+        mode: 'build',
+        image: 'fixture:1',
+        platform: 'linux/arm64',
+        ...settings,
+      },
+    }),
+  );
+}
+
+function stubBuildx(root: string, build: string[]) {
+  writeFileSync(
+    join(root, 'docker'),
+    [
+      '#!/bin/sh',
+      'set -eu',
+      '[ "$1 $2" = "buildx build" ]',
+      'while [ "$#" -gt 1 ]; do',
+      '  case "$1" in',
+      '    --platform) [ "$2" = linux/arm64 ]; shift ;;',
+      '    --output) export_path="${2#type=local,dest=}"; shift ;;',
+      '  esac',
+      '  shift',
+      'done',
+      'test -f "$1/schema.binpb"',
+      'test -f "$1/buf.gen.yaml"',
+      ...build,
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  vi.stubEnv('PATH', root + ':' + process.env['PATH']);
+  vi.stubEnv('DOCKER_HOST', 'tcp://docker:2375');
+}
+
+it.skipIf(process.platform === 'win32')(
+  'publishes Buildx local exports from a Docker endpoint without bind mounts',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      configureBuild(root);
+      stubBuildx(root, [
+        'mkdir -p "$export_path/generated"',
+        'printf "generated source\\n" > "$export_path/generated/new.java"',
+      ]);
+      await expect(codegen({}, context)).resolves.toEqual({ success: true });
+      expect(readFileSync(join(root, 'gen/generated/new.java'), 'utf8')).toBe(
+        'generated source\n',
+      );
+      expect(existsSync(join(root, 'gen/generated/existing.pb.go'))).toBe(
+        false,
+      );
+      expect(
+        JSON.parse(
+          readFileSync(
+            join(root, 'gen/generated/.protobuf-generated.json'),
+            'utf8',
+          ),
+        ).files,
+      ).toEqual(['new.java']);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'exports the current executable from declared context files on each run',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      const tool = join(root, 'generator');
+      configureBuild(root, {
+        files: [{ source: './generator', target: '/tools/generator' }],
+      });
+      stubBuildx(root, [
+        'test -x "$1/files/tools/generator"',
+        'test ! -e "$1/undisclosed"',
+        'mkdir -p "$export_path/generated"',
+        '"$1/files/tools/generator" > "$export_path/generated/new.java"',
+      ]);
+      writeFileSync(join(root, 'undisclosed'), 'outside the context');
+      writeFileSync(tool, '#!/bin/sh\necho first\n', { mode: 0o755 });
+      await expect(codegen({}, context)).resolves.toEqual({ success: true });
+      const artifact = join(root, 'gen/generated/new.java');
+      expect(readFileSync(artifact, 'utf8')).toBe('first\n');
+      writeFileSync(tool, '#!/bin/sh\necho updated\n');
+      await expect(codegen({}, context)).resolves.toEqual({ success: true });
+      expect(readFileSync(artifact, 'utf8')).toBe('updated\n');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'rejects conflicting container destinations before invoking Buildx',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      writeFileSync(join(root, 'first'), 'first');
+      writeFileSync(join(root, 'second'), 'second');
+      configureBuild(root, {
+        files: [
+          { source: 'first', target: '/tools/plugin' },
+          { source: 'second', target: '/tools/plugin' },
+        ],
+      });
+      const started = join(root, 'build-started');
+      stubBuildx(root, [`touch "${started}"`, 'exit 4']);
+      await expect(codegen({}, context)).rejects.toThrow(
+        /overlapping.*destination.*\/tools\/plugin/i,
+      );
+      expect(existsSync(started)).toBe(false);
+      expect(
+        readFileSync(join(root, 'gen/generated/existing.pb.go'), 'utf8'),
+      ).toBe('// Code generated by protoc-gen-go. DO NOT EDIT.\n');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'reports drift using the configured Dockerfile without publishing',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      configureBuild(root, { dockerfile: 'workspace.Dockerfile' });
+      writeFileSync(
+        join(root, 'workspace.Dockerfile'),
+        'FROM scratch AS export\n',
+      );
+      stubBuildx(root, [
+        'test "$(cat "$1/Dockerfile")" = "FROM scratch AS export"',
+        'mkdir -p "$export_path/generated"',
+        'printf "original\\n" > "$export_path/generated/existing.pb.go"',
+      ]);
+      const artifact = join(root, 'gen/generated/existing.pb.go');
+      const edited = '// local edit\n';
+      writeFileSync(artifact, edited);
+      await expect(checkGenerated({}, context)).rejects.toThrow(
+        'modified: existing.pb.go',
+      );
+      expect(readFileSync(artifact, 'utf8')).toBe(edited);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32').each([
+  [
+    { source: 'missing', target: '/tools/plugin' },
+    /source "missing".*existing ordinary file/,
+  ],
+  [
+    { source: '../outside-tool', target: '/tools/plugin' },
+    /inside the workspace/,
+  ],
+  [
+    { source: 'linked/tool', target: '/tools/plugin' },
+    /symbolic link "linked"/,
+  ],
+  [
+    { source: 'tool', target: '/input/schema.binpb' },
+    /overlapping.*destination.*schema.binpb/i,
+  ],
+])(
+  'rejects unsafe Buildx declaration %j before invoking Docker',
+  async (file, error) => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      writeFileSync(join(root, 'tool'), 'declared tool');
+      symlinkSync('..', join(root, 'linked'));
+      configureBuild(root, { files: [file] });
+      const started = join(root, 'build-started');
+      stubBuildx(root, [`touch "${started}"`, 'exit 4']);
+      await expect(codegen({}, context)).rejects.toThrow(error);
+      expect(existsSync(started)).toBe(false);
+      expect(
+        readFileSync(join(root, 'gen/generated/existing.pb.go'), 'utf8'),
+      ).toBe('// Code generated by protoc-gen-go. DO NOT EDIT.\n');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32').each([
+  [
+    'unavailable builder',
+    ['echo "no such builder" >&2', 'exit 1'],
+    /Buildx generation failed: no such builder/,
+  ],
+  [
+    'unsupported platform',
+    ['echo "no match for platform in manifest" >&2', 'exit 1'],
+    /Buildx generation failed: no match for platform/,
+  ],
+  [
+    'failed build',
+    ['echo "process did not complete successfully" >&2', 'exit 1'],
+    /Buildx generation failed: process did not complete/,
+  ],
+  [
+    'stray export',
+    ['touch "$export_path/unexpected.txt"'],
+    /outside the declared Protobuf output directory/,
+  ],
+])(
+  'keeps previous output and supports a corrected rerun after %s',
+  async (_scenario, fail, error) => {
+    const context = fixture();
+    const { root } = context;
+    try {
+      configureBuild(root);
+      const old = join(root, 'gen/generated/existing.pb.go');
+      const original = readFileSync(old);
+      const exportFile = [
+        'mkdir -p "$export_path/generated"',
+        'echo generated > "$export_path/generated/new.java"',
+      ];
+      stubBuildx(root, [...exportFile, ...fail]);
+      await expect(codegen({}, context)).rejects.toThrow(error);
+      expect(readFileSync(old)).toEqual(original);
+      expect(existsSync(join(root, 'gen/generated.protobuf-staging'))).toBe(
+        false,
+      );
+      stubBuildx(root, exportFile);
+      await expect(codegen({}, context)).resolves.toEqual({ success: true });
+      expect(readFileSync(join(root, 'gen/generated/new.java'), 'utf8')).toBe(
+        'generated\n',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'preserves previous output when the Buildx client is cancelled after staging a file',
+  async () => {
+    const context = fixture();
+    const { root } = context;
+    let execution: ReturnType<typeof codegen> | undefined;
+    try {
+      configureBuild(root);
+      const old = join(root, 'gen/generated/existing.pb.go');
+      const original = readFileSync(old);
+      const started = join(root, 'build-started');
+      stubBuildx(root, [
+        'mkdir -p "$export_path/generated"',
+        'echo partial > "$export_path/generated/partial.java"',
+        `touch "${started}"`,
+        'exec sleep 15',
+      ]);
+      execution = codegen({}, context);
+      void execution.catch(() => undefined);
+      await expect.poll(() => existsSync(started)).toBe(true);
+      process.emit('SIGTERM', 'SIGTERM');
+      await expect(execution).rejects.toThrow('operation cancelled');
+      expect(readFileSync(old)).toEqual(original);
+      expect(existsSync(join(root, 'gen/generated/partial.java'))).toBe(false);
+      expect(existsSync(join(root, 'gen/generated.protobuf-staging'))).toBe(
+        false,
+      );
+    } finally {
+      await execution?.catch(() => undefined);
+      vi.unstubAllEnvs();
       rmSync(root, { recursive: true, force: true });
     }
   },

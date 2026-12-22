@@ -154,7 +154,11 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     );
   }
   const runtime = workspaceCodegenRuntime(readNxJson(tree) ?? {}, root);
-  const { cache, workingDirectory } = loadCodegen(
+  const {
+    cache,
+    workingDirectory,
+    runtime: executionRuntime,
+  } = loadCodegen(
     tree.root,
     root,
     (file) =>
@@ -164,6 +168,8 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
       lstatSync(absolute, { throwIfNoEntry: false })?.isDirectory() === true ||
       tree.children(relative).length > 0,
   );
+  const buildMode =
+    executionRuntime.type === 'docker' && executionRuntime.mode === 'build';
   preflightGeneratedTargets(
     tree,
     name,
@@ -171,6 +177,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
     { contract, cache, outputPath, templateFile: manifest.config },
     generatedMode,
     tagOptions.tags ?? [],
+    buildMode,
   );
   const project = { root, projectType: 'library' as const, ...tagOptions };
   const scaffold = () => {
@@ -281,6 +288,7 @@ export default function codegen(tree: Tree, options: CodegenOptions) {
                 resolved.targets?.[checkGeneratedTargetName],
                 contract,
                 bundleTargetName,
+                buildMode,
               );
           }
         },
@@ -299,6 +307,7 @@ function preflightGeneratedTargets(
   settings: Parameters<typeof codegenTarget>[1],
   mode: 'committed' | 'ephemeral',
   tags: string[],
+  buildMode: boolean,
 ) {
   const { contract } = settings;
   const nx = readNxJson(tree) ?? {};
@@ -348,6 +357,7 @@ function preflightGeneratedTargets(
       target,
       contract,
       bundleTargetName,
+      buildMode,
     );
   }
 }
