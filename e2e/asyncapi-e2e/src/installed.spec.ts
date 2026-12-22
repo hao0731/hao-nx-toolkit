@@ -3391,3 +3391,237 @@ it(
     }),
   180_000,
 );
+
+it(
+  'keeps known Spectral dependencies and reports every broken parent until repair',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const write = (file: string, value: string | object) =>
+        writeFile(
+          join(workspace, file),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const config = JSON.parse(
+        await readFile(join(workspace, 'nx.json'), 'utf8'),
+      );
+      await write('nx.json', {
+        ...config,
+        plugins: [{ plugin: pluginName, options: { onGraphError: 'report' } }],
+      });
+      for (const root of ['events', 'shared'])
+        await mkdir(join(workspace, root));
+      await write('events/project.json', {
+        name: 'events',
+        metadata: {
+          asyncapi: { entry: 'api.yaml', ruleset: '.spectral.yaml' },
+        },
+      });
+      await write(
+        'events/api.yaml',
+        'asyncapi: 3.0.0\ninfo: { title: Events, version: 1.0.0 }\nchannels: {}',
+      );
+      await write('shared/project.json', {
+        name: 'shared',
+        targets: { verify: { command: 'echo healthy' } },
+      });
+      await write('shared/policy.yaml', 'rules: {}');
+      await write('fixture/project.json', {
+        name: 'fixture',
+        targets: {
+          check: { executor: pluginName + ':check-graph', cache: false },
+        },
+      });
+      const good = '../shared/policy.yaml';
+      const absent = ['./absent-one.yaml', './absent-two.yaml'];
+      const ruleset = 'events/.spectral.yaml';
+      const graph = async () =>
+        JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+      const check = () => nx(['run', 'fixture:check', '--output-style=static']);
+
+      for (const parents of [
+        [absent[0], good, absent[1]],
+        [good, ...absent],
+      ]) {
+        await write(ruleset, { extends: parents });
+        const broken = await graph();
+        expect(broken.dependencies.events).toContainEqual({
+          source: 'events',
+          target: 'shared',
+          type: 'implicit',
+        });
+        expect(broken.nodes.events.data.targets.lint.cache).toBe(false);
+        const diagnostics =
+          broken.nodes.events.data.metadata.contractDiagnostics.asyncapi;
+        expect(diagnostics).toEqual(
+          ['events/absent-one.yaml', 'events/absent-two.yaml'].map((file) => ({
+            plugin: pluginName,
+            project: 'events',
+            file: ruleset,
+            code: 'ASYNCAPI_GRAPH_INPUT',
+            message: `Missing Spectral ruleset "${file}".`,
+          })),
+        );
+        const failed = check();
+        for (const { message } of diagnostics) {
+          await expect(failed).rejects.toMatchObject({
+            exitCode: 1,
+            stdout: expect.stringContaining(
+              `[${pluginName} ASYNCAPI_GRAPH_INPUT] ${ruleset} (events): ${message}`,
+            ),
+          });
+        }
+      }
+      const { stdout } = await nx([
+        'show',
+        'projects',
+        '--affected',
+        '--json',
+        '--files=shared/policy.yaml',
+      ]);
+      expect(JSON.parse(stdout)).toEqual(
+        expect.arrayContaining(['events', 'shared']),
+      );
+      await expect(nx(['run', 'shared:verify'])).resolves.toMatchObject({
+        exitCode: 0,
+      });
+
+      await write('events/malformed.yaml', 'rules: [');
+      await write(ruleset, {
+        extends: [null, good, {}, './malformed.yaml'],
+      });
+      const malformed = await graph();
+      expect(malformed.dependencies.events).toContainEqual({
+        source: 'events',
+        target: 'shared',
+        type: 'implicit',
+      });
+      expect(malformed.nodes.events.data.targets.lint.cache).toBe(false);
+      expect(
+        malformed.nodes.events.data.metadata.contractDiagnostics.asyncapi,
+      ).toEqual(
+        [
+          'Invalid Spectral extends entry 1 in "events/.spectral.yaml". Use a ruleset path or preset name.',
+          'Invalid Spectral extends entry 3 in "events/.spectral.yaml". Use a ruleset path or preset name.',
+          expect.stringContaining('events/malformed.yaml:'),
+        ].map((message) => ({
+          plugin: pluginName,
+          project: 'events',
+          file: ruleset,
+          code: 'ASYNCAPI_GRAPH_INPUT',
+          message,
+        })),
+      );
+      await expect(check()).rejects.toMatchObject({ exitCode: 1 });
+      for (const options of [undefined, { onGraphError: 'throw' }]) {
+        await write('nx.json', {
+          ...config,
+          plugins: [{ plugin: pluginName, options }],
+        });
+        const defaultGraph = await graph();
+        expect(defaultGraph.nodes.events.data.targets.lint.cache).toBe(false);
+        expect(
+          defaultGraph.nodes.events.data.metadata.contractDiagnostics,
+        ).toBeUndefined();
+      }
+      await write('nx.json', {
+        ...config,
+        plugins: [{ plugin: pluginName, options: { onGraphError: 'report' } }],
+      });
+      await write(ruleset, { extends: [good, ...absent] });
+      await expect(check()).rejects.toMatchObject({ exitCode: 1 });
+      await write('events/absent-one.yaml', 'rules: {}');
+      await write('events/absent-two.yaml', 'rules: {}');
+      await expect(check()).resolves.toMatchObject({ exitCode: 0 });
+      const repaired = await graph();
+      expect(
+        repaired.nodes.events.data.metadata.contractDiagnostics,
+      ).toBeUndefined();
+      expect(repaired.nodes.events.data.targets.lint.cache).toBe(true);
+    }),
+  180_000,
+);
+
+it(
+  'runs Spectral lint uncached for rulesets whose dependencies cannot be enumerated',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const write = (file: string, value: string | object) =>
+        writeFile(
+          join(workspace, file),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const config = JSON.parse(
+        await readFile(join(workspace, 'nx.json'), 'utf8'),
+      );
+      await write('nx.json', {
+        ...config,
+        plugins: [{ plugin: pluginName, options: { onGraphError: 'report' } }],
+      });
+      await mkdir(join(workspace, 'events', 'functions'), { recursive: true });
+      await write('fixture/project.json', {
+        name: 'fixture',
+        targets: {
+          check: { executor: pluginName + ':check-graph', cache: false },
+        },
+      });
+      await write(
+        'events/api.yaml',
+        [
+          'asyncapi: 3.0.0',
+          'info:',
+          '  title: Events',
+          '  version: 1.0.0',
+          '  description: Local fixture events',
+          '  contact: { name: Event Support }',
+          'channels: {}',
+        ].join('\n'),
+      );
+
+      await write('events/preset.yaml', { extends: ['spectral:asyncapi'] });
+      await write(
+        'events/functions/isEvents.js',
+        'export default (title) => title === "Events" ? [] : [{ message: "Unexpected title" }];',
+      );
+      await write('events/custom.yaml', {
+        functions: ['isEvents'],
+        rules: {
+          'events-title': {
+            given: '$.info.title',
+            then: { function: 'isEvents' },
+          },
+        },
+      });
+      for (const extension of ['js', 'cjs']) {
+        await write(
+          'events/module.' + extension,
+          'module.exports = { rules: { title: { given: "$.info.title", then: { function: (value) => value ? [] : [{ message: "Missing title" }] } } } };',
+        );
+      }
+
+      for (const ruleset of [
+        'preset.yaml',
+        'custom.yaml',
+        'module.js',
+        'module.cjs',
+      ]) {
+        await write('events/project.json', {
+          name: 'events',
+          metadata: { asyncapi: { entry: 'api.yaml', ruleset } },
+        });
+        const { stdout } = await nx(['show', 'project', 'events', '--json']);
+        const project = JSON.parse(stdout);
+        expect(project.metadata.contractDiagnostics, ruleset).toBeUndefined();
+        expect(project.targets.lint.cache, ruleset).toBe(false);
+        expect(project.targets.bundle.cache, ruleset).toBe(true);
+        await expect(
+          nx(['run', 'fixture:check', '--output-style=static']),
+          ruleset,
+        ).resolves.toMatchObject({ exitCode: 0 });
+        await expect(
+          nx(['run', 'events:lint', '--output-style=static']),
+          ruleset,
+        ).resolves.toMatchObject({ exitCode: 0 });
+      }
+    }),
+  180_000,
+);

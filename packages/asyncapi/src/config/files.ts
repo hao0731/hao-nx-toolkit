@@ -84,16 +84,15 @@ export function discoverContractFiles(
   let rulesComplete = !ruleset;
   if (ruleset) {
     try {
-      const { documents, complete } = collectRulesets(ruleset, collectRead);
+      const { documents, complete } = collectRulesets(
+        ruleset,
+        collectRead,
+        reportIncomplete
+          ? (cause) => inputErrors.push({ file: ruleset, cause })
+          : undefined,
+      );
       for (const file of documents.keys()) files.add(file);
       rulesComplete = complete;
-      if (!complete && reportIncomplete)
-        inputErrors.push({
-          file: ruleset,
-          cause: new Error(
-            'Some Spectral ruleset dependencies cannot be tracked. Use a local ruleset with trackable dependencies.',
-          ),
-        });
     } catch (cause) {
       if (reportIncomplete) inputErrors.push({ file: ruleset, cause });
       // The lint executor reports missing or malformed rulesets.

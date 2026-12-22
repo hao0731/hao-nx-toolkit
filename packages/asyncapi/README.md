@@ -113,8 +113,12 @@ task dependencies. Nx hashes the input documents, ruleset, project
 configuration, dependency lockfile, and workspace tool identities. Local
 YAML/JSON Spectral extensions also participate in inference and the lint hash.
 Lint runs without caching when Spectral dependencies cannot be enumerated, such
-as rulesets that load custom JavaScript functions or module-based extensions. Git
-compatibility and deletion checks request review if a local ruleset extension
+as rulesets that load custom JavaScript functions or module-based extensions.
+With `onGraphError: "report"`, the graph reports missing or malformed local
+rulesets and retains dependencies from the other extensions it can read.
+Spectral resolves extensions that cannot be enumerated when lint runs.
+
+Git compatibility and deletion checks request review if a local ruleset extension
 changes or its dependencies cannot be compared. Historical local extensions
 must be tracked in Git.
 
