@@ -5,7 +5,7 @@ import {
   type ProjectConfiguration,
 } from '@nx/devkit';
 import { parseOpenApiPluginOptions, resolveWorkspacePath } from '../config';
-import { diagnostic } from '../diagnostics/graph';
+import { diagnostic, targetDiagnostic } from '../diagnostics/graph';
 import { additionalInputFilesets } from '../config/contract-sources';
 import { escapeNxOutputPath } from '../config/nx-output';
 import { readOpenApiPluginOptions, resolveOpenApiBundle } from '../devkit';
@@ -81,6 +81,8 @@ export const createNodesV2: CreateNodesV2 = [
       name: string,
       cause: unknown,
       needsName: boolean,
+      code = 'OPENAPI_GRAPH_MANIFEST',
+      discovered?: Partial<ProjectConfiguration>,
     ) => {
       if (!reportMode) throw cause;
       problems.push([
@@ -89,13 +91,15 @@ export const createNodesV2: CreateNodesV2 = [
           projects: {
             [root]: {
               ...(needsName && { name: 'openapi-diagnostic:' + root }),
+              ...discovered,
               metadata: {
+                ...discovered?.metadata,
                 contractDiagnostics: {
                   openapi: [
                     diagnostic(
                       cause,
                       source,
-                      'OPENAPI_GRAPH_MANIFEST',
+                      code,
                       needsName ? undefined : name,
                     ),
                   ],
@@ -124,6 +128,22 @@ export const createNodesV2: CreateNodesV2 = [
         manifest,
         explicit,
       }) => {
+        const authoredMetadata = explicit && projectFile;
+        const discovered = {
+          ...(!projectFile && {
+            name,
+            root,
+            projectType: manifest.nx?.projectType ?? ('library' as const),
+          }),
+          ...((!authoredMetadata || reportMode) && {
+            metadata: {
+              ...(!authoredMetadata && { openapi }),
+              // Parsed sources participate even if target inference fails.
+              ...(reportMode && { openapiContractSource: source }),
+            },
+          }),
+        };
+        let code = 'OPENAPI_GRAPH_MANIFEST';
         try {
           const projectRoot =
             root === '.'
@@ -157,6 +177,7 @@ export const createNodesV2: CreateNodesV2 = [
             ),
             ...manifest.nx?.targets,
           };
+          code = targetDiagnostic;
           for (const [option, target, executor] of [
             ['lintTargetName', options.lintTargetName, lintExecutor],
             ['bundleTargetName', bundle.target, openApiBundleExecutor],
@@ -185,28 +206,13 @@ export const createNodesV2: CreateNodesV2 = [
                 executor,
               );
           }
-          const authoredMetadata = explicit && projectFile;
           return [
             [
               source,
               {
                 projects: {
                   [root]: {
-                    ...(!projectFile
-                      ? {
-                          name,
-                          root,
-                          projectType:
-                            manifest.nx?.projectType ?? ('library' as const),
-                        }
-                      : {}),
-                    ...((!authoredMetadata || reportMode) && {
-                      metadata: {
-                        ...(!authoredMetadata && { openapi }),
-                        // Keep track of scanned contracts if Nx replaces their targets.
-                        ...(reportMode && { openapiContractSource: source }),
-                      },
-                    }),
+                    ...discovered,
                     targets: {
                       [options.lintTargetName]: {
                         executor: lintExecutor,
@@ -235,7 +241,7 @@ export const createNodesV2: CreateNodesV2 = [
             ],
           ];
         } catch (cause) {
-          report(root, source, name, cause, !projectFile && !packageFile);
+          report(root, source, name, cause, false, code, discovered);
           return [];
         }
       },

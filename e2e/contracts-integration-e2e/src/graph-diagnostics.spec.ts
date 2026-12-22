@@ -90,12 +90,16 @@ it('checks unaffected contract errors across the workspace and passes after repa
         check: { executor: scope + 'openapi:check-graph', cache: false },
       },
     });
-    const configure = (policy?: 'throw' | 'report') =>
+    const configure = (policy?: 'throw' | 'report', exclude?: string[]) =>
       put('nx.json', {
         neverConnectToCloud: true,
         plugins: [
           policy
-            ? { plugin: scope + 'openapi', options: { onGraphError: policy } }
+            ? {
+                plugin: scope + 'openapi',
+                options: { onGraphError: policy },
+                exclude,
+              }
             : scope + 'openapi',
         ],
       });
@@ -287,6 +291,60 @@ it('checks unaffected contract errors across the workspace and passes after repa
     await put(artifact, bytes);
     await expect(bundle()).rejects.toThrow(/OPENAPI_GRAPH_INPUT.*overlaps/);
     expect(await readFile(join(workspace, artifact), 'utf8')).toBe(bytes);
+
+    await put('conflict/project.json', {
+      name: 'conflict',
+      metadata: {
+        openapi: {
+          entry: 'openapi.yaml',
+          additionalInputs: ['{workspaceRoot}/' + artifact],
+        },
+      },
+      targets: { lint: { command: 'node --version' } },
+    });
+    await put('conflict/openapi.yaml', '$ref: ./conflict-missing.yaml');
+    const blockedCheck = check();
+    await expect(blockedCheck).rejects.toThrow(/overlaps.*additionalInputs/);
+    await expect(blockedCheck).rejects.toThrow(/conflict-missing\.yaml/);
+    await expect(blockedCheck).rejects.toThrow(/lintTargetName/);
+    await nx(['run', 'healthy:build']);
+    for (const cacheOptions of [[], ['--skip-nx-cache']]) {
+      await expect(
+        nx(['run', 'catalog:bundle', '--output-style=static', ...cacheOptions]),
+      ).rejects.toThrow(/OPENAPI_GRAPH_INPUT.*overlaps.*additionalInputs/);
+      expect(await readFile(join(workspace, artifact), 'utf8')).toBe(bytes);
+    }
+
+    await configure('report', ['conflict/**']);
+    await check();
+    expect(
+      (await graph()).nodes.conflict.data.metadata.openapiContractSource,
+    ).toBeUndefined();
+    await bundle();
+    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
+    await configure('report');
+
+    const peer = {
+      name: 'conflict',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+    };
+    await put('conflict/project.json', {
+      ...peer,
+      targets: { lint: { command: 'node --version' } },
+    });
+    await put('conflict/openapi.yaml', api);
+    await expect(check()).rejects.toThrow(
+      /OPENAPI_GRAPH_TARGET.*lintTargetName/,
+    );
+    await put(artifact, bytes);
+    await bundle();
+    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
+
+    await put('conflict/project.json', peer);
+    await check();
+    expect(
+      (await graph()).nodes.conflict.data.metadata.contractDiagnostics?.openapi,
+    ).toBeUndefined();
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

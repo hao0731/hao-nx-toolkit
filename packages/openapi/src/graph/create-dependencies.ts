@@ -200,13 +200,18 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
           }
         }
       }
-      rejectDeclaredBundleInputOverlap(
-        outputLocations,
-        workspaceRoot,
-        project.root,
-        openapi.additionalInputs,
-        `Project "${name}"`,
-      );
+      try {
+        rejectDeclaredBundleInputOverlap(
+          outputLocations,
+          workspaceRoot,
+          project.root,
+          openapi.additionalInputs,
+          `Project "${name}"`,
+        );
+      } catch (cause) {
+        if (!report) throw cause;
+        report(name, source, 'OPENAPI_GRAPH_INPUT', cause);
+      }
       source = posix.join(project.root, openapi.entry);
       visitContractSources(
         workspaceRoot,

@@ -130,6 +130,45 @@ describe('Core project inference', () => {
     );
   });
 
+  it.each([
+    { scripts: { lint: 'node --version' }, nx: {} },
+    { scripts: {}, nx: { targets: { lint: { command: 'node --version' } } } },
+  ])(
+    'retains a package contract when its authored lint conflicts (%j)',
+    async ({ scripts, nx }) => {
+      const file = 'contracts/shipping/package.json';
+      const openapi = {
+        entry: 'api.yaml',
+        additionalInputs: ['{workspaceRoot}/shared.yaml'],
+      };
+      write(file, {
+        name: '@demo/shipping',
+        scripts,
+        nx: { ...nx, metadata: { openapi } },
+      });
+      const inferred = (await projects({ onGraphError: 'report' }))[
+        'contracts/shipping'
+      ];
+      expect(inferred).toMatchObject({
+        name: '@demo/shipping',
+        metadata: {
+          openapi,
+          openapiContractSource: file,
+          contractDiagnostics: {
+            openapi: [
+              {
+                code: 'OPENAPI_GRAPH_TARGET',
+                file,
+                message: expect.stringContaining('lintTargetName'),
+              },
+            ],
+          },
+        },
+      });
+      expect(inferred.targets).toBeUndefined();
+    },
+  );
+
   it('discovers YAML and JSON entrypoints only within opted-in source roots', async () => {
     write('contracts/yaml/openapi.yaml', 'openapi: 3.0.3');
     write('contracts/yml/openapi.yml', 'openapi: 3.0.3');
