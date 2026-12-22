@@ -116,6 +116,9 @@ Lint runs without caching when Spectral dependencies cannot be enumerated, such
 as rulesets that load custom JavaScript functions or module-based extensions.
 With `onGraphError: "report"`, the graph reports missing or malformed local
 rulesets and retains dependencies from the other extensions it can read.
+The graph also reports inferred AsyncAPI targets replaced by another plugin.
+Known contract dependencies remain visible when targets conflict. Set distinct
+target names in `nx.json` and give each generator a separate output directory.
 Spectral resolves extensions that cannot be enumerated when lint runs.
 
 Git compatibility and deletion checks request review if a local ruleset extension

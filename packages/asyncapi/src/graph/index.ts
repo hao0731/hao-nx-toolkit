@@ -15,7 +15,7 @@ import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit/contract';
 import { discoverInputs, workspacePath } from '../config/files';
-import { diagnostic } from '../diagnostics/graph';
+import { diagnostic, startDiscovery } from '../diagnostics/graph';
 import { codegenManifest } from '../config/generated';
 import { driftTarget, generatedTarget } from './generated';
 export { createDependencies } from './dependencies';
@@ -30,6 +30,10 @@ export const createNodesV2: CreateNodesV2 = [
   '**/{project.json,package.json,asyncapi.codegen.json}',
   (files, rawOptions, context) => {
     const options = parseAsyncApiPluginOptions(rawOptions);
+    const discovered =
+      rawOptions && typeof rawOptions === 'object'
+        ? startDiscovery(context.workspaceRoot, rawOptions)
+        : undefined;
     const grouped = new Map<
       string,
       { project?: string; package?: string; generated?: string }
@@ -94,12 +98,14 @@ export const createNodesV2: CreateNodesV2 = [
               options,
               paths.generated,
             );
+            discovered?.generated.add(root);
             return [
               [
                 paths.generated,
                 {
                   projects: {
                     [root]: {
+                      metadata: { asyncapiCodegen: true },
                       targets: {
                         [options.codegenTargetName]: target,
                         ...(config.generatedMode === 'committed' && {
@@ -211,6 +217,7 @@ export const createNodesV2: CreateNodesV2 = [
           // Nx's package plugin constructs its own metadata. Pass through the
           // AsyncAPI declarations used by executors and graph consumers.
           const packageBreaking = manifest.nx?.metadata?.asyncapiBreaking;
+          discovered?.contracts.add(root);
           return [
             [
               configFile,
@@ -219,6 +226,9 @@ export const createNodesV2: CreateNodesV2 = [
                   [root]: {
                     metadata: {
                       asyncapi: metadata,
+                      ...(options.onGraphError === 'report' && {
+                        asyncapiContract: true,
+                      }),
                       ...(inputErrors.length && {
                         contractDiagnostics: {
                           asyncapi: inputErrors.map(({ file, cause }) =>

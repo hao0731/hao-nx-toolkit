@@ -48,16 +48,45 @@ export function diagnostic(
 }
 
 // Nx invokes these hooks in sequence on the same loaded plugin, including
-// when isolated. Every dependency pass replaces the previous diagnostics.
-const pending = new Map<string, ProjectsDiagnostics>();
-type ProjectsDiagnostics = Map<string, ContractDiagnostic[]>;
+// when isolated. The registration options preserve scope even when separate
+// registrations use equal options with different include and exclude patterns.
+const registrations = new WeakMap<object, Map<string, RegistrationState>>();
+
+type RegistrationState = {
+  discovery?: { contracts: Set<string>; generated: Set<string> };
+  reports?: Map<string, ContractDiagnostic[]>;
+};
+
+function registrationState(workspace: string, options: object) {
+  let workspaces = registrations.get(options);
+  if (!workspaces) registrations.set(options, (workspaces = new Map()));
+  let state = workspaces.get(workspace);
+  if (!state) workspaces.set(workspace, (state = {}));
+  return state;
+}
+
+export function startDiscovery(workspace: string, options: object) {
+  const discovery = {
+    contracts: new Set<string>(),
+    generated: new Set<string>(),
+  };
+  registrationState(workspace, options).discovery = discovery;
+  return discovery;
+}
+
+export function discoveredProjects(workspace: string, options: unknown) {
+  return options && typeof options === 'object'
+    ? registrations.get(options)?.get(workspace)?.discovery
+    : undefined;
+}
 
 export function startDependencyDiagnostics(
   workspace: string,
   options: unknown,
 ) {
-  const reports: ProjectsDiagnostics = new Map();
-  pending.set(JSON.stringify([workspace, options]), reports);
+  const reports = new Map<string, ContractDiagnostic[]>();
+  if (options && typeof options === 'object')
+    registrationState(workspace, options).reports = reports;
   return (project: string, file: string, code: string, cause: unknown) => {
     const entries = reports.get(project) ?? [];
     entries.push(diagnostic(cause, file, code, project));
@@ -70,9 +99,12 @@ export function createMetadata(
   options: unknown,
   context: Parameters<CreateNodesV2[1]>[2],
 ) {
-  const key = JSON.stringify([context.workspaceRoot, options]);
-  const reports = pending.get(key);
-  pending.delete(key);
+  const state =
+    options && typeof options === 'object'
+      ? registrations.get(options)?.get(context.workspaceRoot)
+      : undefined;
+  const reports = state?.reports;
+  if (state) delete state.reports;
   return Object.fromEntries(
     [...(reports ?? [])].map(([project, entries]) => [
       project,

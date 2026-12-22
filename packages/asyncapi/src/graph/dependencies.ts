@@ -12,7 +12,10 @@ import {
   type CreateDependencies,
   readJsonFile,
 } from '@nx/devkit';
-import { startDependencyDiagnostics } from '../diagnostics/graph';
+import {
+  discoveredProjects,
+  startDependencyDiagnostics,
+} from '../diagnostics/graph';
 import { posix } from 'node:path';
 import { templateInputs } from '../config/template';
 import {
@@ -43,6 +46,7 @@ export const createDependencies: CreateDependencies = (
     options.onGraphError === 'report'
       ? startDependencyDiagnostics(workspaceRoot, rawOptions)
       : undefined;
+  const discovery = report && discoveredProjects(workspaceRoot, rawOptions);
   const recover = (project: string, file: string, cause: unknown) => {
     if (!report) throw cause;
     report(project, file, 'ASYNCAPI_GRAPH_DEPENDENCY', cause);
@@ -71,17 +75,19 @@ export const createDependencies: CreateDependencies = (
       const metadata = project.metadata?.asyncapi;
       if (
         metadata === undefined ||
-        !Object.values(project.targets ?? {}).some(({ executor }) =>
-          ['validate', 'lint', 'bundle'].some(
-            (kind) => executor === asyncapiPlugin + ':' + kind,
-          ),
-        )
+        (report
+          ? !discovery?.contracts.has(project.root)
+          : !Object.values(project.targets ?? {}).some(({ executor }) =>
+              ['validate', 'lint', 'bundle'].some(
+                (kind) => executor === asyncapiPlugin + ':' + kind,
+              ),
+            ))
       )
         continue;
 
       const { bundleTargetName } = options;
       const { output } = resolveAsyncApiBundle(name, options);
-      assertContractTargetShape(name, project, options, output);
+      if (!report) assertContractTargetShape(name, project, options, output);
 
       const contract = parseAsyncApiContractMetadata(metadata, name);
       file = posix.join(project.root, contract.entry);
@@ -91,23 +97,26 @@ export const createDependencies: CreateDependencies = (
         contract,
         options.onGraphError === 'report',
       );
-      for (const [target, kind, tools] of contractTargets(options)) {
-        const actual = project.targets?.[target];
-        if (kind === 'breaking' || !actual) continue;
-        if (
-          actual.cache &&
-          (!referencesComplete || (kind === 'lint' && !rulesComplete))
-        ) {
-          throw new Error(
-            `${name}:${target} must remain uncached when AsyncAPI inputs cannot be fully discovered.`,
+      const assertInputs = () => {
+        for (const [target, kind, tools] of contractTargets(options)) {
+          const actual = project.targets?.[target];
+          if (kind === 'breaking' || !actual) continue;
+          if (
+            actual.cache &&
+            (!referencesComplete || (kind === 'lint' && !rulesComplete))
+          ) {
+            throw new Error(
+              `${name}:${target} must remain uncached when AsyncAPI inputs cannot be fully discovered.`,
+            );
+          }
+          assertEffectiveInputs(
+            `${name}:${target}`,
+            actual.inputs,
+            inferredContractInputs(files, tools),
           );
         }
-        assertEffectiveInputs(
-          `${name}:${target}`,
-          actual.inputs,
-          inferredContractInputs(files, tools),
-        );
-      }
+      };
+      if (!report) assertInputs();
       workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
       for (const file of files) contractInputs.add(file);
       const label = name + ':' + bundleTargetName;
@@ -124,6 +133,29 @@ export const createDependencies: CreateDependencies = (
           type: DependencyType.implicit as const,
         });
       }
+      if (report) {
+        // Referenced files still participate in affected selection even if
+        // another plugin replaced all inferred targets.
+        let replaced = false;
+        for (const [target, kind] of contractTargets(options)) {
+          if (
+            project.targets?.[target]?.executor !==
+            asyncapiPlugin + ':' + kind
+          ) {
+            replaced = true;
+            recover(
+              name,
+              file,
+              new Error(
+                `${name}:${target} must use the AsyncAPI ${kind} executor. Remove the override or choose a distinct ${kind}TargetName.`,
+              ),
+            );
+          }
+        }
+        if (replaced) continue;
+        assertContractTargetShape(name, project, options, output);
+      }
+      if (report) assertInputs();
     } catch (cause) {
       recover(name, file, cause);
     }
@@ -151,9 +183,11 @@ export const createDependencies: CreateDependencies = (
   const generated = new Set<string>();
   for (const [name, project] of Object.entries(projects)) {
     if (
-      !Object.values(project.targets ?? {}).some(
-        ({ executor }) => executor === asyncapiPlugin + ':codegen',
-      )
+      report
+        ? !discovery?.generated.has(project.root)
+        : !Object.values(project.targets ?? {}).some(
+            ({ executor }) => executor === asyncapiPlugin + ':codegen',
+          )
     )
       continue;
     const sourceFile = posix.join(project.root, codegenManifest);
@@ -170,14 +204,33 @@ export const createDependencies: CreateDependencies = (
         sourceFile,
       );
       const contract = projects[config.contract];
-      if (
-        !contract?.metadata?.asyncapi ||
-        contract.targets?.[options.bundleTargetName]?.executor !==
-          asyncapiPlugin + ':bundle'
-      ) {
+      const hasBundle =
+        contract?.targets?.[options.bundleTargetName]?.executor ===
+        asyncapiPlugin + ':bundle';
+      const knownContract =
+        contract?.metadata?.asyncapi &&
+        (hasBundle || contract.metadata.asyncapiContract === true);
+      if (!knownContract || (!report && !hasBundle)) {
         throw new Error(
           name +
             ' must refer to an AsyncAPI contract with an inferred bundle target.',
+        );
+      }
+      // The graph still needs this edge if an output or merged target is unsafe.
+      if (report) {
+        dependencies.push({
+          source: name,
+          target: config.contract,
+          type: DependencyType.implicit as const,
+        });
+      }
+      if (report && !hasBundle) {
+        recover(
+          name,
+          sourceFile,
+          new Error(
+            `${name} must schedule the AsyncAPI bundle for "${config.contract}". Restore the AsyncAPI bundle target or adjust bundleTargetName in nx.json.`,
+          ),
         );
       }
       checkGeneratedTarget(name, project, options.codegenTargetName, target);
@@ -259,15 +312,8 @@ export const createDependencies: CreateDependencies = (
           });
         }
       }
-      // Repairing a template can restore this edge without changing the
-      // manifest, so report mode derives it on every dependency pass.
-      if (report) {
-        dependencies.push({
-          source: name,
-          target: config.contract,
-          type: DependencyType.implicit as const,
-        });
-      } else if (
+      if (
+        !report &&
         filesToProcess?.projectFileMap[name]?.some(
           ({ file }) => file === sourceFile,
         )

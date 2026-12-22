@@ -917,3 +917,369 @@ it('reports overlapping generation targets on one Protobuf SDK and clears the re
     await rm(workspace, { recursive: true, force: true });
   }
 }, 120_000);
+
+it.each([false, true])(
+  'diagnoses AsyncAPI generation target replacement (reverse=%s)',
+  async (reverse) => {
+    const { workspace, nx, put } = await fixture(
+      ['asyncapi', 'protobuf'],
+      !reverse,
+    );
+    try {
+      // Nx resolves inferred external inputs from the lockfile before calling
+      // the custom hasher that rejects unsafe generation.
+      const dependencies = {
+        [scope + 'asyncapi']: '0.4.0',
+        [scope + 'protobuf']: '0.4.0',
+        '@asyncapi/parser': '3.6.6',
+        '@asyncapi/bundler': '1.1.1',
+        '@stoplight/spectral-cli': '6.17.1',
+      };
+      const manifest = {
+        name: 'graph-diagnostics-fixture',
+        private: true,
+        dependencies,
+      };
+      await put('package.json', manifest);
+      await put('package-lock.json', {
+        name: manifest.name,
+        lockfileVersion: 3,
+        packages: {
+          '': manifest,
+          ...Object.fromEntries(
+            Object.entries(dependencies).map(([name, version]) => [
+              'node_modules/' + name,
+              { version },
+            ]),
+          ),
+        },
+      });
+      // Deterministic protocol tools isolate the real Nx task cache, custom
+      // hasher and output publication from third-party parser behavior.
+      const tools = [
+        [
+          '@asyncapi/parser',
+          'exports.Parser = class { parse() { return { document: {} }; } };',
+        ],
+        [
+          '@asyncapi/bundler',
+          'module.exports = async ([entry]) => ({ yml: () => require("node:fs").readFileSync(entry, "utf8") });',
+        ],
+        [
+          '@stoplight/spectral-cli',
+          'process.exitCode = process.argv[2] === "lint" ? 0 : 1;',
+        ],
+      ] as const;
+      for (const [name, contents] of tools) {
+        const directory = 'node_modules/' + name;
+        await mkdir(join(workspace, directory), { recursive: true });
+        await put(directory + '/package.json', {
+          name,
+          version: dependencies[name],
+          main: 'tool.cjs',
+          ...(name === '@stoplight/spectral-cli' && {
+            bin: { spectral: 'tool.cjs' },
+          }),
+        });
+        await put(directory + '/tool.cjs', contents);
+      }
+      await mkdir(join(workspace, 'template'));
+      await put('template/parameters.schema.json', {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      });
+      await put(
+        'template/template.cjs',
+        'module.exports = () => ({ "events.go": "package events\\n" });',
+      );
+      for (const name of ['events', 'inventory', 'sdk', 'contracts'])
+        await mkdir(join(workspace, name));
+      await put('events/project.json', {
+        name: 'events',
+        metadata: { asyncapi: { entry: 'api.yaml' } },
+      });
+      await put('events/api.yaml', 'asyncapi: 3.0.0');
+      await put('inventory/project.json', {
+        name: 'inventory',
+        metadata: { protobuf: { config: 'buf.yaml' } },
+      });
+      await put('inventory/buf.yaml', 'version: v2');
+      await put('sdk/project.json', { name: 'sdk' });
+      await put('sdk/asyncapi.codegen.json', {
+        contract: 'events',
+        mode: 'template',
+        template: 'template',
+        generatedMode: 'ephemeral',
+        outputDirectory: 'events-output',
+      });
+      const setProtobufOutput = async (outputDirectory: string) => {
+        await put('sdk/protobuf.codegen.json', {
+          contract: 'inventory',
+          config: 'buf.gen.yaml',
+          outputDirectory,
+          generatedMode: 'ephemeral',
+        });
+        await put(
+          'sdk/buf.gen.yaml',
+          'version: v2\nplugins: [{local: protoc-gen-go, out: ' +
+            outputDirectory +
+            '}]',
+        );
+      };
+      await setProtobufOutput('proto-output');
+      await put('contracts/project.json', {
+        name: 'contracts',
+        targets: {
+          check: { executor: scope + 'asyncapi:check-graph', cache: false },
+        },
+      });
+      const configure = (
+        codegenTargetName: string,
+        onGraphError?: 'report',
+        exclude?: string[],
+      ) => {
+        const plugins = [
+          {
+            plugin: scope + 'asyncapi',
+            exclude,
+            options: { onGraphError, codegenTargetName },
+          },
+          { plugin: scope + 'protobuf', options: { onGraphError: 'report' } },
+        ];
+        return put('nx.json', {
+          neverConnectToCloud: true,
+          plugins: reverse ? plugins.reverse() : plugins,
+        });
+      };
+      const graph = async () =>
+        JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+      const check = () =>
+        nx(['run', 'contracts:check', '--output-style=static']);
+
+      await configure('codegen', 'report');
+      const conflicted = await graph();
+      expect(conflicted.nodes.sdk.data.targets.codegen.executor).toBe(
+        scope + (reverse ? 'asyncapi:codegen' : 'protobuf:codegen'),
+      );
+      const metadata = conflicted.nodes.sdk.data.metadata;
+      const replacement = metadata?.contractDiagnostics?.asyncapi;
+      if (reverse) {
+        expect(replacement).toBeUndefined();
+      } else {
+        expect(replacement).toEqual([
+          {
+            plugin: scope + 'asyncapi',
+            project: 'sdk',
+            file: 'sdk/asyncapi.codegen.json',
+            code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+            message: expect.stringContaining('sdk:codegen must retain'),
+          },
+        ]);
+        await expect(check()).rejects.toThrow(replacement[0].message);
+      }
+      expect(metadata?.asyncapiCodegen).toBe(true);
+      expect(conflicted.dependencies.sdk).toContainEqual({
+        source: 'sdk',
+        target: 'events',
+        type: 'implicit',
+      });
+      await configure('gen-events', 'report');
+      const generate = (...extra: string[]) =>
+        nx(['run', 'sdk:gen-events', '--output-style=static', ...extra]);
+      await generate();
+      expect((await generate()).stdout).toMatch(
+        /sdk:gen-events +\[local cache\]/,
+      );
+      const sentinel = 'sdk/events-output/events.go';
+      const original =
+        '// Code generated by @hao-nx-toolkit/asyncapi. DO NOT EDIT.\npackage events\n';
+      expect(await readFile(join(workspace, sentinel), 'utf8')).toBe(original);
+      const priorOutput = original + '// Existing generation output\n';
+      await put(sentinel, priorOutput);
+      await setProtobufOutput('events-output');
+      const overlapping = await graph();
+      expect(
+        overlapping.nodes.sdk.data.metadata.contractDiagnostics.asyncapi,
+      ).toEqual([
+        expect.objectContaining({
+          code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+          file: 'sdk/asyncapi.codegen.json',
+          message: expect.stringContaining('sdk/events-output" overlaps'),
+        }),
+      ]);
+      expect(overlapping.dependencies.sdk).toContainEqual({
+        source: 'sdk',
+        target: 'events',
+        type: 'implicit',
+      });
+      for (const extra of [[], ['--skip-nx-cache']]) {
+        await expect(generate(...extra)).rejects.toThrow(
+          /ASYNCAPI_GRAPH_DEPENDENCY.*sdk\/events-output" overlaps/,
+        );
+        expect(await readFile(join(workspace, sentinel), 'utf8')).toBe(
+          priorOutput,
+        );
+      }
+
+      await setProtobufOutput('proto-output');
+      await check();
+      expect(
+        (await graph()).nodes.sdk.data.metadata.contractDiagnostics?.asyncapi,
+      ).toBeUndefined();
+      await configure('codegen', 'report', ['sdk/**']);
+      await check();
+      const excluded = await graph();
+      expect(excluded.nodes.sdk.data.metadata?.asyncapiCodegen).toBeUndefined();
+      expect(
+        excluded.dependencies.sdk.map(
+          ({ target }: { target: string }) => target,
+        ),
+      ).toEqual(['inventory']);
+
+      await configure('gen-events');
+      const defaultPolicy = await graph();
+      expect(defaultPolicy.nodes.sdk.data.metadata?.asyncapiCodegen).toBe(true);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+it.each([false, true])(
+  'retains AsyncAPI references and reports with competing contract targets (reverse=%s)',
+  async (reverse) => {
+    const { workspace, nx, put } = await fixture(
+      ['asyncapi', 'protobuf'],
+      true,
+    );
+    try {
+      for (const name of ['events', 'shared', 'contracts'])
+        await mkdir(join(workspace, name));
+      await put('events/project.json', {
+        name: 'events',
+        metadata: {
+          asyncapi: { entry: 'api.yaml' },
+          protobuf: { config: 'buf.yaml' },
+        },
+      });
+      await put('events/buf.yaml', 'version: v2');
+      await put(
+        'events/api.yaml',
+        [
+          'asyncapi: 3.0.0',
+          'components:',
+          '  known: { $ref: ../shared/payload.yaml }',
+          '  missing: { $ref: ./missing.yaml }',
+        ].join('\n'),
+      );
+      await put('shared/project.json', {
+        name: 'shared',
+        targets: { status: { command: 'node --version' } },
+      });
+      await put('shared/payload.yaml', 'type: string');
+      await put('contracts/project.json', {
+        name: 'contracts',
+        targets: {
+          check: { executor: scope + 'asyncapi:check-graph', cache: false },
+        },
+      });
+      const configure = (repair = false, exclude?: string[]) => {
+        const plugins = [
+          {
+            plugin: scope + 'asyncapi',
+            exclude,
+            options: {
+              onGraphError: 'report',
+              ...(repair && {
+                validateTargetName: 'validate-events',
+                lintTargetName: 'lint-events',
+                bundleTargetName: 'bundle-events',
+                breakingTargetName: 'breaking-events',
+              }),
+            },
+          },
+          {
+            plugin: scope + 'protobuf',
+            options: {
+              onGraphError: 'report',
+              formatCheckTargetName: 'validate',
+            },
+          },
+        ];
+        return put('nx.json', {
+          neverConnectToCloud: true,
+          plugins: reverse ? plugins.reverse() : plugins,
+        });
+      };
+      const graph = async () =>
+        JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+      const errors = (result: Awaited<ReturnType<typeof graph>>) =>
+        result.nodes.events.data.metadata.contractDiagnostics?.asyncapi;
+      const check = () =>
+        nx(['run', 'contracts:check', '--output-style=static']);
+
+      await configure();
+      const conflicted = await graph();
+      for (const target of ['validate', 'lint', 'bundle', 'breaking']) {
+        expect(conflicted.nodes.events.data.targets[target].executor).toBe(
+          scope +
+            (reverse
+              ? 'asyncapi:' + target
+              : 'protobuf:' +
+                (target === 'validate' ? 'format-check' : target)),
+        );
+      }
+      expect(conflicted.dependencies.events).toContainEqual({
+        source: 'events',
+        target: 'shared',
+        type: 'implicit',
+      });
+      expect(errors(conflicted)).toContainEqual({
+        plugin: scope + 'asyncapi',
+        project: 'events',
+        file: 'events/api.yaml',
+        code: 'ASYNCAPI_GRAPH_INPUT',
+        message: 'Missing AsyncAPI document "events/missing.yaml".',
+      });
+      const dependencyDiagnostic = expect.objectContaining({
+        plugin: scope + 'asyncapi',
+        project: 'events',
+        file: 'events/api.yaml',
+        code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+        message: expect.stringContaining('validateTargetName'),
+      });
+      if (!reverse) {
+        expect(errors(conflicted)).toContainEqual(dependencyDiagnostic);
+        const failed = check();
+        await expect(failed).rejects.toThrow(
+          /ASYNCAPI_GRAPH_DEPENDENCY.*validateTargetName/,
+        );
+        await expect(failed).rejects.toThrow(
+          /ASYNCAPI_GRAPH_INPUT.*missing.yaml/,
+        );
+      }
+      await nx(['run', 'shared:status', '--output-style=static']);
+
+      await configure(false, ['events/**']);
+      const excluded = await graph();
+      expect(errors(excluded)).toBeUndefined();
+      expect(excluded.dependencies.events).toEqual([]);
+      await check();
+
+      await configure(true);
+      const renamed = await graph();
+      expect(errors(renamed)).toHaveLength(1);
+      await expect(check()).rejects.toThrow(
+        /ASYNCAPI_GRAPH_INPUT.*missing.yaml/,
+      );
+      await put('events/missing.yaml', 'type: string');
+      await check();
+      expect(errors(await graph())).toBeUndefined();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
