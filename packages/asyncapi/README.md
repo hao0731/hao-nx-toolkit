@@ -9,9 +9,7 @@ Start in the root of an existing Nx workspace running a stable version of Nx
 `^23.2.0 || ^24.0.0`. The commands use pnpm. With npm, replace `pnpm nx` with
 `npx nx`.
 
-> This plugin is awaiting its first public npm release. The commands below
-> require a registry that provides `@hao-nx-toolkit/asyncapi`. To try it before
-> release, follow the [Go consumer example](../../examples/asyncapi-only/).
+For a complete walkthrough, see the [Go consumer example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/asyncapi-only/).
 
 ```sh
 pnpm nx add @hao-nx-toolkit/asyncapi
@@ -154,7 +152,7 @@ outputs.
 
 ### Local code generation templates
 
-Copy the [Go ports template](../../examples/asyncapi-only/templates/go-ports/)
+Copy the [Go ports template](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/asyncapi-only/templates/go-ports/)
 to `tools/templates/go-ports`. Replace `example.com/shop` with the module path
 from your `go.mod`. This example uses the `order-go` models created above.
 
@@ -255,5 +253,5 @@ codegen command and commit the regenerated files. Use
 `checkGeneratedTargetName` to rename this task. Projects with
 `generatedMode: ephemeral` omit the drift task.
 
-The [standalone AsyncAPI example](../../examples/asyncapi-only/) runs a Go
+The [standalone AsyncAPI example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/asyncapi-only/) runs a Go
 consumer that builds and tests against generated models.

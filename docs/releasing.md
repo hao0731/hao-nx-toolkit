@@ -15,6 +15,10 @@ pnpm --dir packages/protobuf pack --pack-destination /absolute/path/to/artifacts
 
 Inspect the contract tooling archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
 
+## 0.4.0 release
+
+See the [0.4.0 release notes](./releases/0.4.0.md). Use `pnpm pack` for all six packages so the published exports resolve to compiled files. Inspect the tarballs in `tmp/releases/0.4.0/`, verify `SHA256SUMS`, and run `npm publish --dry-run` on each file. Publish Core before the Go adapter and verify the adapter declares `@hao-nx-toolkit/openapi` at `^0.4.0`. Compare the registry integrity and `latest` tag with each local artifact before marking the release complete.
+
 ## 0.3.0 release
 
 Both packages were published to npm on **2026-10-23 (Asia/Taipei)** with `latest` set to `0.3.0`. The inspected tarballs from preparation commit `28a664b` match registry downloads byte for byte and by SHA-512 integrity. All four compatibility matrix versions passed installed-package E2E; public-registry smoke tests passed on Nx 23.2.0 and 24.0.0. See the [release notes](./releases/0.3.0.md), including dependency-audit limitations. Artifacts are retained in `tmp/releases/0.3.0/`. The commits and annotated `v0.3.0` tag have been pushed. The [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.3.0) is published as latest with both tarballs and `SHA256SUMS`. Do not republish this version.

@@ -29,7 +29,7 @@ Choose a workflow and check its prerequisites. See the [tool versions and instal
 ### Prepare the example packages
 
 The scripts install the plugins in temporary Nx workspaces. To try the examples
-before the first npm release, run these commands from a checkout of this
+with local builds, run these commands from a checkout of this
 repository with Node.js 24 and pnpm 11.20.0. Keep the same shell open so the
 example commands can find `$artifacts`.
 

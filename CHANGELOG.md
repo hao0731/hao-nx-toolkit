@@ -1,3 +1,16 @@
+## 0.4.0 (2026-12-22)
+
+### 🚀 Features
+
+- **openapi:** Create, adopt, lint, and bundle OpenAPI 3.0.x contracts. Check compatibility against Git history or a release artifact ([#11](https://github.com/hao0731/hao-nx-toolkit/pull/11)).
+- **openapi-go:** Generate Go servers, clients, and models from bundles and connect generation to Nx build and test targets.
+- **asyncapi:** Validate and bundle AsyncAPI 3.0.0 contracts and generate Go and Java models ([#12](https://github.com/hao0731/hao-nx-toolkit/pull/12)).
+- **protobuf:** Check proto3 contracts with Buf v2 and generate Go and Java gRPC stubs ([#12](https://github.com/hao0731/hao-nx-toolkit/pull/12)).
+
+### Packaging
+
+- Publish compiled entry points for Golang and the four contract plugins when consumers enable the `@org/source` condition. See the [release notes](./docs/releases/0.4.0.md).
+
 ## 0.3.1 (2026-11-22)
 
 ### 🩹 Fixes
