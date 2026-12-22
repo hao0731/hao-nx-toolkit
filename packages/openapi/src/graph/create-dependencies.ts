@@ -72,7 +72,17 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         : [];
     }),
   );
-  let bundles: ReturnType<typeof bundleLocations> | undefined;
+  let bundles = report
+    ? bundleLocations(workspaceRoot, projects, (name, cause) => {
+        const project = projects[name];
+        const discovered = project.metadata?.openapiContractSource;
+        const source =
+          typeof discovered === 'string'
+            ? discovered
+            : posix.join(project.root, 'project.json');
+        report(name, source, bundleOutputDiagnostic, cause);
+      })
+    : undefined;
   let reservations: ReturnType<typeof codegenOutputReservations> | undefined;
 
   for (const [name, project] of Object.entries(projects)) {
@@ -176,7 +186,7 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         projects,
       ));
       for (const location of outputLocations) {
-        if (location.task.startsWith(name + ':')) {
+        if (location.owner === name) {
           try {
             rejectExistingOutputOverlap(
               workspaceRoot,

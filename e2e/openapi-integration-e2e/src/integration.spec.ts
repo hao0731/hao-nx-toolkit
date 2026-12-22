@@ -1288,6 +1288,109 @@ it(
 );
 
 it(
+  'reports invalid peer bundle outputs without losing independent source diagnostics or healthy lint',
+  async () => {
+    const peer = 'contracts/openapi/audit-api/project.json';
+    const peerEntry = 'contracts/openapi/audit-api/openapi.yaml';
+    const governance = 'openapi-governance/project.json';
+    const output = 'compiled specs/shipping-api/openapi.yaml';
+    const originals = Object.fromEntries(
+      [peer, peerEntry, governance, 'nx.json'].map((file) => [
+        file,
+        readFileSync(join(workspace, file), 'utf8'),
+      ]),
+    );
+    const run = (task: string, ...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const bundle = 'shipping-api:assemble';
+    const checkTask = 'openapi-governance:check-graph';
+    const sentinel = 'Keep the existing shipping bundle.\n';
+    try {
+      const config = JSON.parse(originals['nx.json']);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      const check = JSON.parse(originals[governance]);
+      check.targets['check-graph'] = {
+        executor: `${core}:check-graph`,
+        cache: false,
+      };
+      json(governance, check);
+      await run(bundle);
+      expect(taskLine(await run(bundle), bundle)).toContain('cache');
+
+      for (const outputs of [
+        [],
+        ['{projectRoot}/alternate.yaml', `{workspaceRoot}/${output}`],
+      ]) {
+        json(peer, {
+          ...JSON.parse(originals[peer]),
+          targets: { assemble: { outputs } },
+        });
+        json(peerEntry, { $ref: './missing-peer.yaml' });
+        const { graph } = JSON.parse(await nx('graph', '--print'));
+        expect(graph.dependencies['audit-api']).toContainEqual(
+          expect.objectContaining({ target: 'shared' }),
+        );
+        expect(
+          graph.nodes['audit-api'].data.metadata.contractDiagnostics.openapi,
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              plugin: core,
+              project: 'audit-api',
+              file: peer,
+              code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+              message: expect.stringContaining('exactly one bundle file'),
+            }),
+            expect.objectContaining({
+              project: 'audit-api',
+              code: 'OPENAPI_GRAPH_INPUT',
+              message: expect.stringContaining('missing-peer.yaml'),
+            }),
+          ]),
+        );
+        await expect(run('shipping-api:verify-api')).resolves.toContain(
+          'Successfully ran',
+        );
+        await expect(run(checkTask)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*exactly one bundle file/,
+        );
+
+        write(peerEntry, originals[peerEntry]);
+        if (outputs.length) {
+          write(output, sentinel);
+          for (const args of [[], ['--skip-nx-cache']]) {
+            await expect(run(bundle, ...args)).rejects.toThrow(
+              /overlaps.*audit-api:assemble/,
+            );
+            expect(readFileSync(join(workspace, output), 'utf8')).toBe(
+              sentinel,
+            );
+          }
+        } else {
+          await expect(run(bundle, '--skip-nx-cache')).resolves.toContain(
+            'Successfully ran',
+          );
+        }
+      }
+
+      write(peer, originals[peer]);
+      await expect(run(checkTask)).resolves.toContain('Successfully ran');
+      const repaired = JSON.parse(
+        await nx('show', 'project', 'audit-api', '--json'),
+      );
+      expect(repaired.metadata.contractDiagnostics?.openapi).toBeUndefined();
+    } finally {
+      for (const [file, contents] of Object.entries(originals))
+        write(file, contents);
+      rmSync(join(workspace, output), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'reports removal even after the generated projects and Consumer connections are removed',
   async () => {
     const target = 'openapi-governance:check-deletions';

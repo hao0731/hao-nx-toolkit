@@ -37,6 +37,7 @@ function pathsOverlap(first: string, second: string): boolean {
 }
 
 interface BundleLocation {
+  owner: string;
   task: string;
   output: string;
   path: string;
@@ -45,6 +46,7 @@ interface BundleLocation {
 export function bundleLocations(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
+  onError?: (owner: string, cause: unknown) => void,
 ): BundleLocation[] {
   const graph: ProjectGraph = {
     nodes: Object.fromEntries(
@@ -60,25 +62,63 @@ export function bundleLocations(
   };
   const bundles: BundleLocation[] = [];
   const workspaceExists = existsSync(workspaceRoot);
-  for (const name of Object.keys(graph.nodes)) {
-    const {
-      bundle: { target, output },
-    } = resolveOpenApiContract(graph, name);
-    const task = `${name}:${target}`;
-    assertBundleOutputPath(output, `${task} bundle output`);
-    // An Nx generator can receive a workspace tree with a virtual root.
-    const path = canonicalLocation(
-      workspaceExists
-        ? resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`)
-        : join(workspaceRoot, output),
-    );
-    const other = bundles.find((bundle) => pathsOverlap(bundle.path, path));
-    if (other) {
-      throw new Error(
-        `${other.task} bundle output "${other.output}" overlaps the bundle output for "${task}". Choose a separate bundleDirectory in nx.json or adjust the target output.`,
+  for (const [name, { data }] of Object.entries(graph.nodes)) {
+    let location: BundleLocation;
+    try {
+      const {
+        bundle: { target, output },
+      } = resolveOpenApiContract(graph, name);
+      const task = `${name}:${target}`;
+      assertBundleOutputPath(output, `${task} bundle output`);
+      // An Nx generator can receive a workspace tree with a virtual root.
+      const path = canonicalLocation(
+        workspaceExists
+          ? resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`)
+          : join(workspaceRoot, output),
       );
+      location = { owner: name, task, output, path };
+    } catch (cause) {
+      if (!onError) throw cause;
+      onError(name, cause);
+      // An invalid bundle target can still declare concrete Nx cache outputs.
+      for (const [target, config] of Object.entries(data.targets ?? {})) {
+        if (config.executor !== openApiBundleExecutor) continue;
+        const task = `${name}:${target}`;
+        for (const declaration of config.outputs ?? []) {
+          const output = declaredOutputLocation(declaration, data.root, config);
+          if (!output) continue;
+          let path: string;
+          try {
+            path = canonicalLocation(join(workspaceRoot, output));
+          } catch (cause) {
+            onError(name, cause);
+            continue;
+          }
+          addLocation({ owner: name, task, output, path });
+        }
+      }
+      continue;
     }
-    bundles.push({ task, output, path });
+    addLocation(location);
+  }
+
+  function addLocation(location: BundleLocation) {
+    for (const other of bundles) {
+      if (
+        other.task === location.task ||
+        !pathsOverlap(other.path, location.path)
+      )
+        continue;
+      const conflict = (first: BundleLocation, second: BundleLocation) =>
+        new Error(
+          `${first.task} bundle output "${first.output}" overlaps the bundle output for "${second.task}". Choose a separate bundleDirectory in nx.json or adjust the target output.`,
+        );
+      if (!onError) throw conflict(other, location);
+      onError(other.owner, conflict(other, location));
+      if (other.owner !== location.owner)
+        onError(location.owner, conflict(location, other));
+    }
+    bundles.push(location);
   }
   return bundles;
 }

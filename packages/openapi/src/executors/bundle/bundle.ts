@@ -12,8 +12,12 @@ import {
   rejectDeclaredBundleInputOverlap,
 } from '../../config/bundle-output';
 import { visitContractSources } from '../../config/contract-sources';
-import { resolveOpenApiContract } from '../../devkit';
-import { participatesInBundleInputScan } from '../../diagnostics/graph';
+import { readOpenApiPluginOptions, resolveOpenApiContract } from '../../devkit';
+import {
+  bundleOutputDiagnostic,
+  diagnostic,
+  participatesInBundleInputScan,
+} from '../../diagnostics/graph';
 import { runRedocly } from '../../tools/redocly';
 import type { BundleExecutorSchema } from './schema';
 
@@ -72,10 +76,31 @@ const bundle: PromiseExecutor<BundleExecutorSchema> = async (
     `${source} bundle output`,
   );
   const projects = Object.values(context.projectGraph.nodes);
-  const bundles = bundleLocations(
+  const coreRegistered = context.nxJsonConfiguration.plugins?.some(
+    (registration) =>
+      (typeof registration === 'string'
+        ? registration
+        : registration.plugin) === '@hao-nx-toolkit/openapi',
+  );
+  const report =
+    coreRegistered &&
+    readOpenApiPluginOptions(context.nxJsonConfiguration).onGraphError ===
+      'report';
+  const locations = bundleLocations(
     context.root,
     Object.fromEntries(projects.map(({ name, data }) => [name, data])),
+    report
+      ? (owner, cause) => {
+          if (owner === name) throw cause;
+          // Ignore recoverable peer output failures during this write. The
+          // locations still include any of the peer's concrete output claims.
+          diagnostic(cause, owner, bundleOutputDiagnostic);
+        }
+      : undefined,
   );
+  const bundles = report
+    ? locations.filter(({ owner }) => owner === name)
+    : locations;
   for (const project of projects) {
     if (!participatesInBundleInputScan(project.data)) continue;
     const label = `Project "${project.name}"`;
