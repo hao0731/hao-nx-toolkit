@@ -1,11 +1,22 @@
 import type { CreateDependenciesContext } from '@nx/devkit';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as plugin from '../index';
 
-it('reports an unresolved local reference without aborting dependency inference', async () => {
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) };
+});
+
+it('reports missing references and propagates unexpected failures', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'openapi-diagnostics-'));
   try {
     writeFileSync(join(workspaceRoot, 'openapi.yaml'), '$ref: ./missing.yaml');
@@ -80,6 +91,20 @@ it('reports an unresolved local reference without aborting dependency inference'
         },
       },
     });
+    const unexpected = new TypeError('Unexpected source reader failure');
+    vi.mocked(readFileSync).mockImplementationOnce(() => {
+      throw unexpected;
+    });
+    await expect(async () =>
+      plugin.createDependencies(options, context),
+    ).rejects.toBe(unexpected);
+    const unexpectedError = new Error('Unexpected failure reading OpenAPI');
+    vi.mocked(readFileSync).mockImplementationOnce(() => {
+      throw unexpectedError;
+    });
+    await expect(async () =>
+      plugin.createDependencies(options, context),
+    ).rejects.toThrow(unexpectedError.message);
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
@@ -183,7 +208,12 @@ it('reports errors from independent reference branches in either order', async (
       filesToProcess: fileMap,
       projects: { api, shared: nodes.shared.data },
     };
-    const refs = ['./missing.yaml', '../shared/schema.yaml', './nested.yaml'];
+    const refs = [
+      './missing.yaml',
+      null,
+      '../shared/schema.yaml',
+      './nested.yaml',
+    ];
     for (const ordered of [refs, [...refs].reverse()]) {
       writeFileSync(
         join(workspaceRoot, 'api/openapi.yaml'),
@@ -202,6 +232,14 @@ it('reports errors from independent reference branches in either order', async (
             contractDiagnostics: {
               openapi: expect.arrayContaining([
                 expect.objectContaining({
+                  plugin: '@hao-nx-toolkit/openapi',
+                  project: 'api',
+                  file: 'api/openapi.yaml',
+                  code: 'OPENAPI_GRAPH_INPUT',
+                  message:
+                    'Invalid $ref. Use a local file or JSON pointer reference.',
+                }),
+                expect.objectContaining({
                   code: 'OPENAPI_GRAPH_INPUT',
                   message: expect.stringMatching(
                     /api\/openapi\.yaml.*"\.\/missing\.yaml".*existing file/,
@@ -219,6 +257,43 @@ it('reports errors from independent reference branches in either order', async (
         },
       });
     }
+    writeFileSync(join(workspaceRoot, 'api/openapi.yaml'), '$ref: null');
+    for (const policy of [undefined, { onGraphError: 'throw' }]) {
+      await expect(async () =>
+        plugin.createDependencies(policy, context),
+      ).rejects.toThrow(
+        'Invalid $ref. Use a local file or JSON pointer reference.',
+      );
+    }
+
+    writeFileSync(join(workspaceRoot, 'api/openapi.yaml'), 'components: [');
+    writeFileSync(
+      join(workspaceRoot, 'api/redocly.yaml'),
+      'extra: { $ref: null }',
+    );
+    await plugin.createDependencies(options, context);
+    const metadata = await plugin.createMetadata(
+      { nodes, dependencies: { api: [], shared: [] }, externalNodes: {} },
+      options,
+      context,
+    );
+    expect(metadata.api.metadata.contractDiagnostics.openapi).toEqual([
+      {
+        plugin: '@hao-nx-toolkit/openapi',
+        project: 'api',
+        file: 'api/openapi.yaml',
+        code: 'OPENAPI_GRAPH_INPUT',
+        message:
+          'api/openapi.yaml: Cannot read OpenAPI source. Fix the YAML or JSON syntax.',
+      },
+      {
+        plugin: '@hao-nx-toolkit/openapi',
+        project: 'api',
+        file: 'api/redocly.yaml',
+        code: 'OPENAPI_GRAPH_INPUT',
+        message: 'Invalid $ref. Use a local file or JSON pointer reference.',
+      },
+    ]);
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }

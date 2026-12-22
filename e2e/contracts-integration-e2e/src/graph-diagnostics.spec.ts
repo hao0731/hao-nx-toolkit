@@ -139,6 +139,69 @@ it('checks unaffected contract errors across the workspace and passes after repa
     });
     const check = () => nx(['run', 'contracts:check', '--output-style=static']);
     await expect(check()).rejects.toThrow(error.message);
+    await put('catalog/preset.yaml', 'extra: { $ref: null }');
+    await put('catalog/service.yaml', 'schema: { $ref: null }');
+    await put('catalog/plugin.cjs', 'module.exports = {};');
+    const redoclyConfig = {
+      extra: [{ $ref: './absent-config.yaml' }, { $ref: null }],
+      plugins: ['./absent-plugin.cjs', './plugin.cjs'],
+      extends: ['./absent-preset.yaml', './preset.yaml'],
+      apis: {
+        missing: { root: './absent-service.yaml' },
+        existing: { root: './service.yaml' },
+      },
+    };
+    await put('catalog/redocly.yaml', redoclyConfig);
+    const combined = (await graph()).nodes.catalog.data.metadata
+      .contractDiagnostics.openapi;
+    const malformed = ['redocly.yaml', 'preset.yaml', 'service.yaml'].map(
+      (file) => ({
+        plugin: scope + 'openapi',
+        file: 'catalog/' + file,
+        project: 'catalog',
+        code: 'OPENAPI_GRAPH_INPUT',
+        message: 'Invalid $ref. Use a local file or JSON pointer reference.',
+      }),
+    );
+    const missing = [
+      'absent-config.yaml',
+      'absent-plugin.cjs',
+      'absent-preset.yaml',
+      'absent-service.yaml',
+    ];
+    expect(combined).toEqual(
+      expect.arrayContaining([
+        error,
+        ...malformed,
+        ...missing.map((file) =>
+          expect.objectContaining({
+            plugin: scope + 'openapi',
+            file: 'catalog/redocly.yaml',
+            project: 'catalog',
+            code: 'OPENAPI_GRAPH_INPUT',
+            message: expect.stringContaining(
+              `"catalog/${file}" cannot be tracked`,
+            ),
+          }),
+        ),
+      ]),
+    );
+    expect(combined).toHaveLength(8);
+    const failedCheck = check();
+    await expect(failedCheck).rejects.toMatchObject({ exitCode: 1 });
+    for (const { plugin, code, file, project, message } of combined) {
+      await expect(failedCheck).rejects.toThrow(
+        `[${plugin} ${code}] ${file} (${project}): ${message}`,
+      );
+    }
+    await put('catalog/redocly.yaml', {
+      ...redoclyConfig,
+      extra: [...redoclyConfig.extra].reverse(),
+    });
+    expect(
+      (await graph()).nodes.catalog.data.metadata.contractDiagnostics.openapi,
+    ).toEqual(expect.arrayContaining(combined));
+    await put('catalog/redocly.yaml', 'extends: [recommended]');
     await put('catalog/missing.yaml', 'openapi: 3.0.3');
     await check();
     expect(
