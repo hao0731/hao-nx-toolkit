@@ -70,6 +70,16 @@ async function fixture(plugins: string[], isolate: boolean) {
   return { workspace, nx, put, env };
 }
 
+function removeWorkspace(workspace: string) {
+  // Windows can briefly hold the workspace open after an Nx subprocess exits.
+  return rm(workspace, {
+    recursive: true,
+    force: true,
+    maxRetries: 8,
+    retryDelay: 200,
+  });
+}
+
 async function declareProtobufDependencies(
   put: Awaited<ReturnType<typeof fixture>>['put'],
 ) {
@@ -412,7 +422,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
       (await graph()).nodes.conflict.data.metadata.contractDiagnostics?.openapi,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -488,7 +498,7 @@ it('checks discovery errors from every registered protocol with one executor', a
       /asyncapi ASYNCAPI_GRAPH_MANIFEST\] invalid-events\/asyncapi.codegen.json/,
     );
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -536,7 +546,7 @@ it('protects a missing AsyncAPI document from an overlapping peer bundle output'
       code: 'ENOENT',
     });
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -637,7 +647,7 @@ it('restores AsyncAPI graph and affected selection after only a template repair'
     ]);
     await check();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -755,7 +765,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
     await bundle('--skip-nx-cache');
     expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -955,7 +965,7 @@ it.each([
         ).toBeUndefined();
       await check();
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
@@ -1130,7 +1140,7 @@ it('attributes malformed output defaults to their owner and keeps independently 
       repaired.nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -1239,7 +1249,7 @@ it('reports overlapping generation targets on one Protobuf SDK and clears the re
       (await graph()).nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -1466,7 +1476,7 @@ it.each([false, true])(
       const defaultPolicy = await graph();
       expect(defaultPolicy.nodes.sdk.data.metadata?.asyncapiCodegen).toBe(true);
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
@@ -1603,7 +1613,7 @@ it.each([false, true])(
       await check();
       expect(errors(await graph())).toBeUndefined();
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
