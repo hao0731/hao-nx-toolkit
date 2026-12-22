@@ -167,9 +167,17 @@ pnpm nx run order-ports:codegen
 The directory must contain `template.cjs` and `parameters.schema.json`.
 The CommonJS module exports a synchronous or async function that receives the
 parsed bundle and the parameters object. Return an object mapping relative
-`.go` or `.java` paths to source text. The template executes as trusted
-workspace code. Keep rendering deterministic and read only the supplied
-bundle, template directory, and declared package dependencies.
+`.go` or `.java` paths to source text. Separate nonempty filename segments with
+dots. Each segment and directory name may contain ASCII letters, digits,
+underscores, and hyphens. Valid paths include `events.go`,
+`orders/events.v1.gen.go`, and `events.gen.java`. Paths such as `.events.go`,
+`events..go`, `../events.gen.go`, `/events.gen.go`, and `events.gen.ts` are
+invalid. Two paths that differ only in case, such as `events.gen.go` and
+`Events.gen.go`, also cause generation to fail.
+
+The template executes as trusted workspace code. Keep rendering deterministic
+and read only the supplied bundle, template directory, and declared package
+dependencies.
 
 The parameter schema defines an object with `additionalProperties: false`
 and string properties. It supports `required`, string `enum`, and `pattern`.

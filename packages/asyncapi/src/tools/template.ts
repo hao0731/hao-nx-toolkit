@@ -46,11 +46,14 @@ export async function renderTemplate(
   const output = new Map<string, string>();
   const paths = new Set<string>();
   for (const [path, text] of Object.entries(result)) {
-    const relative = relativePath(path, 'template output');
+    const relative = relativePath(
+      path,
+      'AsyncAPI template output ' + JSON.stringify(path),
+    );
     if (
       relative !== path ||
       paths.has(path.toLowerCase()) ||
-      !/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:go|java)$/.test(path) ||
+      !/^(?:[a-zA-Z0-9_-]+\/)*(?:[a-zA-Z0-9_-]+\.)+(?:go|java)$/.test(path) ||
       typeof text !== 'string' ||
       !text.trim()
     ) {
