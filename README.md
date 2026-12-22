@@ -35,7 +35,7 @@ Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx 
 
 | Hao Nx Toolkit version         | Declared Nx range      | Verified Nx versions                           |
 | ------------------------------ | ---------------------- | ---------------------------------------------- |
-| `0.4.0` (prepared)             | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
+| `0.4.0` (published 2026-12-22) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.3.1` (pre-0.4.0 testing)    | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.3.0` (published 2026-10-23) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0`         |
 | `0.0.1` (development)          | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
@@ -48,7 +48,7 @@ Windows. Check the release notes for the plugins included in each version.
 
 ## Releases
 
-Version **0.4.0** adds OpenAPI, AsyncAPI, and Protobuf contract checks, Go HTTP code generation, and Go and Java event models and gRPC stubs. See the [release notes](./docs/releases/0.4.0.md) for installation, prerequisites, and validation.
+Version **0.4.0** was published to npm on 2026-12-22 for all six plugins. It adds OpenAPI, AsyncAPI, and Protobuf contract checks, Go HTTP code generation, and Go and Java event models and gRPC stubs. See the [release notes](./docs/releases/0.4.0.md) for installation, prerequisites, and validation.
 
 The previous npm release, **0.3.1**, fixed package resolution for `project-boundary` under `@org/source`.
 

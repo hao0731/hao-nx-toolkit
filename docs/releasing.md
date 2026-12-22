@@ -17,7 +17,9 @@ Inspect the contract tooling archives for their manifests, entry points, types, 
 
 ## 0.4.0 release
 
-See the [0.4.0 release notes](./releases/0.4.0.md). Use `pnpm pack` for all six packages so the published exports resolve to compiled files. Inspect the tarballs in `tmp/releases/0.4.0/`, verify `SHA256SUMS`, and run `npm publish --dry-run` on each file. Publish Core before the Go adapter and verify the adapter declares `@hao-nx-toolkit/openapi` at `^0.4.0`. Compare the registry integrity and `latest` tag with each local artifact before marking the release complete.
+All six plugins were published to npm on **2026-12-22 (Asia/Taipei)** with `latest` set to `0.4.0`. The registry downloads matched the inspected archives in `tmp/releases/0.4.0/` byte for byte and by SHA-512 integrity. See the [0.4.0 release notes](./releases/0.4.0.md).
+
+For future releases, use `pnpm pack` for all six packages so the published exports resolve to compiled files. Verify `SHA256SUMS` and run `npm publish --dry-run` on each file. Publish OpenAPI Core before the Go adapter and verify the adapter declares the matching Core peer range. Compare the registry integrity and `latest` tag with each local artifact before marking the release complete.
 
 ## 0.3.0 release
 
