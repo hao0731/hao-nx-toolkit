@@ -516,3 +516,121 @@ it('restores AsyncAPI graph and affected selection after only a template repair'
     await rm(workspace, { recursive: true, force: true });
   }
 }, 120_000);
+
+it('protects prior output when an AsyncAPI manifest explicitly declares null', async () => {
+  const { workspace, nx, put } = await fixture(['openapi', 'asyncapi'], false);
+  const artifact = 'models/previous-output/catalog/openapi.yaml';
+  const api =
+    'openapi: 3.0.3\ninfo: {title: Catalog, version: 1.0.0}\npaths: {}\n';
+  try {
+    for (const name of ['catalog', 'events', 'models'])
+      await mkdir(join(workspace, name));
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: [
+        {
+          plugin: scope + 'openapi',
+          options: {
+            onGraphError: 'report',
+            bundleDirectory: 'models/previous-output',
+          },
+        },
+        { plugin: scope + 'asyncapi', options: { onGraphError: 'report' } },
+      ],
+    });
+    await put('catalog/project.json', {
+      name: 'catalog',
+      metadata: { openapi: { entry: 'api.yaml' } },
+    });
+    await put('catalog/api.yaml', api);
+    await put('catalog/redocly.yaml', 'extends: [recommended]');
+    await put('events/project.json', {
+      name: 'events',
+      metadata: { asyncapi: { entry: 'api.yaml' } },
+    });
+    await put('events/api.yaml', 'asyncapi: 3.0.0');
+    await put('models/project.json', { name: 'models' });
+    await put('.nxignore', artifact + '\n');
+    await mkdir(join(workspace, 'node_modules/@redocly/cli'), {
+      recursive: true,
+    });
+    await put('node_modules/@redocly/cli/package.json', {
+      name: '@redocly/cli',
+      version: '2.0.0',
+      bin: { redocly: 'cli.cjs' },
+    });
+    await put(
+      'node_modules/@redocly/cli/cli.cjs',
+      `
+      const fs = require('node:fs');
+      const args = process.argv.slice(2);
+      if (args[0] === 'bundle') fs.copyFileSync(args[1], args[args.indexOf('--output') + 1]);
+      else if (args[0] !== 'lint') process.exitCode = 1;
+      `,
+    );
+    const dependencies = {
+      '@redocly/cli': '2.0.0',
+      [scope + 'openapi']: '0.4.0',
+    };
+    await put('package.json', {
+      name: 'graph-diagnostics-fixture',
+      private: true,
+      dependencies,
+    });
+    await put('package-lock.json', {
+      name: 'graph-diagnostics-fixture',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'graph-diagnostics-fixture', dependencies },
+        'node_modules/@redocly/cli': { version: '2.0.0' },
+        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+      },
+    });
+
+    const bundle = (...options: string[]) =>
+      nx(['run', 'catalog:bundle', '--output-style=static', ...options]);
+    await bundle();
+    expect((await bundle()).stdout).toMatch(/catalog:bundle +\[local cache\]/);
+    const sentinel = 'Previous AsyncAPI output.\n';
+    await put(artifact, sentinel);
+    const manifest = {
+      contract: 'events',
+      mode: 'models',
+      language: 'go',
+      package: 'events',
+    };
+    await put('models/asyncapi.codegen.json', {
+      ...manifest,
+      outputDirectory: null,
+    });
+    const project = async (name: string) =>
+      JSON.parse((await nx(['show', 'project', name, '--json'])).stdout);
+    expect(
+      (await project('models')).metadata.contractDiagnostics.asyncapi,
+    ).toEqual([
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_MANIFEST',
+        file: 'models/asyncapi.codegen.json',
+      }),
+    ]);
+    for (const options of [[], ['--skip-nx-cache']]) {
+      await expect(bundle(...options)).rejects.toThrow(
+        /OPENAPI_GRAPH_BUNDLE_OUTPUT.*overlaps reserved output "models".*"models\/asyncapi.codegen.json"/,
+      );
+      expect(await readFile(join(workspace, artifact), 'utf8')).toBe(sentinel);
+    }
+    await nx(['run', 'catalog:lint']);
+
+    await put('models/asyncapi.codegen.json', manifest);
+    expect((await project('models')).targets.codegen.outputs).toEqual([
+      '{workspaceRoot}/models/generated',
+    ]);
+    expect(
+      (await project('catalog')).metadata.contractDiagnostics?.openapi,
+    ).toBeUndefined();
+    await bundle('--skip-nx-cache');
+    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);

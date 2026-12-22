@@ -1239,3 +1239,86 @@ it(
   },
   timeout,
 );
+
+it(
+  'protects the actual Go output when authored Nx outputs mask it',
+  async () => {
+    const sdk = 'override-sdk';
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const output = `${sdk}/generated/openapi.yaml`;
+    const task = 'audit-api:assemble';
+    const run = (...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxConfig = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    try {
+      const config = JSON.parse(nxConfig);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      json(`${sdk}/project.json`, { name: sdk });
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${output}`] } },
+      });
+      await run();
+      expect(taskLine(await run(), task)).toContain('cache');
+      const sentinel = 'Existing Go output.\n';
+      write(output, sentinel);
+      json(`${sdk}/project.json`, {
+        name: sdk,
+        targets: { 'generate-go': { outputs: ['{projectRoot}/other'] } },
+      });
+      json(`${sdk}/openapi-go.json`, {
+        contract: 'shipping-api',
+        config: 'oapi-codegen.yaml',
+        generatedMode: 'ephemeral',
+        outputDirectory: 'generated',
+      });
+      write(
+        `${sdk}/oapi-codegen.yaml`,
+        'package: client\noutput: generated/client.gen.go\n',
+      );
+      const project = JSON.parse(await nx('show', 'project', sdk, '--json'));
+      expect(project.targets['generate-go'].outputs).toEqual([
+        '{projectRoot}/other',
+      ]);
+      expect(project.metadata.contractDiagnostics['openapi-go']).toEqual([
+        expect.objectContaining({
+          file: `${sdk}/openapi-go.json`,
+          code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+        }),
+      ]);
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*overlaps reserved output "override-sdk\/generated".*"override-sdk\/openapi-go.json"/,
+        );
+        expect(readFileSync(join(workspace, output), 'utf8')).toBe(sentinel);
+      }
+      const effectiveOutput = `${sdk}/other/openapi.yaml`;
+      write(effectiveOutput, sentinel);
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: {
+          assemble: { outputs: [`{workspaceRoot}/${effectiveOutput}`] },
+        },
+      });
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*overlaps Nx output "override-sdk\/other".*"override-sdk:generate-go"/,
+        );
+        expect(readFileSync(join(workspace, effectiveOutput), 'utf8')).toBe(
+          sentinel,
+        );
+      }
+      await expect(
+        nx('run', 'shipping-api:assemble', '--output-style=static'),
+      ).resolves.toContain('Successfully ran');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxConfig);
+      rmSync(join(workspace, sdk), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);

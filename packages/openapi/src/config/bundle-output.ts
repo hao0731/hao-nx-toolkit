@@ -1,5 +1,6 @@
 import {
   readJsonFile,
+  type NxJsonConfiguration,
   type ProjectConfiguration,
   type ProjectGraph,
 } from '@nx/devkit';
@@ -137,28 +138,58 @@ const codegenManifests = [
   ['protobuf', 'protobuf.codegen.json', 'PROTOBUF_GRAPH_MANIFEST'],
 ] as const;
 
-export function suppressedCodegenOutputs(
+export function codegenOutputReservations(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
+  registrations: NxJsonConfiguration['plugins'] = [],
+  openApiReports = false,
 ): OutputReservation[] {
+  const goRegistered = registrations.some(
+    (registration) =>
+      (typeof registration === 'string'
+        ? registration
+        : registration.plugin) === '@hao-nx-toolkit/openapi-go',
+  );
+  const reportPlugins = new Set(
+    registrations.flatMap((registration) =>
+      typeof registration !== 'string' &&
+      registration.options &&
+      typeof registration.options === 'object' &&
+      'onGraphError' in registration.options &&
+      registration.options.onGraphError === 'report'
+        ? [registration.plugin]
+        : [],
+    ),
+  );
   const reservations: OutputReservation[] = [];
-  for (const { root, metadata } of Object.values(projects)) {
+  for (const { root, metadata, targets } of Object.values(projects)) {
     for (const [plugin, filename, code] of codegenManifests) {
       const manifest = posix.join(root, filename);
+      const packageName = '@hao-nx-toolkit/' + plugin;
       const diagnostics: unknown = metadata?.contractDiagnostics?.[plugin];
-      if (
-        !Array.isArray(diagnostics) ||
-        !diagnostics.some(
+      const discoveryFailed =
+        Array.isArray(diagnostics) &&
+        diagnostics.some(
           (entry) =>
-            entry?.plugin === '@hao-nx-toolkit/' + plugin &&
+            entry?.plugin === packageName &&
             entry.file === manifest &&
             entry.code === code,
-        )
-      )
-        continue;
+        );
+      // Go dependency inference reads each existing marker beside an Nx
+      // project, even if an authored target replaces the inferred target.
+      const participates =
+        (openApiReports || reportPlugins.has(packageName)) &&
+        (Object.values(targets ?? {}).some(
+          ({ executor }) => executor === packageName + ':codegen',
+        ) ||
+          (plugin === 'protobuf' && metadata?.protobufCodegen === true) ||
+          (plugin === 'openapi-go' &&
+            goRegistered &&
+            existsSync(join(workspaceRoot, manifest))));
+      if (!discoveryFailed && !participates) continue;
 
-      // A discovery error hides the target's Nx outputs. The declaration
-      // still owns its directory even when generation inputs cannot be read.
+      // The manifest still owns its output if Nx hides or overrides the
+      // target output. Dependency diagnostics are published after this hook.
       let reservation: OutputReservation | undefined;
       try {
         const file = resolveWorkspacePath(
@@ -177,7 +208,9 @@ export function suppressedCodegenOutputs(
         const directory = posix.join(
           root,
           normalizeRelativePath(
-            plugin === 'asyncapi' ? (output ?? 'generated') : output,
+            plugin === 'asyncapi' && output === undefined
+              ? 'generated'
+              : output,
             'outputDirectory',
           ),
         );

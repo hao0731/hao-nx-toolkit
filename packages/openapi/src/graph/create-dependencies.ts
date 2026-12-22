@@ -17,7 +17,7 @@ import {
   rejectDeclaredBundleInputOverlap,
   rejectExistingOutputOverlap,
   rejectReservedOutputOverlap,
-  suppressedCodegenOutputs,
+  codegenOutputReservations,
 } from '../config/bundle-output';
 import {
   checkSourceOwner,
@@ -72,7 +72,7 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
     }),
   );
   let bundles: ReturnType<typeof bundleLocations> | undefined;
-  let reservations: ReturnType<typeof suppressedCodegenOutputs> | undefined;
+  let reservations: ReturnType<typeof codegenOutputReservations> | undefined;
 
   for (const [name, project] of Object.entries(projects)) {
     if (
@@ -153,19 +153,21 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
       for (const location of outputLocations) {
         if (location.task.startsWith(name + ':')) {
           try {
-            rejectReservedOutputOverlap(
-              location,
-              (reservations ??= suppressedCodegenOutputs(
-                workspaceRoot,
-                projects,
-              )),
-            );
             rejectExistingOutputOverlap(
               workspaceRoot,
               foreignOutputs,
               location,
               project.root,
               [],
+            );
+            rejectReservedOutputOverlap(
+              location,
+              (reservations ??= codegenOutputReservations(
+                workspaceRoot,
+                projects,
+                nxJsonConfiguration.plugins,
+                report !== undefined,
+              )),
             );
           } catch (cause) {
             if (!report) throw cause;
