@@ -1,5 +1,5 @@
 import type { CreateDependenciesContext } from '@nx/devkit';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -127,6 +127,98 @@ it('puts invalid contract metadata on the existing project without inferring tar
       ],
     ]);
     expect(nodes[0][1].projects?.['.'].targets).toBeUndefined();
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('reports errors from independent reference branches in either order', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'openapi-branches-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'api'));
+    mkdirSync(join(workspaceRoot, 'shared'));
+    writeFileSync(
+      join(workspaceRoot, 'api/redocly.yaml'),
+      'extends: [recommended]',
+    );
+    writeFileSync(join(workspaceRoot, 'shared/schema.yaml'), 'type: string');
+    writeFileSync(
+      join(workspaceRoot, 'api/nested.yaml'),
+      '$ref: ./nested-missing.yaml',
+    );
+    const options = { onGraphError: 'report' };
+    const api = {
+      root: 'api',
+      implicitDependencies: ['shared'],
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+      targets: {
+        bundle: {
+          executor: '@hao-nx-toolkit/openapi:bundle',
+          outputs: ['{workspaceRoot}/dist/api.yaml'],
+        },
+      },
+    };
+    const nodes = {
+      api: { name: 'api', type: 'lib' as const, data: api },
+      shared: {
+        name: 'shared',
+        type: 'lib' as const,
+        data: { root: 'shared' },
+      },
+    };
+    const fileMap = {
+      projectFileMap: {
+        api: ['api/openapi.yaml', 'api/redocly.yaml', 'api/nested.yaml'].map(
+          (file) => ({ file, hash: file }),
+        ),
+        shared: [{ file: 'shared/schema.yaml', hash: 'shared' }],
+      },
+      nonProjectFiles: [],
+    };
+    const context: CreateDependenciesContext = {
+      workspaceRoot,
+      nxJsonConfiguration: {},
+      externalNodes: {},
+      fileMap,
+      filesToProcess: fileMap,
+      projects: { api, shared: nodes.shared.data },
+    };
+    const refs = ['./missing.yaml', '../shared/schema.yaml', './nested.yaml'];
+    for (const ordered of [refs, [...refs].reverse()]) {
+      writeFileSync(
+        join(workspaceRoot, 'api/openapi.yaml'),
+        JSON.stringify(ordered.map(($ref) => ({ $ref }))),
+      );
+      await plugin.createDependencies(options, context);
+      expect(
+        await plugin.createMetadata(
+          { nodes, dependencies: { api: [], shared: [] }, externalNodes: {} },
+          options,
+          context,
+        ),
+      ).toMatchObject({
+        api: {
+          metadata: {
+            contractDiagnostics: {
+              openapi: expect.arrayContaining([
+                expect.objectContaining({
+                  code: 'OPENAPI_GRAPH_INPUT',
+                  message: expect.stringMatching(
+                    /api\/openapi\.yaml.*"\.\/missing\.yaml".*existing file/,
+                  ),
+                }),
+                expect.objectContaining({
+                  code: 'OPENAPI_GRAPH_INPUT',
+                  message: expect.stringMatching(
+                    /api\/nested\.yaml.*"\.\/nested-missing\.yaml".*existing file/,
+                  ),
+                }),
+              ]),
+            },
+          },
+        },
+      });
+    }
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }

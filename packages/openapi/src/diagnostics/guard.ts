@@ -2,6 +2,7 @@ import type { CustomHasher, ProjectGraph, PromiseExecutor } from '@nx/devkit';
 import bundle from '../executors/bundle/bundle';
 import lint from '../executors/lint/lint';
 import breaking from '../executors/breaking/breaking';
+import { bundleOutputDiagnostic } from './graph';
 import { formatDiagnostic, readDiagnostics } from './read';
 
 function requireSafeInputs(
@@ -9,9 +10,12 @@ function requireSafeInputs(
   project: string,
   target: string,
 ) {
-  const reports = readDiagnostics(graph, project);
   const executor = graph.nodes[project]?.data.targets?.[target]?.executor;
-  if (executor === '@hao-nx-toolkit/openapi:bundle') {
+  const isBundle = executor === '@hao-nx-toolkit/openapi:bundle';
+  const reports = readDiagnostics(graph, project).filter(
+    ({ code }) => isBundle || code !== bundleOutputDiagnostic,
+  );
+  if (isBundle) {
     // The bundle executor checks output isolation against every managed
     // OpenAPI project's inputs. Cache restoration has the same prerequisite.
     for (const [peer, { data }] of Object.entries(graph.nodes)) {
@@ -24,7 +28,9 @@ function requireSafeInputs(
       if (participates)
         reports.push(
           ...readDiagnostics(graph, peer).filter(
-            ({ plugin }) => plugin === '@hao-nx-toolkit/openapi',
+            ({ plugin, code }) =>
+              plugin === '@hao-nx-toolkit/openapi' &&
+              code !== bundleOutputDiagnostic,
           ),
         );
     }

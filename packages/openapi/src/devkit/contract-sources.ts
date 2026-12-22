@@ -23,8 +23,9 @@ export function readOpenApiContractSources(
     contract.name,
     ...declared.filter((name) => !declared.includes(`!${name}`)),
   ]);
+  const rootLength = (root: string) => (root === '.' ? 0 : root.length);
   const projects = Object.values(graph.nodes).sort(
-    (left, right) => right.data.root.length - left.data.root.length,
+    (left, right) => rootLength(right.data.root) - rootLength(left.data.root),
   );
   const canonicalWorkspace = realpathSync(workspaceRoot);
   const files: string[] = [];

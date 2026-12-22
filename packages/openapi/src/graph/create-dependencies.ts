@@ -1,6 +1,9 @@
 import type { CreateDependencies } from '@nx/devkit';
 import { posix } from 'node:path';
-import { startDependencyDiagnostics } from '../diagnostics/graph';
+import {
+  bundleOutputDiagnostic,
+  startDependencyDiagnostics,
+} from '../diagnostics/graph';
 import { realpathSync } from 'node:fs';
 import {
   parseOpenApiContractMetadata,
@@ -53,10 +56,12 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const foreignOutputs = new Map(
     Object.entries(projects).flatMap(([name, project]) => {
       const targets = Object.fromEntries(
-        Object.entries(project.targets ?? {}).filter(([, { executor }]) =>
-          /^@hao-nx-toolkit\/(?:asyncapi|protobuf):(?:bundle|codegen)$/.test(
-            executor ?? '',
-          ),
+        Object.entries(project.targets ?? {}).filter(
+          ([, { executor }]) =>
+            executor === '@hao-nx-toolkit/openapi-go:codegen' ||
+            /^@hao-nx-toolkit\/(?:asyncapi|protobuf):(?:bundle|codegen)$/.test(
+              executor ?? '',
+            ),
         ),
       );
       return Object.keys(targets).length
@@ -144,13 +149,18 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
       ));
       for (const location of outputLocations) {
         if (location.task.startsWith(name + ':')) {
-          rejectExistingOutputOverlap(
-            workspaceRoot,
-            foreignOutputs,
-            location,
-            project.root,
-            [],
-          );
+          try {
+            rejectExistingOutputOverlap(
+              workspaceRoot,
+              foreignOutputs,
+              location,
+              project.root,
+              [],
+            );
+          } catch (cause) {
+            if (!report) throw cause;
+            report(name, source, bundleOutputDiagnostic, cause);
+          }
         }
       }
       rejectDeclaredBundleInputOverlap(
@@ -167,6 +177,9 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         openapi,
         checkFile,
         (plugin) => Object.hasOwn(context.externalNodes ?? {}, 'npm:' + plugin),
+        undefined,
+        report &&
+          ((cause, file) => report(name, file, 'OPENAPI_GRAPH_INPUT', cause)),
       );
 
       function checkFile(file: string, source: string, kind: string): string {

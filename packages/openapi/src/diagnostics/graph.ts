@@ -1,6 +1,7 @@
 import type { CreateNodesV2, ProjectGraph } from '@nx/devkit';
 
 export const protocol = 'openapi';
+export const bundleOutputDiagnostic = 'OPENAPI_GRAPH_BUNDLE_OUTPUT';
 const plugin = '@hao-nx-toolkit/' + protocol;
 
 export interface ContractDiagnostic {

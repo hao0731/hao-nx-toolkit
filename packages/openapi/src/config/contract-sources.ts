@@ -135,6 +135,7 @@ export function visitContractDocuments(
   checkFile: (file: string, source: string) => string,
   read: (file: string, path: string) => string,
   onReference?: (reference: OpenApiDocumentReference) => void,
+  onError?: (cause: unknown, source: string) => void,
 ): (file: string, source?: string) => void {
   const visited = new Set<string>();
 
@@ -145,9 +146,14 @@ export function visitContractDocuments(
     const document = readYaml(() => read(file, path), file);
     for (const reference of references(document)) {
       if (reference.startsWith('#')) continue;
-      const target = referencePath(file, reference);
-      onReference?.({ source: file, reference });
-      visit(target, `${file} reference "${reference}"`);
+      try {
+        const target = referencePath(file, reference);
+        onReference?.({ source: file, reference });
+        visit(target, `${file} reference "${reference}"`);
+      } catch (cause) {
+        if (!onError) throw cause;
+        onError(cause, file);
+      }
     }
   }
 
@@ -166,6 +172,7 @@ export function visitContractSources(
     exists: (file: string, source: string) =>
       existsSync(resolveWorkspacePath(workspaceRoot, file, source)),
   },
+  onError?: (cause: unknown, source: string) => void,
 ): void {
   const configFiles = new Set<string>();
   const checkSpec = visitContractDocuments(
@@ -173,6 +180,8 @@ export function visitContractSources(
     (file, source) =>
       checkFile(file, source, 'entry or referenced specification'),
     fileSystem.read,
+    undefined,
+    onError,
   );
   checkConfig(posix.join(root, openapi.redoclyConfig));
 

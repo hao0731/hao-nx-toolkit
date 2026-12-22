@@ -993,6 +993,160 @@ it(
 );
 
 it(
+  'protects both writers after warming the cache for a bundle and a Go project',
+  async () => {
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxJson = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    const goTask = `${client}:generate-go`;
+    const bundleTask = 'audit-api:assemble';
+    const generatedFile = `${generated}/${client}/generated/client.gen.go`;
+    const collision = `${generated}/${client}/generated/openapi.yaml`;
+    const auditOutput = 'compiled specs/audit-api/openapi.yaml';
+    const run = (task: string) => nx('run', task, '--output-style=static');
+    try {
+      const config = JSON.parse(nxJson);
+      for (const plugin of config.plugins) {
+        if (plugin.plugin === core || plugin.plugin === adapter)
+          plugin.options.onGraphError = 'report';
+      }
+      json('nx.json', config);
+      await run(goTask);
+      await run(bundleTask);
+      expect(taskLine(await run(goTask), goTask)).toContain('cache');
+      expect(taskLine(await run(bundleTask), bundleTask)).toContain('cache');
+      const bundle = readFileSync(join(workspace, auditOutput), 'utf8');
+      write(
+        generatedFile,
+        '// Existing Go output must survive a blocked restore.\n',
+      );
+      write(collision, 'Existing bundle sentinel.\n');
+      const expected = {
+        'client.gen.go':
+          '// Existing Go output must survive a blocked restore.\n',
+        'openapi.yaml': 'Existing bundle sentinel.\n',
+      };
+      const readGenerated = () =>
+        Object.fromEntries(
+          Object.keys(outputHashes(client)).map((file) => [
+            file,
+            readFileSync(join(workspace, dirname(collision), file), 'utf8'),
+          ]),
+        );
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${collision}`] } },
+      });
+      await expect(run(bundleTask)).rejects.toThrow(
+        /overlaps.*shipping-client:generate-go/,
+      );
+      expect(readGenerated()).toEqual(expected);
+      await expect(run(goTask)).rejects.toThrow(/overlaps.*audit-api:assemble/);
+      expect(readGenerated()).toEqual(expected);
+      expect(readFileSync(join(workspace, auditOutput), 'utf8')).toBe(bundle);
+      expect(
+        taskLine(await run('shipping-api:assemble'), 'shipping-api:assemble'),
+      ).toContain('cache');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxJson);
+      rmSync(join(workspace, dirname(collision)), {
+        recursive: true,
+        force: true,
+      });
+    }
+  },
+  timeout,
+);
+
+it(
+  'reports broken sibling references beyond affected selection and blocks an uncertain bundle restore',
+  async () => {
+    const auditEntry = 'contracts/openapi/audit-api/openapi.yaml';
+    const governance = 'openapi-governance/project.json';
+    const bundle = 'compiled specs/shipping-api/openapi.yaml';
+    const originals = Object.fromEntries(
+      [auditEntry, governance, 'nx.json'].map((path) => [
+        path,
+        readFileSync(join(workspace, path), 'utf8'),
+      ]),
+    );
+    const run = (task: string) => nx('run', task, '--output-style=static');
+    try {
+      const config = JSON.parse(originals['nx.json']);
+      config.plugins.find(
+        ({ plugin }: { plugin: string }) => plugin === core,
+      ).options.onGraphError = 'report';
+      json('nx.json', config);
+      const check = JSON.parse(originals[governance]);
+      check.targets['check-graph'] = {
+        executor: `${core}:check-graph`,
+        cache: false,
+      };
+      json(governance, check);
+      await run('shipping-api:assemble');
+      expect(
+        taskLine(await run('shipping-api:assemble'), 'shipping-api:assemble'),
+      ).toContain('cache');
+      write(bundle, 'Protected previous bundle.\n');
+      json(auditEntry, {
+        allOf: [
+          { $ref: './missing-carrier.yaml' },
+          { $ref: '../../../shared/quote-request.yaml' },
+          { $ref: './missing-destination.yaml' },
+        ],
+      });
+      const { graph } = JSON.parse(await nx('graph', '--print'));
+      expect(graph.dependencies['audit-api']).toContainEqual(
+        expect.objectContaining({ target: 'shared' }),
+      );
+      const diagnostics =
+        graph.nodes['audit-api'].data.metadata.contractDiagnostics.openapi;
+      expect(diagnostics).toHaveLength(2);
+      for (const missing of [
+        'missing-carrier.yaml',
+        'missing-destination.yaml',
+      ]) {
+        expect(diagnostics).toContainEqual({
+          plugin: core,
+          project: 'audit-api',
+          file: auditEntry,
+          code: 'OPENAPI_GRAPH_INPUT',
+          message: expect.stringContaining(`reference "./${missing}"`),
+        });
+      }
+      expect(
+        await affectedProjects('apps/unrelated/project.json'),
+      ).not.toContain('audit-api');
+      await expect(run('openapi-governance:check-graph')).rejects.toThrow(
+        /(?=.*OPENAPI_GRAPH_INPUT.*missing-carrier\.yaml)(?=.*OPENAPI_GRAPH_INPUT.*missing-destination\.yaml)/s,
+      );
+      expect(
+        taskLine(
+          await run('shipping-api:verify-api'),
+          'shipping-api:verify-api',
+        ),
+      ).toContain('cache');
+      await expect(run('shipping-api:assemble')).rejects.toThrow(
+        /missing-carrier\.yaml/,
+      );
+      expect(readFileSync(join(workspace, bundle), 'utf8')).toBe(
+        'Protected previous bundle.\n',
+      );
+      write(auditEntry, originals[auditEntry]);
+      await expect(run('openapi-governance:check-graph')).resolves.toContain(
+        'Successfully ran',
+      );
+    } finally {
+      for (const [file, contents] of Object.entries(originals))
+        write(file, contents);
+      rmSync(join(workspace, bundle), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'reports removal even after the generated projects and Consumer connections are removed',
   async () => {
     const target = 'openapi-governance:check-deletions';
