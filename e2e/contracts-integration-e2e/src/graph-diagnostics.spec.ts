@@ -35,6 +35,7 @@ async function fixture(plugins: string[], isolate: boolean) {
         cwd: workspace,
         env: {
           ...env,
+          FORCE_COLOR: '0',
           NX_DAEMON: 'false',
           NX_ISOLATE_PLUGINS: String(isolate),
           NX_NO_CLOUD: 'true',
