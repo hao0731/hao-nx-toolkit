@@ -157,7 +157,7 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         projects[target].metadata?.protobuf?.config !== 'buf.yaml'
       ) {
         throw new Error(
-          `"${sourceFile}" must name a separate Protobuf contract project. Check the contract name and metadata.protobuf.`,
+          `"${sourceFile}" must name a separate Protobuf contract project. Check the contract name and metadata.protobuf. Check target overrides and plugin registration.`,
         );
       }
       const contract = projects[target];
