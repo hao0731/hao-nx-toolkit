@@ -158,6 +158,11 @@ export const createDependencies: CreateDependencies = (
       continue;
     const sourceFile = posix.join(project.root, codegenManifest);
     try {
+      if (report && owners.get(sourceFile) !== name) {
+        throw new Error(
+          `"${sourceFile}" must belong to "${name}" in the Nx file map. Track it in the project and remove rules that ignore it.`,
+        );
+      }
       const { config, output, target } = generatedTarget(
         workspaceRoot,
         project.root,
@@ -254,7 +259,15 @@ export const createDependencies: CreateDependencies = (
           });
         }
       }
-      if (
+      // Repairing a template can restore this edge without changing the
+      // manifest, so report mode derives it on every dependency pass.
+      if (report) {
+        dependencies.push({
+          source: name,
+          target: config.contract,
+          type: DependencyType.implicit as const,
+        });
+      } else if (
         filesToProcess?.projectFileMap[name]?.some(
           ({ file }) => file === sourceFile,
         )

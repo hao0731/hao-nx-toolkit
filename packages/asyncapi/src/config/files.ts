@@ -62,16 +62,21 @@ export function discoverContractFiles(
   const inputErrors: Array<{ file: string; cause: unknown }> = [];
   const collectRead = reportIncomplete
     ? (file: string) => {
-        const source = read(file);
-        if (source !== null) files.add(file);
-        return source;
+        files.add(file);
+        return read(file);
       }
     : read;
   let referencesComplete = false;
   try {
-    for (const file of collectLocalDocuments(entry, collectRead).keys())
-      files.add(file);
-    referencesComplete = true;
+    const documents = collectLocalDocuments(
+      entry,
+      collectRead,
+      reportIncomplete
+        ? (cause) => inputErrors.push({ file: entry, cause })
+        : undefined,
+    );
+    for (const file of documents.keys()) files.add(file);
+    referencesComplete = inputErrors.length === 0;
   } catch (cause) {
     if (reportIncomplete) inputErrors.push({ file: entry, cause });
     // Validation reports the document error. An incomplete input set cannot be cached.

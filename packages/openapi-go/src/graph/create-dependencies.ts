@@ -3,7 +3,7 @@ import {
   validateDependency,
   type CreateDependencies,
   type ProjectGraph,
-  type StaticDependency,
+  type RawProjectGraphDependency,
   type TargetConfiguration,
   type TargetDependencyConfig,
 } from '@nx/devkit';
@@ -26,7 +26,7 @@ export const createDependencies: CreateDependencies = async (
   const { onOpenApiGoError } = context as typeof context & {
     onOpenApiGoError?: (source: string, marker: string, error: unknown) => void;
   };
-  const dependencies: StaticDependency[] = [];
+  const dependencies: RawProjectGraphDependency[] = [];
   const generated = Object.entries(projects).flatMap(([source, project]) => {
     const marker = posix.join(project.root, 'openapi-go.json');
     return existsSync(posix.join(workspaceRoot, marker))
@@ -183,6 +183,7 @@ export const createDependencies: CreateDependencies = async (
     }
 
     if (
+      onOpenApiGoError ||
       (filesToProcess.projectFileMap[source] ?? []).some(
         ({ file }) => file === marker,
       )
@@ -194,7 +195,13 @@ export const createDependencies: CreateDependencies = async (
         sourceFile: marker,
       };
       validateDependency(dependency, context);
-      dependencies.push(dependency);
+      // Report-mode validation depends on the native config and templates,
+      // which can change even if Nx reuses the unchanged marker's file data.
+      dependencies.push(
+        onOpenApiGoError
+          ? { source, target, type: DependencyType.implicit }
+          : dependency,
+      );
     }
   }
 };

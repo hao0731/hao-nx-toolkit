@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { createNodesV2 } from '../index';
+import { createDependencies, createNodesV2 } from '../index';
 
 it('reports an invalid Go manifest and still infers a sibling codegen target', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-diagnostics-'));
@@ -65,6 +65,94 @@ it('reports an invalid Go manifest and still infers a sibling codegen target', a
           },
         },
       ],
+    ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('restores the report-mode contract edge after repairing only the Go YAML', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-repaired-edge-'));
+  try {
+    mkdirSync(join(workspaceRoot, 'client'));
+    const marker = 'client/openapi-go.json';
+    const yaml = 'client/oapi-codegen.yaml';
+    writeFileSync(
+      join(workspaceRoot, marker),
+      JSON.stringify({
+        contract: 'shipping',
+        config: 'oapi-codegen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'ephemeral',
+      }),
+    );
+    const options = { onGraphError: 'report' };
+    const context = {
+      workspaceRoot,
+      nxJsonConfiguration: {
+        plugins: [
+          { plugin: '@hao-nx-toolkit/openapi-go', options },
+          '@hao-nx-toolkit/openapi',
+        ],
+      },
+    };
+    const nativeFile = { file: yaml, hash: 'native-yaml' };
+    const fileMap = {
+      projectFileMap: {
+        client: [{ file: marker, hash: 'unchanged' }, nativeFile],
+      },
+      nonProjectFiles: [],
+    };
+    const shipping = {
+      root: 'shipping',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+      targets: {
+        bundle: {
+          executor: '@hao-nx-toolkit/openapi:bundle',
+          outputs: ['{workspaceRoot}/dist/contracts/shipping/openapi.yaml'],
+        },
+      },
+    };
+    const discover = async (filesToProcess = fileMap) => {
+      const [[, { projects }]] = await createNodesV2[1](
+        [marker],
+        options,
+        context,
+      );
+      const client = projects?.client;
+      const links = await createDependencies(options, {
+        ...context,
+        projects: { client: { ...client, root: 'client' }, shipping },
+        fileMap,
+        filesToProcess,
+        externalNodes: {},
+      });
+      return { client, links };
+    };
+    writeFileSync(join(workspaceRoot, yaml), 'package: [');
+    const before = await discover();
+    expect(
+      before.client?.metadata?.contractDiagnostics?.['openapi-go'],
+    ).toHaveLength(1);
+    expect(before.links).toEqual([]);
+
+    writeFileSync(
+      join(workspaceRoot, yaml),
+      'package: client\noutput: generated/client.gen.go\n',
+    );
+    const after = await discover({
+      projectFileMap: { client: [nativeFile] },
+      nonProjectFiles: [],
+    });
+    expect(after.client?.metadata?.contractDiagnostics).toBeUndefined();
+    expect(after.client?.targets?.codegen).toMatchObject({
+      cache: true,
+      dependsOn: [
+        { target: 'bundle', projects: ['shipping'], params: 'ignore' },
+      ],
+    });
+    expect(after.links).toEqual([
+      expect.objectContaining({ source: 'client', target: 'shipping' }),
     ]);
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });

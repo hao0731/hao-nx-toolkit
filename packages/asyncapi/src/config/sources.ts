@@ -5,6 +5,7 @@ import { parseYamlConfig } from './yaml';
 export function collectLocalDocuments(
   entry: string,
   read: (path: string) => string | null,
+  onReferenceError?: (cause: unknown) => void,
 ): Map<string, string> {
   const documents = new Map<string, string>();
   function collect(path: string): void {
@@ -28,28 +29,44 @@ export function collectLocalDocuments(
         walk(child, origin, seen);
         continue;
       }
-      if (typeof child !== 'string' || !child)
-        throw new Error(`Invalid reference in "${origin}".`);
-      const [file] = child.split('#', 1);
-      if (!file) continue;
-      const decoded = decodeURIComponent(file);
-      if (
-        decoded.includes('?') ||
-        decoded.includes('#') ||
-        decoded.startsWith('/') ||
-        /[\\:]/.test(decoded) ||
-        decoded.includes('\0')
-      ) {
-        throw new Error(
-          `Unsupported reference "${child}" in "${origin}". Use a relative YAML or JSON file.`,
+      try {
+        collectReference(child, origin);
+      } catch (cause) {
+        if (!onReferenceError) throw cause;
+        onReferenceError(
+          cause instanceof URIError
+            ? new Error(
+                `Invalid percent encoding in reference "${child}" in "${origin}".`,
+                { cause },
+              )
+            : cause,
         );
       }
-      const path = relativePath(
-        posix.join(posix.dirname(origin), decoded),
-        'reference',
-      );
-      collect(validateContractFilePath(path));
     }
+  }
+
+  function collectReference(child: unknown, origin: string): void {
+    if (typeof child !== 'string' || !child)
+      throw new Error(`Invalid reference in "${origin}".`);
+    const [file] = child.split('#', 1);
+    if (!file) return;
+    const decoded = decodeURIComponent(file);
+    if (
+      decoded.includes('?') ||
+      decoded.includes('#') ||
+      decoded.startsWith('/') ||
+      /[\\:]/.test(decoded) ||
+      decoded.includes('\0')
+    ) {
+      throw new Error(
+        `Unsupported reference "${child}" in "${origin}". Use a relative YAML or JSON file.`,
+      );
+    }
+    const path = relativePath(
+      posix.join(posix.dirname(origin), decoded),
+      'reference',
+    );
+    collect(validateContractFilePath(path));
   }
 
   collect(entry);

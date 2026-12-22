@@ -304,3 +304,152 @@ it('checks discovery errors from every registered protocol with one executor', a
     await rm(workspace, { recursive: true, force: true });
   }
 }, 120_000);
+
+it('protects a missing AsyncAPI document from an overlapping peer bundle output', async () => {
+  const { workspace, nx, put } = await fixture(['asyncapi'], true);
+  try {
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: [
+        { plugin: scope + 'asyncapi', options: { onGraphError: 'report' } },
+      ],
+    });
+    for (const name of ['events', 'peer']) {
+      await mkdir(join(workspace, name));
+      await put(name + '/project.json', {
+        name,
+        metadata: { asyncapi: { entry: 'api.yaml' } },
+      });
+    }
+    const protectedPath = 'dist/contracts/asyncapi/peer/asyncapi.yaml';
+    await put(
+      'events/api.yaml',
+      'asyncapi: 3.0.0\ncomponents:\n  first: { $ref: ./absent.yaml }\n' +
+        '  second: { $ref: ../' +
+        protectedPath +
+        ' }',
+    );
+    await put('peer/api.yaml', 'asyncapi: 3.0.0');
+    const graph = JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+    expect(
+      graph.nodes.peer.data.metadata.contractDiagnostics?.asyncapi,
+    ).toEqual([
+      expect.objectContaining({
+        project: 'peer',
+        code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+        message: expect.stringContaining('overlaps "' + protectedPath + '"'),
+      }),
+    ]);
+    await expect(nx(['run', 'peer:bundle'])).rejects.toThrow(
+      /ASYNCAPI_GRAPH_DEPENDENCY.*overlaps/,
+    );
+    await expect(
+      readFile(join(workspace, protectedPath)),
+    ).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it('restores AsyncAPI graph and affected selection after only a template repair', async () => {
+  const { workspace, nx, put } = await fixture(['asyncapi'], true);
+  try {
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: [
+        { plugin: scope + 'asyncapi', options: { onGraphError: 'report' } },
+      ],
+    });
+    for (const name of [
+      'events',
+      'ports',
+      'models',
+      'templates',
+      'contracts',
+    ]) {
+      await mkdir(join(workspace, name));
+      await put(name + '/project.json', { name });
+    }
+    await put('events/project.json', {
+      name: 'events',
+      metadata: { asyncapi: { entry: 'api.yaml' } },
+    });
+    await put('events/api.yaml', 'asyncapi: 3.0.0');
+    await put('ports/asyncapi.codegen.json', {
+      contract: 'events',
+      mode: 'template',
+      template: 'templates',
+      generatedMode: 'ephemeral',
+    });
+    await put('models/asyncapi.codegen.json', {
+      contract: 'events',
+      mode: 'models',
+      language: 'go',
+      package: 'models',
+      generatedMode: 'committed',
+    });
+    await put('templates/parameters.schema.json', {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    });
+    await put('contracts/project.json', {
+      name: 'contracts',
+      targets: {
+        check: { executor: scope + 'asyncapi:check-graph', cache: false },
+      },
+    });
+
+    const graph = async () =>
+      JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+    const check = () => nx(['run', 'contracts:check', '--output-style=static']);
+    const affected = async (path: string) =>
+      JSON.parse(
+        (
+          await nx([
+            'show',
+            'projects',
+            '--affected',
+            '--files=' + path,
+            '--json',
+          ])
+        ).stdout,
+      ).sort();
+    const initial = await graph();
+    expect(initial.dependencies.ports).toEqual([]);
+    expect(initial.nodes.models.data.targets['check-generated']).toMatchObject({
+      executor: scope + 'asyncapi:check-generated',
+      cache: false,
+      outputs: [],
+    });
+    await expect(check()).rejects.toThrow(
+      /ASYNCAPI_GRAPH_MANIFEST.*ports\/asyncapi.codegen.json.*Missing AsyncAPI template file template.cjs/,
+    );
+    expect(await affected('events/api.yaml')).toEqual(['events', 'models']);
+
+    await put('templates/template.cjs', 'module.exports = () => ({});');
+    const repaired = await graph();
+    expect(repaired.dependencies.ports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: 'ports', target: 'events' }),
+        expect.objectContaining({ source: 'ports', target: 'templates' }),
+      ]),
+    );
+    expect(
+      repaired.nodes.ports.data.metadata?.contractDiagnostics?.asyncapi,
+    ).toBeUndefined();
+    expect(repaired.nodes.models.data.targets).toEqual(
+      initial.nodes.models.data.targets,
+    );
+    expect(await affected('events/api.yaml')).toEqual([
+      'events',
+      'models',
+      'ports',
+    ]);
+    await check();
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);
