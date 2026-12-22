@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 const scope = '@hao-nx-toolkit/';
+const toolkitVersion = '0.5.0';
 const protobufBufVersion = '1.76.0';
 const repository = join(import.meta.dirname, '../../..');
 const workspaceRequire = createRequire(import.meta.url);
@@ -73,7 +74,7 @@ async function declareProtobufDependencies(
   put: Awaited<ReturnType<typeof fixture>>['put'],
 ) {
   const dependencies = {
-    [scope + 'protobuf']: '0.4.0',
+    [scope + 'protobuf']: toolkitVersion,
     '@bufbuild/buf': protobufBufVersion,
   };
   const manifest = {
@@ -276,7 +277,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
     );
     const dependencies = {
       '@redocly/cli': '2.0.0',
-      [scope + 'openapi']: '0.4.0',
+      [scope + 'openapi']: toolkitVersion,
     };
     await put('package.json', {
       name: 'graph-diagnostics-fixture',
@@ -289,7 +290,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
       packages: {
         '': { name: 'graph-diagnostics-fixture', dependencies },
         'node_modules/@redocly/cli': { version: '2.0.0' },
-        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+        ['node_modules/' + scope + 'openapi']: { version: toolkitVersion },
       },
     });
     const api =
@@ -693,7 +694,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
     );
     const dependencies = {
       '@redocly/cli': '2.0.0',
-      [scope + 'openapi']: '0.4.0',
+      [scope + 'openapi']: toolkitVersion,
     };
     await put('package.json', {
       name: 'graph-diagnostics-fixture',
@@ -706,7 +707,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
       packages: {
         '': { name: 'graph-diagnostics-fixture', dependencies },
         'node_modules/@redocly/cli': { version: '2.0.0' },
-        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+        ['node_modules/' + scope + 'openapi']: { version: toolkitVersion },
       },
     });
 
@@ -1253,8 +1254,8 @@ it.each([false, true])(
       // Nx resolves inferred external inputs from the lockfile before calling
       // the custom hasher that rejects unsafe generation.
       const dependencies = {
-        [scope + 'asyncapi']: '0.4.0',
-        [scope + 'protobuf']: '0.4.0',
+        [scope + 'asyncapi']: toolkitVersion,
+        [scope + 'protobuf']: toolkitVersion,
         '@asyncapi/parser': '3.6.6',
         '@asyncapi/bundler': '1.1.1',
         '@stoplight/spectral-cli': '6.17.1',

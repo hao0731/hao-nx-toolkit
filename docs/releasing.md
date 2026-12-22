@@ -15,6 +15,10 @@ pnpm --dir packages/protobuf pack --pack-destination /absolute/path/to/artifacts
 
 Inspect the contract tooling archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
 
+## 0.5.0 preparation
+
+The [0.5.0 release notes](./releases/0.5.0.md) describe the changes and validation for all six packages. Keep the inspected archives and `SHA256SUMS` in `tmp/releases/0.5.0/` until publication is verified. Use the exact files from that directory for publication. If package content changes, rebuild and repeat verification before publishing.
+
 ## 0.4.0 release
 
 All six plugins were published to npm on **2026-12-22 (Asia/Taipei)** with `latest` set to `0.4.0`. The registry downloads matched the inspected archives in `tmp/releases/0.4.0/` byte for byte and by SHA-512 integrity. See the [0.4.0 release notes](./releases/0.4.0.md).

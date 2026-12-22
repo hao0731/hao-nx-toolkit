@@ -1,3 +1,17 @@
+## 0.5.0 (unreleased)
+
+### Features
+
+- **Contracts** — Opt into `onGraphError: "report"` to keep the Nx graph usable when a contract is broken. Run the uncached `check-graph` executor in CI to check all participating projects ([#14](https://github.com/hao0731/hao-nx-toolkit/issues/14)).
+- **OpenAPI Go** — Set `source: "entry"` to preserve local references and reuse shared Go types with native import mappings ([#15](https://github.com/hao0731/hao-nx-toolkit/issues/15)). Generate Echo v5 servers with strict or non-strict handlers ([#18](https://github.com/hao0731/hao-nx-toolkit/issues/18)).
+- **Protobuf** — Run Buf with Docker Buildx using a build context and local export on a separate Docker host ([#16](https://github.com/hao0731/hao-nx-toolkit/issues/16)).
+
+### Fixes
+
+- **AsyncAPI** — Allow template filenames with multiple dots, such as `events.v1.gen.go`, while retaining path and collision checks ([#17](https://github.com/hao0731/hao-nx-toolkit/issues/17)).
+
+See the [upgrade and validation notes](./docs/releases/0.5.0.md).
+
 ## 0.4.0 (2026-12-22)
 
 ### 🚀 Features

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- Generate through Docker Buildx with a local export, optional tool files and no host bind mounts.
+- Report malformed output declarations on their owners and retain known dependencies when generation is blocked.
+
 ## 0.4.0 (2026-12-22)
 
 - Create or adopt single-module Buf v2 contracts and check proto3 sources.
