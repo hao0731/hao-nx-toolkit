@@ -168,6 +168,7 @@ export function assertOutputOwnership(
       } else if (
         !failedDiscovery &&
         !(protocol === 'protobuf' && metadata?.protobufCodegen === true) &&
+        !(protocol === 'asyncapi' && metadata?.asyncapiCodegen === true) &&
         !Object.values(targets ?? {}).some(
           ({ executor }) => executor === plugin + ':codegen',
         )

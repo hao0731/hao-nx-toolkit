@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import checkGraph from '../executors/check-graph/check-graph';
-import { createDependencies, createNodesV2 } from '../index';
+import { createDependencies, createMetadata, createNodesV2 } from '../index';
 
 it.each([
   ['unsupported template version', 'version: v1', /buf\.gen\.yaml.*v2/],
@@ -161,6 +161,158 @@ it('preserves a known Protobuf edge when another generated project has a missing
     expect(dependencies).not.toContainEqual(
       expect.objectContaining({ source: 'orphan' }),
     );
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+async function createGeneratedFixture(workspaceRoot: string) {
+  mkdirSync(join(workspaceRoot, 'stubs'));
+  const marker = 'stubs/protobuf.codegen.json';
+  writeFileSync(
+    join(workspaceRoot, 'stubs/project.json'),
+    JSON.stringify({ name: 'stubs' }),
+  );
+  writeFileSync(
+    join(workspaceRoot, marker),
+    JSON.stringify({
+      contract: 'api',
+      config: 'buf.gen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'ephemeral',
+    }),
+  );
+  writeFileSync(
+    join(workspaceRoot, 'stubs/buf.gen.yaml'),
+    'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]',
+  );
+  const options = { onGraphError: 'report' };
+  const context = { workspaceRoot, nxJsonConfiguration: {} };
+  const [[, result]] = await createNodesV2[1](
+    ['stubs/project.json', marker],
+    options,
+    context,
+  );
+  const files = {
+    projectFileMap: { stubs: [{ file: marker, hash: 'manifest' }] },
+    nonProjectFiles: [],
+  };
+  return {
+    options,
+    context,
+    files,
+    projects: {
+      stubs: { ...result.projects?.stubs, root: 'stubs' },
+      api: {
+        root: 'api',
+        metadata: { protobuf: { config: 'buf.yaml' } },
+        targets: { bundle: { executor: '@hao-nx-toolkit/protobuf:bundle' } },
+      },
+    },
+  };
+}
+
+it('reports a replaced Protobuf codegen target and retains the known contract edge', async () => {
+  const workspaceRoot = mkdtempSync(
+    join(tmpdir(), 'protobuf-replaced-target-'),
+  );
+  try {
+    const { options, context, files, projects } =
+      await createGeneratedFixture(workspaceRoot);
+    projects.stubs.targets = {
+      codegen: { executor: '@hao-nx-toolkit/asyncapi:codegen' },
+    };
+    const dependencies = await createDependencies(options, {
+      ...context,
+      projects,
+      fileMap: files,
+      filesToProcess: files,
+      externalNodes: {},
+    });
+    const metadata = createMetadata(
+      { nodes: {}, dependencies: {} },
+      options,
+      context,
+    );
+    expect(metadata.stubs?.metadata.contractDiagnostics.protobuf).toEqual([
+      expect.objectContaining({
+        file: 'stubs/protobuf.codegen.json',
+        code: 'PROTOBUF_GRAPH_DEPENDENCY',
+        message: expect.stringContaining('retain the inferred'),
+      }),
+    ]);
+    expect(dependencies).toEqual([
+      { source: 'stubs', target: 'api', type: 'implicit' },
+    ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('reports one Protobuf output collision when the AsyncAPI target is replaced', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-hidden-peer-'));
+  try {
+    const { options, context, files, projects } =
+      await createGeneratedFixture(workspaceRoot);
+    projects.stubs.metadata = {
+      ...projects.stubs.metadata,
+      asyncapiCodegen: true,
+    };
+    const manifest = join(workspaceRoot, 'stubs/asyncapi.codegen.json');
+    const configure = (outputDirectory: string) =>
+      writeFileSync(
+        manifest,
+        JSON.stringify({
+          mode: 'models',
+          language: 'go',
+          package: 'events',
+          contract: 'events',
+          generatedMode: 'ephemeral',
+          outputDirectory,
+        }),
+      );
+    async function discover() {
+      const dependencies = await createDependencies(options, {
+        ...context,
+        projects,
+        fileMap: files,
+        filesToProcess: files,
+        externalNodes: {},
+      });
+      expect(dependencies).toEqual([
+        { source: 'stubs', target: 'api', type: 'implicit' },
+      ]);
+      return createMetadata({ nodes: {}, dependencies: {} }, options, context)
+        .stubs?.metadata.contractDiagnostics.protobuf;
+    }
+
+    configure('generated/events');
+    const expected = [
+      expect.objectContaining({
+        file: 'stubs/protobuf.codegen.json',
+        code: 'PROTOBUF_GRAPH_DEPENDENCY',
+        message: expect.stringContaining(
+          'overlaps output "stubs/generated/events"',
+        ),
+      }),
+    ];
+    expect(await discover()).toEqual(expected);
+
+    // When AsyncAPI uses a distinct target name, its output still produces
+    // one diagnostic. The manifest reservation must not duplicate it.
+    const protobufTargets = projects.stubs.targets;
+    projects.stubs.targets = {
+      ...protobufTargets,
+      events: {
+        executor: '@hao-nx-toolkit/asyncapi:codegen',
+        outputs: ['{projectRoot}/generated/events'],
+      },
+    };
+    expect(await discover()).toEqual(expected);
+
+    projects.stubs.targets = protobufTargets;
+    configure('separate');
+    expect(await discover()).toBeUndefined();
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }

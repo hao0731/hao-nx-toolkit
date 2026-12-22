@@ -44,7 +44,7 @@ export const createNodesV2: CreateNodesV2 = [
     } = getCoreDevkit();
     const { readGeneratedProject } = await getGeneratedProjectConfig();
     const { workspaceRoot, nxJsonConfiguration } = context;
-    const { codegenTargetName, checkGeneratedTargetName } =
+    const { codegenTargetName, checkGeneratedTargetName, onGraphError } =
       parseOpenApiGoPluginOptions(options);
     const core = readOpenApiPluginOptions(nxJsonConfiguration);
     return [...new Set(files)].map((file) => {
@@ -75,6 +75,9 @@ export const createNodesV2: CreateNodesV2 = [
         {
           projects: {
             [root]: {
+              ...(onGraphError === 'report' && {
+                metadata: { openApiGoCodegen: true },
+              }),
               targets: {
                 [codegenTargetName]: {
                   executor: codegenExecutor,

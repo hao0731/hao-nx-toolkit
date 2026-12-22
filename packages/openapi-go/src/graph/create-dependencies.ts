@@ -117,8 +117,17 @@ export const createDependencies: CreateDependencies = async (
     }
     if (!onOpenApiGoError) assertSafeOutput();
     const bundleDependency = createBundleDependency(contract);
+    const configuredCodegen = project.targets?.[codegenTargetName];
+    if (
+      onOpenApiGoError &&
+      project.metadata?.openApiGoCodegen === true &&
+      configuredCodegen?.executor !== codegenExecutor
+    ) {
+      // The target replacement does not change the validated contract link.
+      linkContract();
+    }
     const codegen = requireBundleTarget(
-      project.targets?.[codegenTargetName],
+      configuredCodegen,
       codegenExecutor,
       bundleDependency,
       `${source}:${codegenTargetName}`,
@@ -174,28 +183,32 @@ export const createDependencies: CreateDependencies = async (
       }
     }
 
-    if (
-      onOpenApiGoError ||
-      (filesToProcess.projectFileMap[source] ?? []).some(
-        ({ file }) => file === marker,
-      )
-    ) {
-      const dependency = {
-        source,
-        target,
-        type: DependencyType.static as const,
-        sourceFile: marker,
-      };
-      validateDependency(dependency, context);
-      // Report-mode validation depends on the native config and templates,
-      // which can change even if Nx reuses the unchanged marker's file data.
-      dependencies.push(
-        onOpenApiGoError
-          ? { source, target, type: DependencyType.implicit }
-          : dependency,
-      );
-    }
+    linkContract();
     if (onOpenApiGoError) assertSafeOutput();
+
+    function linkContract() {
+      if (
+        onOpenApiGoError ||
+        (filesToProcess.projectFileMap[source] ?? []).some(
+          ({ file }) => file === marker,
+        )
+      ) {
+        const dependency = {
+          source,
+          target,
+          type: DependencyType.static as const,
+          sourceFile: marker,
+        };
+        validateDependency(dependency, context);
+        // Report-mode validation depends on the native config and templates,
+        // which can change even if Nx reuses the unchanged marker's file data.
+        dependencies.push(
+          onOpenApiGoError
+            ? { source, target, type: DependencyType.implicit }
+            : dependency,
+        );
+      }
+    }
 
     function assertSafeOutput() {
       assertOutputOwnership(

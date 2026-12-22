@@ -1,4 +1,4 @@
-import type { ProjectConfiguration } from '@nx/devkit';
+import { readJsonFile, type ProjectConfiguration } from '@nx/devkit';
 import { overlaps } from '../config/codegen';
 import { escapeOutputPath } from '../config/nx-output';
 import { relativePath } from '../generators/locations';
@@ -75,6 +75,36 @@ export function otherCodegenOutputs(
   projects: Record<string, ProjectConfiguration>,
 ) {
   return declaredOutputs(projects, directoryOutputExecutors);
+}
+
+export function shadowedAsyncApiOutput(
+  workspaceRoot: string,
+  name: string,
+  project: ProjectConfiguration,
+): ContractOutput | undefined {
+  if (
+    project.metadata?.asyncapiCodegen !== true ||
+    Object.values(project.targets ?? {}).some(
+      ({ executor }) => executor === '@hao-nx-toolkit/asyncapi:codegen',
+    )
+  )
+    return;
+
+  const manifest = posix.join(project.root, 'asyncapi.codegen.json');
+  const config = readJsonFile<{ outputDirectory?: unknown }>(
+    safePath(workspaceRoot, manifest),
+  );
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`Repair the AsyncAPI codegen manifest "${manifest}".`);
+  }
+  const { outputDirectory = 'generated' } = config;
+  const directory = relativePath(
+    outputDirectory,
+    manifest + ' outputDirectory',
+  );
+  const path = posix.join(project.root, directory);
+  safePath(workspaceRoot, path);
+  return { path, project: name, owner: manifest };
 }
 
 export function protobufCodegenOutputs(

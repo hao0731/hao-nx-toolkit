@@ -164,6 +164,7 @@ export function validateCodegenTarget(
   name: string,
   projects: Record<string, ProjectConfiguration>,
   nx: NxJsonConfiguration,
+  allowMissingTarget = false,
 ) {
   const project = projects[name];
   const settings = loadCodegen(
@@ -186,22 +187,25 @@ export function validateCodegenTarget(
   const bundle = Object.entries(parent?.targets ?? {}).find(
     ([, candidate]) => candidate.executor === protobufBundleExecutor,
   )?.[0];
-  assertCodegenTarget(
-    name,
-    target.length === 1 ? target[0] : undefined,
-    project.root,
-    settings,
-    bundle,
-  );
-  if (settings.generatedMode === 'committed') {
-    const drift = project.metadata?.protobufDriftTarget as string | undefined;
-    assertDriftTarget(
-      `${name}:${drift ?? 'check-generated'}`,
-      drift ? project.targets?.[drift] : undefined,
-      settings.contract,
+  const missingTarget = allowMissingTarget && target.length === 0 && !!bundle;
+  if (!missingTarget) {
+    assertCodegenTarget(
+      name,
+      target.length === 1 ? target[0] : undefined,
+      project.root,
+      settings,
       bundle,
-      settings.runtime.type === 'docker' && settings.runtime.mode === 'build',
     );
+    if (settings.generatedMode === 'committed') {
+      const drift = project.metadata?.protobufDriftTarget as string | undefined;
+      assertDriftTarget(
+        `${name}:${drift ?? 'check-generated'}`,
+        drift ? project.targets?.[drift] : undefined,
+        settings.contract,
+        bundle,
+        settings.runtime.type === 'docker' && settings.runtime.mode === 'build',
+      );
+    }
   }
   for (const [otherName, other] of Object.entries(projects)) {
     const root = posix.normalize(other.root).replace(/\/$/, '');
@@ -215,5 +219,5 @@ export function validateCodegenTarget(
       );
     }
   }
-  return settings;
+  return { settings, missingTarget };
 }

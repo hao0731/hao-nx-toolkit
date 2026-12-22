@@ -26,6 +26,7 @@ import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import {
   otherCodegenOutputs,
   protobufCodegenOutputs,
+  shadowedAsyncApiOutput,
   validateBundles,
 } from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
@@ -85,13 +86,14 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
     .flatMap(([source, project]) => {
       const sourceFile = posix.join(project.root, codegenManifest);
       try {
-        const settings = validateCodegenTarget(
+        const { settings, missingTarget } = validateCodegenTarget(
           workspaceRoot,
           source,
           projects,
           context.nxJsonConfiguration,
+          !!report,
         );
-        return [{ source, sourceFile, settings }];
+        return [{ source, sourceFile, settings, missingTarget }];
       } catch (cause) {
         recover(source, sourceFile, cause);
         return [];
@@ -100,24 +102,34 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const otherOutputs = otherCodegenOutputs(projects);
   const protobufOutputs = protobufCodegenOutputs(projects);
   const links = [];
-  for (const { source, sourceFile, settings } of generated) {
+  for (const { source, sourceFile, settings, missingTarget } of generated) {
     // Both writers on a shared project read its diagnostics. Report the
     // collision independently of edge inference so the bundle stays linked.
-    if (report) {
-      for (const output of otherOutputs) {
-        if (
-          output.project === source &&
-          overlaps(settings.outputPath, output.path)
-        ) {
-          report(
-            source,
-            sourceFile,
-            'PROTOBUF_GRAPH_DEPENDENCY',
-            new Error(
-              `Protobuf output "${settings.outputPath}" overlaps output "${output.path}" from "${output.owner}". Set a separate outputDirectory in "${sourceFile}" and update the Buf template to match.`,
-            ),
-          );
+    if (report && !missingTarget) {
+      try {
+        const outputs = otherOutputs.filter(
+          ({ project }) => project === source,
+        );
+        const shadowed = shadowedAsyncApiOutput(
+          workspaceRoot,
+          source,
+          projects[source],
+        );
+        if (shadowed) outputs.push(shadowed);
+        for (const output of outputs) {
+          if (overlaps(settings.outputPath, output.path)) {
+            report(
+              source,
+              sourceFile,
+              'PROTOBUF_GRAPH_DEPENDENCY',
+              new Error(
+                `Protobuf output "${settings.outputPath}" overlaps output "${output.path}" from "${output.owner}". Set a separate outputDirectory in "${sourceFile}" and update the Buf template to match.`,
+              ),
+            );
+          }
         }
+      } catch (cause) {
+        recover(source, sourceFile, cause);
       }
     }
     try {
@@ -172,6 +184,16 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
       validateDependency(dependency, context);
       if (report) {
         links.push({ source, target, type: DependencyType.implicit as const });
+        if (missingTarget) {
+          report(
+            source,
+            sourceFile,
+            'PROTOBUF_GRAPH_DEPENDENCY',
+            new Error(
+              `${source} must retain the inferred Protobuf codegen target. Restore the missing target or change the conflicting target name in nx.json.`,
+            ),
+          );
+        }
       } else {
         links.push(dependency);
       }

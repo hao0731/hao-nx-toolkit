@@ -132,21 +132,47 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
         },
       },
     };
-    const discover = async (filesToProcess = fileMap) => {
+    const discover = async (
+      filesToProcess = fileMap,
+      replaceCodegen = false,
+    ) => {
       const [[, { projects }]] = await createNodesV2[1](
         [marker],
         options,
         context,
       );
       const client = projects?.client;
+      const mergedProjects = {
+        client: {
+          ...client,
+          root: 'client',
+          targets: replaceCodegen
+            ? { codegen: { executor: '@hao-nx-toolkit/asyncapi:codegen' } }
+            : client?.targets,
+        },
+        shipping,
+      };
       const links = await createDependencies(options, {
         ...context,
-        projects: { client: { ...client, root: 'client' }, shipping },
+        projects: mergedProjects,
         fileMap,
         filesToProcess,
         externalNodes: {},
       });
-      return { client, links };
+      const metadata = createMetadata(
+        {
+          nodes: Object.fromEntries(
+            Object.entries(mergedProjects).map(([name, data]) => [
+              name,
+              { name, data, type: 'lib' },
+            ]),
+          ),
+          dependencies: {},
+        },
+        options,
+        context,
+      );
+      return { client, links, metadata };
     };
     writeFileSync(join(workspaceRoot, yaml), 'package: [');
     const before = await discover();
@@ -173,6 +199,20 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
     expect(after.links).toEqual([
       expect.objectContaining({ source: 'client', target: 'shipping' }),
     ]);
+
+    const replaced = await discover(fileMap, true);
+    expect(
+      replaced.metadata.client?.metadata.contractDiagnostics['openapi-go'],
+    ).toEqual([
+      expect.objectContaining({
+        file: marker,
+        code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+        message: expect.stringContaining('client:codegen must use'),
+      }),
+    ]);
+    expect(replaced.links).toEqual([
+      { source: 'client', target: 'shipping', type: 'implicit' },
+    ]);
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
@@ -187,13 +227,19 @@ it.each([
     'ASYNCAPI_GRAPH_MANIFEST',
   ],
   [
+    'asyncapi',
+    'asyncapi.codegen.json',
+    '{"mode":"models","language":"go","package":"events","contract":"events","generatedMode":"ephemeral","outputDirectory":"client"}',
+    undefined,
+  ],
+  [
     'protobuf',
     'protobuf.codegen.json',
     '{"contract":"inventory","config":"buf.gen.yaml","outputDirectory":"separate","generatedMode":"ephemeral"}',
     undefined,
   ],
 ])(
-  'diagnoses a conflicting %s ancestor while keeping the client contract edge',
+  'diagnoses a conflicting %s ancestor (%s, %s) while keeping the client contract edge',
   async (protocol, file, manifest, code) => {
     const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-ancestor-json-'));
     try {
@@ -243,15 +289,17 @@ it.each([
           ? nodes[0][1].projects?.parent
           : code
             ? { metadata: { contractDiagnostics: { [protocol]: [report] } } }
-            : {
-                metadata: { protobufCodegen: true },
-                targets: {
-                  generate: {
-                    executor: '@hao-nx-toolkit/protobuf:codegen',
-                    outputs: ['{projectRoot}/client/**/*'],
+            : protocol === 'asyncapi'
+              ? { metadata: { asyncapiCodegen: true } }
+              : {
+                  metadata: { protobufCodegen: true },
+                  targets: {
+                    generate: {
+                      executor: '@hao-nx-toolkit/protobuf:codegen',
+                      outputs: ['{projectRoot}/client/**/*'],
+                    },
                   },
-                },
-              };
+                };
       const client = nodes.at(-1)?.[1].projects?.[root];
       if (code) {
         expect(parent?.metadata?.contractDiagnostics?.[protocol]).toEqual([
