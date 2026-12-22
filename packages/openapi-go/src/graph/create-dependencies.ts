@@ -27,8 +27,24 @@ export const createDependencies: CreateDependencies = async (
     onOpenApiGoError?: (source: string, marker: string, error: unknown) => void;
   };
   const dependencies: RawProjectGraphDependency[] = [];
+  const scopedReport =
+    onOpenApiGoError &&
+    context.nxJsonConfiguration.plugins?.some(
+      (entry) =>
+        typeof entry !== 'string' &&
+        entry.plugin === '@hao-nx-toolkit/openapi-go' &&
+        (entry.include || entry.exclude),
+    );
   const generated = Object.entries(projects).flatMap(([source, project]) => {
     const marker = posix.join(project.root, 'openapi-go.json');
+    if (
+      scopedReport &&
+      project.metadata?.openApiGoCodegen !== true &&
+      !project.metadata?.contractDiagnostics?.['openapi-go']?.some(
+        ({ file }: { file: string }) => file === marker,
+      )
+    )
+      return [];
     return existsSync(posix.join(workspaceRoot, marker))
       ? [{ source, project, marker }]
       : [];
@@ -36,8 +52,12 @@ export const createDependencies: CreateDependencies = async (
   if (!generated.length) return [];
   const { codegenTargetName, checkGeneratedTargetName } =
     readOpenApiGoPluginOptions(context.nxJsonConfiguration);
-  const { resolveOpenApiContract, createBundleDependency, createBundleInput } =
-    getCoreDevkit();
+  const {
+    resolveOpenApiContract,
+    parseOpenApiContractMetadata,
+    createBundleDependency,
+    createBundleInput,
+  } = getCoreDevkit();
   const {
     assertNoBundleOutputOverlap,
     assertOutputOwnership,
@@ -103,6 +123,20 @@ export const createDependencies: CreateDependencies = async (
       }
     }
     const target = settings.manifest.contract;
+    const contractMetadata = Object.hasOwn(projects, target)
+      ? projects[target].metadata
+      : undefined;
+    // Core records validated participants even if the effective bundle target
+    // gets replaced. Keep that relationship independent of task wiring.
+    const knownContract =
+      onOpenApiGoError &&
+      typeof contractMetadata?.openapiContractSource === 'string';
+    if (knownContract) {
+      assertSeparateContract();
+      parseOpenApiContractMetadata(contractMetadata.openapi, target);
+      linkContract();
+    }
+
     let contract;
     try {
       contract = resolveOpenApiContract(graph, target);
@@ -112,22 +146,12 @@ export const createDependencies: CreateDependencies = async (
         { cause },
       );
     }
-    if (source === target) {
-      throw new Error(`"${marker}" must point to a separate contract project.`);
-    }
+    assertSeparateContract();
     if (!onOpenApiGoError) assertSafeOutput();
     const bundleDependency = createBundleDependency(contract);
-    const configuredCodegen = project.targets?.[codegenTargetName];
-    if (
-      onOpenApiGoError &&
-      project.metadata?.openApiGoCodegen === true &&
-      configuredCodegen?.executor !== codegenExecutor
-    ) {
-      // The target replacement does not change the validated contract link.
-      linkContract();
-    }
+    if (onOpenApiGoError && !knownContract) linkContract();
     const codegen = requireBundleTarget(
-      configuredCodegen,
+      project.targets?.[codegenTargetName],
       codegenExecutor,
       bundleDependency,
       `${source}:${codegenTargetName}`,
@@ -183,8 +207,16 @@ export const createDependencies: CreateDependencies = async (
       }
     }
 
-    linkContract();
     if (onOpenApiGoError) assertSafeOutput();
+    else linkContract();
+
+    function assertSeparateContract() {
+      if (source === target) {
+        throw new Error(
+          `"${marker}" must point to a separate contract project.`,
+        );
+      }
+    }
 
     function linkContract() {
       if (

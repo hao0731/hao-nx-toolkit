@@ -1,4 +1,8 @@
-import { logger, type ProjectGraph } from '@nx/devkit';
+import {
+  logger,
+  type ProjectConfiguration,
+  type ProjectGraph,
+} from '@nx/devkit';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -166,12 +170,16 @@ it('preserves a known Protobuf edge when another generated project has a missing
   }
 });
 
-async function createGeneratedFixture(workspaceRoot: string) {
+async function createGeneratedFixture(
+  workspaceRoot: string,
+  generatedMode: 'ephemeral' | 'committed' = 'ephemeral',
+  authoredTargets = {},
+) {
   mkdirSync(join(workspaceRoot, 'stubs'));
   const marker = 'stubs/protobuf.codegen.json';
   writeFileSync(
     join(workspaceRoot, 'stubs/project.json'),
-    JSON.stringify({ name: 'stubs' }),
+    JSON.stringify({ name: 'stubs', targets: authoredTargets }),
   );
   writeFileSync(
     join(workspaceRoot, marker),
@@ -179,7 +187,7 @@ async function createGeneratedFixture(workspaceRoot: string) {
       contract: 'api',
       config: 'buf.gen.yaml',
       outputDirectory: 'generated',
-      generatedMode: 'ephemeral',
+      generatedMode,
     }),
   );
   writeFileSync(
@@ -205,7 +213,10 @@ async function createGeneratedFixture(workspaceRoot: string) {
       stubs: { ...result.projects?.stubs, root: 'stubs' },
       api: {
         root: 'api',
-        metadata: { protobuf: { config: 'buf.yaml' } },
+        metadata: {
+          protobuf: { config: 'buf.yaml' },
+          protobufModule: undefined as string | undefined,
+        },
         targets: { bundle: { executor: '@hao-nx-toolkit/protobuf:bundle' } },
       },
     },
@@ -242,6 +253,141 @@ it('reports a replaced Protobuf codegen target and retains the known contract ed
       }),
     ]);
     expect(dependencies).toEqual([
+      { source: 'stubs', target: 'api', type: 'implicit' },
+    ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ['merged drift', {}, 'retain the Protobuf drift executor'],
+  [
+    'merged codegen outputs',
+    {},
+    'retain the inferred non-continuous Protobuf codegen target',
+  ],
+  [
+    'replaced bundle',
+    {},
+    'retain the inferred non-continuous Protobuf codegen target',
+  ],
+  [
+    'authored codegen',
+    { codegen: { command: 'echo authored' } },
+    'Rename Protobuf target "codegen"',
+  ],
+  [
+    'authored drift',
+    { 'check-generated': { command: 'echo authored' } },
+    'Rename Protobuf target "check-generated"',
+  ],
+])(
+  'retains the Protobuf edge with %s',
+  async (problem, authoredTargets, message) => {
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), 'protobuf-effective-targets-'),
+    );
+    try {
+      const { options, context, files, projects } =
+        await createGeneratedFixture(
+          workspaceRoot,
+          'committed',
+          authoredTargets,
+        );
+      if (problem === 'merged drift') {
+        projects.stubs.targets = {
+          ...projects.stubs.targets,
+          'check-generated': {
+            executor: '@hao-nx-toolkit/asyncapi:check-generated',
+          },
+        };
+      } else if (problem === 'merged codegen outputs') {
+        projects.stubs.targets = {
+          ...projects.stubs.targets,
+          codegen: {
+            ...projects.stubs.targets?.codegen,
+            outputs: ['{projectRoot}/wrong'],
+          },
+        };
+      } else if (problem === 'replaced bundle') {
+        projects.api.metadata.protobufModule = '.';
+        projects.api.targets.bundle.executor =
+          '@hao-nx-toolkit/asyncapi:bundle';
+      }
+      const dependencies = await createDependencies(options, {
+        ...context,
+        projects,
+        fileMap: files,
+        filesToProcess: files,
+        externalNodes: {},
+      });
+      const diagnostic =
+        createMetadata({ nodes: {}, dependencies: {} }, options, context).stubs
+          ?.metadata.contractDiagnostics.protobuf ??
+        projects.stubs.metadata?.contractDiagnostics?.protobuf;
+      expect(diagnostic).toEqual([
+        expect.objectContaining({
+          file: 'stubs/protobuf.codegen.json',
+          message: expect.stringContaining(message),
+        }),
+      ]);
+      expect(dependencies).toEqual([
+        { source: 'stubs', target: 'api', type: 'implicit' },
+      ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+it('retains only a validated Protobuf contract link when its authored bundle conflicts', async () => {
+  const workspaceRoot = mkdtempSync(
+    join(tmpdir(), 'protobuf-authored-bundle-'),
+  );
+  try {
+    const { options, context, files, projects } =
+      await createGeneratedFixture(workspaceRoot);
+    const metadata = { protobuf: { config: 'buf.yaml' } };
+    const targets = { bundle: { command: 'echo authored' } };
+    mkdirSync(join(workspaceRoot, 'api'));
+    writeFileSync(
+      join(workspaceRoot, 'api/project.json'),
+      JSON.stringify({
+        name: 'api',
+        metadata,
+        targets,
+      }),
+    );
+    const config = join(workspaceRoot, 'api/buf.yaml');
+    async function discover(contents: string) {
+      writeFileSync(config, contents);
+      const [[, { projects: contracts }]] = await createNodesV2[1](
+        ['api/project.json'],
+        options,
+        context,
+      );
+      const api: ProjectConfiguration = {
+        ...contracts?.api,
+        root: 'api',
+        metadata: { ...metadata, ...contracts?.api?.metadata },
+        targets,
+      };
+      const links = await createDependencies(options, {
+        ...context,
+        projects: { ...projects, api },
+        fileMap: files,
+        filesToProcess: files,
+        externalNodes: {},
+      });
+      return { api, links };
+    }
+    expect((await discover('version: v1')).links).toEqual([]);
+    const { api, links } = await discover('version: v2');
+    expect(api.metadata?.contractDiagnostics?.protobuf).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('bundle') }),
+    ]);
+    expect(links).toEqual([
       { source: 'stubs', target: 'api', type: 'implicit' },
     ]);
   } finally {

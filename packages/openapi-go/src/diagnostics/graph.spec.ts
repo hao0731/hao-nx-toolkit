@@ -1,3 +1,4 @@
+import type { ProjectConfiguration } from '@nx/devkit';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -102,7 +103,7 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
         contract: 'shipping',
         config: 'oapi-codegen.yaml',
         outputDirectory: 'generated',
-        generatedMode: 'ephemeral',
+        generatedMode: 'committed',
       }),
     );
     const options = { onGraphError: 'report' };
@@ -134,26 +135,37 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
     };
     const discover = async (
       filesToProcess = fileMap,
-      replaceCodegen = false,
+      overrideTargets?: ProjectConfiguration['targets'],
+      contract: ProjectConfiguration = shipping,
+      excluded = false,
     ) => {
-      const [[, { projects }]] = await createNodesV2[1](
-        [marker],
-        options,
-        context,
-      );
-      const client = projects?.client;
+      const [, result] =
+        (
+          await createNodesV2[1](excluded ? [] : [marker], options, context)
+        )[0] ?? [];
+      const client = result?.projects?.client;
       const mergedProjects = {
         client: {
           ...client,
           root: 'client',
-          targets: replaceCodegen
-            ? { codegen: { executor: '@hao-nx-toolkit/asyncapi:codegen' } }
-            : client?.targets,
+          targets: { ...client?.targets, ...overrideTargets },
         },
-        shipping,
+        shipping: contract,
       };
       const links = await createDependencies(options, {
         ...context,
+        ...(excluded && {
+          nxJsonConfiguration: {
+            plugins: [
+              {
+                plugin: '@hao-nx-toolkit/openapi-go',
+                options,
+                exclude: ['client/**'],
+              },
+              '@hao-nx-toolkit/openapi',
+            ],
+          },
+        }),
         projects: mergedProjects,
         fileMap,
         filesToProcess,
@@ -200,7 +212,9 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
       expect.objectContaining({ source: 'client', target: 'shipping' }),
     ]);
 
-    const replaced = await discover(fileMap, true);
+    const replaced = await discover(fileMap, {
+      codegen: { executor: '@hao-nx-toolkit/asyncapi:codegen' },
+    });
     expect(
       replaced.metadata.client?.metadata.contractDiagnostics['openapi-go'],
     ).toEqual([
@@ -213,6 +227,48 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
     expect(replaced.links).toEqual([
       { source: 'client', target: 'shipping', type: 'implicit' },
     ]);
+    const replacedDrift = await discover(fileMap, {
+      'check-generated': {
+        executor: '@hao-nx-toolkit/asyncapi:check-generated',
+      },
+    });
+    expect(
+      replacedDrift.metadata.client?.metadata.contractDiagnostics['openapi-go'],
+    ).toEqual([
+      expect.objectContaining({
+        file: marker,
+        message: expect.stringContaining('client:check-generated must use'),
+      }),
+    ]);
+    expect(replacedDrift.links).toEqual([
+      { source: 'client', target: 'shipping', type: 'implicit' },
+    ]);
+    const replacedBundle = await discover(fileMap, undefined, {
+      ...shipping,
+      metadata: {
+        ...shipping.metadata,
+        openapiContractSource: 'shipping/project.json',
+      },
+      targets: { bundle: { executor: '@hao-nx-toolkit/asyncapi:bundle' } },
+    });
+    expect(
+      replacedBundle.metadata.client?.metadata.contractDiagnostics[
+        'openapi-go'
+      ],
+    ).toEqual([
+      expect.objectContaining({
+        file: marker,
+        message: expect.stringContaining(
+          'must have exactly one OpenAPI bundle target',
+        ),
+      }),
+    ]);
+    expect(replacedBundle.links).toEqual([
+      { source: 'client', target: 'shipping', type: 'implicit' },
+    ]);
+    const excludedClient = await discover(fileMap, undefined, shipping, true);
+    expect(excludedClient.links).toEqual([]);
+    expect(excludedClient.metadata.client).toBeUndefined();
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }

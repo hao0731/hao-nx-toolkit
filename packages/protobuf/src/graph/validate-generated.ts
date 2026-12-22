@@ -159,25 +159,25 @@ function dependsOnBundle(
   );
 }
 
-export function validateCodegenTarget(
+export function loadGraphCodegen(
   workspaceRoot: string,
+  root: string,
+  nx: NxJsonConfiguration,
+) {
+  return loadCodegen(
+    workspaceRoot,
+    root,
+    undefined,
+    workspaceCodegenRuntime(nx, root, codegenProjectFiles(workspaceRoot, root)),
+  );
+}
+
+export function validateCodegenTarget(
   name: string,
   projects: Record<string, ProjectConfiguration>,
-  nx: NxJsonConfiguration,
-  allowMissingTarget = false,
+  settings: ReturnType<typeof loadGraphCodegen>,
 ) {
   const project = projects[name];
-  const settings = loadCodegen(
-    workspaceRoot,
-    project.root,
-    undefined,
-    workspaceCodegenRuntime(
-      nx,
-      project.root,
-      codegenProjectFiles(workspaceRoot, project.root),
-    ),
-  );
-
   const target = Object.values(project.targets ?? {}).filter(
     (item) => item.executor === codegenExecutor,
   );
@@ -187,25 +187,22 @@ export function validateCodegenTarget(
   const bundle = Object.entries(parent?.targets ?? {}).find(
     ([, candidate]) => candidate.executor === protobufBundleExecutor,
   )?.[0];
-  const missingTarget = allowMissingTarget && target.length === 0 && !!bundle;
-  if (!missingTarget) {
-    assertCodegenTarget(
-      name,
-      target.length === 1 ? target[0] : undefined,
-      project.root,
-      settings,
+  assertCodegenTarget(
+    name,
+    target.length === 1 ? target[0] : undefined,
+    project.root,
+    settings,
+    bundle,
+  );
+  if (settings.generatedMode === 'committed') {
+    const drift = project.metadata?.protobufDriftTarget as string | undefined;
+    assertDriftTarget(
+      `${name}:${drift ?? 'check-generated'}`,
+      drift ? project.targets?.[drift] : undefined,
+      settings.contract,
       bundle,
+      settings.runtime.type === 'docker' && settings.runtime.mode === 'build',
     );
-    if (settings.generatedMode === 'committed') {
-      const drift = project.metadata?.protobufDriftTarget as string | undefined;
-      assertDriftTarget(
-        `${name}:${drift ?? 'check-generated'}`,
-        drift ? project.targets?.[drift] : undefined,
-        settings.contract,
-        bundle,
-        settings.runtime.type === 'docker' && settings.runtime.mode === 'build',
-      );
-    }
   }
   for (const [otherName, other] of Object.entries(projects)) {
     const root = posix.normalize(other.root).replace(/\/$/, '');
@@ -219,5 +216,4 @@ export function validateCodegenTarget(
       );
     }
   }
-  return { settings, missingTarget };
 }

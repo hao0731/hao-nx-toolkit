@@ -31,7 +31,7 @@ import {
 } from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
 
-import { validateCodegenTarget } from './validate-generated';
+import { loadGraphCodegen, validateCodegenTarget } from './validate-generated';
 
 export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const { workspaceRoot, projects, filesToProcess, fileMap } = context;
@@ -86,14 +86,13 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
     .flatMap(([source, project]) => {
       const sourceFile = posix.join(project.root, codegenManifest);
       try {
-        const { settings, missingTarget } = validateCodegenTarget(
+        const settings = loadGraphCodegen(
           workspaceRoot,
-          source,
-          projects,
+          project.root,
           context.nxJsonConfiguration,
-          !!report,
         );
-        return [{ source, sourceFile, settings, missingTarget }];
+        if (!report) validateCodegenTarget(source, projects, settings);
+        return [{ source, sourceFile, settings }];
       } catch (cause) {
         recover(source, sourceFile, cause);
         return [];
@@ -102,10 +101,10 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const otherOutputs = otherCodegenOutputs(projects);
   const protobufOutputs = protobufCodegenOutputs(projects);
   const links = [];
-  for (const { source, sourceFile, settings, missingTarget } of generated) {
+  for (const { source, sourceFile, settings } of generated) {
     // Both writers on a shared project read its diagnostics. Report the
     // collision independently of edge inference so the bundle stays linked.
-    if (report && !missingTarget) {
+    if (report) {
       try {
         const outputs = otherOutputs.filter(
           ({ project }) => project === source,
@@ -161,6 +160,18 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
           `"${sourceFile}" must name a separate Protobuf contract project. Check the contract name and metadata.protobuf.`,
         );
       }
+      const contract = projects[target];
+      if (
+        report &&
+        typeof contract.metadata?.protobufModule !== 'string' &&
+        !Object.values(contract.targets ?? {}).some(
+          ({ executor }) => executor === protobufBundleExecutor,
+        )
+      ) {
+        throw new Error(
+          `"${sourceFile}" cannot link "${target}" without a validated Protobuf contract. Check its buf.yaml and plugin registration.`,
+        );
+      }
       if (
         !fileMap.projectFileMap[source]?.some(({ file }) => file === sourceFile)
       ) {
@@ -184,15 +195,15 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
       validateDependency(dependency, context);
       if (report) {
         links.push({ source, target, type: DependencyType.implicit as const });
-        if (missingTarget) {
-          report(
-            source,
-            sourceFile,
-            'PROTOBUF_GRAPH_DEPENDENCY',
-            new Error(
-              `${source} must retain the inferred Protobuf codegen target. Restore the missing target or change the conflicting target name in nx.json.`,
-            ),
-          );
+        // Discovery can already have reported an authored target conflict.
+        // Keep the edge but avoid a duplicate error for the absent target.
+        if (
+          !projects[source].metadata?.contractDiagnostics?.protobuf?.some(
+            ({ file, code }: { file: string; code: string }) =>
+              file === sourceFile && code === 'PROTOBUF_GRAPH_MANIFEST',
+          )
+        ) {
+          validateCodegenTarget(source, projects, settings);
         }
       } else {
         links.push(dependency);

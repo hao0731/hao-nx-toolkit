@@ -52,6 +52,11 @@ export const createNodesV2: CreateNodesV2 = [
           : {};
         const projectName = project.name ?? manifest.nx?.name ?? manifest.name;
         let file = marker ?? projectFile ?? packageFile ?? root;
+        let generatedMetadata:
+          { protobufCodegen: true; protobufDriftTarget?: string } | undefined;
+        let contractMetadata:
+          | { protobuf: { config: 'buf.yaml' }; protobufModule: string }
+          | undefined;
         try {
           const declared = project.metadata?.protobuf;
           const packaged = manifest.nx?.metadata?.protobuf;
@@ -90,6 +95,13 @@ export const createNodesV2: CreateNodesV2 = [
             );
 
             const target = options.codegenTargetName;
+            const drift = options.checkGeneratedTargetName;
+            generatedMetadata = {
+              protobufCodegen: true,
+              ...(settings.generatedMode === 'committed' && {
+                protobufDriftTarget: drift,
+              }),
+            };
             if (
               project.targets?.[target] ||
               manifest.nx?.targets?.[target] ||
@@ -99,7 +111,6 @@ export const createNodesV2: CreateNodesV2 = [
                 `Rename Protobuf target "${target}" to preserve the existing target at "${root}".`,
               );
             }
-            const drift = options.checkGeneratedTargetName;
             if (
               settings.generatedMode === 'committed' &&
               (project.targets?.[drift] ||
@@ -116,12 +127,7 @@ export const createNodesV2: CreateNodesV2 = [
                 {
                   projects: {
                     [root]: {
-                      metadata: {
-                        protobufCodegen: true,
-                        ...(settings.generatedMode === 'committed'
-                          ? { protobufDriftTarget: drift }
-                          : {}),
-                      },
+                      metadata: generatedMetadata,
                       targets: {
                         [target]: codegenTarget(
                           root,
@@ -164,6 +170,7 @@ export const createNodesV2: CreateNodesV2 = [
           );
           safePath(workspaceRoot, posix.join(root, modulePath));
 
+          contractMetadata = { protobuf: metadata, protobufModule: modulePath };
           const targets = inferredContractTargets(root, name, options);
           safePath(
             workspaceRoot,
@@ -183,10 +190,7 @@ export const createNodesV2: CreateNodesV2 = [
                           projectType: manifest.nx?.projectType ?? 'library',
                         } as const)
                       : {}),
-                    metadata: {
-                      protobuf: metadata,
-                      protobufModule: modulePath,
-                    },
+                    metadata: contractMetadata,
                     targets,
                   },
                 },
@@ -204,6 +208,8 @@ export const createNodesV2: CreateNodesV2 = [
                     ...(!projectFile &&
                       !projectName && { name: 'protobuf-diagnostic:' + root }),
                     metadata: {
+                      ...generatedMetadata,
+                      ...contractMetadata,
                       contractDiagnostics: {
                         protobuf: [
                           diagnostic(
