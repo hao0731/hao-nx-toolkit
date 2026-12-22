@@ -37,9 +37,13 @@ export function discoverInputs(
   workspace: string,
   root: string,
   metadata: AsyncApiContractMetadata,
+  reportIncomplete = false,
 ) {
-  return discoverContractFiles(root, metadata, (file) =>
-    readWorkspaceFile(workspace, file),
+  return discoverContractFiles(
+    root,
+    metadata,
+    (file) => readWorkspaceFile(workspace, file),
+    reportIncomplete,
   );
 }
 
@@ -47,6 +51,7 @@ export function discoverContractFiles(
   root: string,
   metadata: AsyncApiContractMetadata,
   read: (file: string) => string | null,
+  reportIncomplete = false,
 ) {
   const entry = posix.join(root, metadata.entry);
   const ruleset =
@@ -54,23 +59,40 @@ export function discoverContractFiles(
       ? undefined
       : posix.join(root, metadata.ruleset);
   const files = new Set([entry, ...(ruleset ? [ruleset] : [])]);
+  const inputErrors: Array<{ file: string; cause: unknown }> = [];
+  const collectRead = reportIncomplete
+    ? (file: string) => {
+        const source = read(file);
+        if (source !== null) files.add(file);
+        return source;
+      }
+    : read;
   let referencesComplete = false;
   try {
-    for (const file of collectLocalDocuments(entry, read).keys())
+    for (const file of collectLocalDocuments(entry, collectRead).keys())
       files.add(file);
     referencesComplete = true;
-  } catch {
+  } catch (cause) {
+    if (reportIncomplete) inputErrors.push({ file: entry, cause });
     // Validation reports the document error. An incomplete input set cannot be cached.
   }
   let rulesComplete = !ruleset;
   if (ruleset) {
     try {
-      const { documents, complete } = collectRulesets(ruleset, read);
+      const { documents, complete } = collectRulesets(ruleset, collectRead);
       for (const file of documents.keys()) files.add(file);
       rulesComplete = complete;
-    } catch {
+      if (!complete && reportIncomplete)
+        inputErrors.push({
+          file: ruleset,
+          cause: new Error(
+            'Some Spectral ruleset dependencies cannot be tracked. Use a local ruleset with trackable dependencies.',
+          ),
+        });
+    } catch (cause) {
+      if (reportIncomplete) inputErrors.push({ file: ruleset, cause });
       // The lint executor reports missing or malformed rulesets.
     }
   }
-  return { files, referencesComplete, rulesComplete, ruleset };
+  return { files, referencesComplete, rulesComplete, ruleset, inputErrors };
 }

@@ -1,6 +1,12 @@
 import type { CreateDependencies } from '@nx/devkit';
+import { posix } from 'node:path';
+import { startDependencyDiagnostics } from '../diagnostics/graph';
 import { realpathSync } from 'node:fs';
-import { parseOpenApiContractMetadata, resolveWorkspacePath } from '../config';
+import {
+  parseOpenApiContractMetadata,
+  parseOpenApiPluginOptions,
+  resolveWorkspacePath,
+} from '../config';
 import { readOpenApiPluginOptions } from '../devkit';
 import {
   bundleLocations,
@@ -24,7 +30,7 @@ const managedExecutors = new Set([
   bundleExecutor,
   breakingExecutor,
 ]);
-export const createDependencies: CreateDependencies = (_, context) => {
+export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const { fileMap, projects, workspaceRoot, nxJsonConfiguration } = context;
   const coreConfigured = nxJsonConfiguration.plugins?.some(
     (registration) =>
@@ -35,6 +41,10 @@ export const createDependencies: CreateDependencies = (_, context) => {
   const options = coreConfigured
     ? readOpenApiPluginOptions(nxJsonConfiguration)
     : undefined;
+  const report =
+    (options ?? parseOpenApiPluginOptions(rawOptions)).onGraphError === 'report'
+      ? startDependencyDiagnostics(workspaceRoot, rawOptions)
+      : undefined;
   const owners = new Map<string, string>();
   for (const [name, files] of Object.entries(fileMap.projectFileMap)) {
     for (const { file } of files) owners.set(file, name);
@@ -65,100 +75,114 @@ export const createDependencies: CreateDependencies = (_, context) => {
       )
     )
       continue;
-    if (options) {
-      for (const [setting, executor] of [
-        ['lintTargetName', lintExecutor],
-        ['bundleTargetName', bundleExecutor],
-        ['breakingTargetName', breakingExecutor],
-      ] as const) {
-        const targetName = options[setting];
-        const target = project.targets?.[targetName];
-        if (target?.executor !== executor) {
-          throw new Error(
-            `${project.root}: OpenAPI project "${name}:${targetName}" must use ${executor}. Remove the conflicting target or choose a different ${setting} in nx.json.`,
-          );
+    let source = posix.join(project.root, 'project.json');
+    try {
+      if (options) {
+        for (const [setting, executor] of [
+          ['lintTargetName', lintExecutor],
+          ['bundleTargetName', bundleExecutor],
+          ['breakingTargetName', breakingExecutor],
+        ] as const) {
+          const targetName = options[setting];
+          const target = project.targets?.[targetName];
+          if (target?.executor !== executor) {
+            throw new Error(
+              `${project.root}: OpenAPI project "${name}:${targetName}" must use ${executor}. Remove the conflicting target or choose a different ${setting} in nx.json.`,
+            );
+          }
+          if (executor === breakingExecutor && target.cache === true) {
+            throw new Error(
+              `${project.root}: OpenAPI project "${name}:${targetName}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
+            );
+          }
         }
-        if (executor === breakingExecutor && target.cache === true) {
+        requireCoreTaskOrder(project, name, options);
+      }
+      const openapi = parseOpenApiContractMetadata(
+        project.metadata.openapi,
+        `Project "${name}"`,
+      );
+      for (const [targetName, target] of Object.entries(
+        project.targets ?? {},
+      )) {
+        if (
+          !target.cache ||
+          (target.executor !== lintExecutor &&
+            target.executor !== bundleExecutor)
+        )
+          continue;
+        const required = sourceInputs(
+          openapi.additionalInputs,
+          `Project "${name}"`,
+        );
+        const inputs = new Set(
+          target.inputs?.map((input) => JSON.stringify(input)),
+        );
+        const hasExclusions = target.inputs?.some(
+          (input) =>
+            (typeof input === 'string' && input.startsWith('!')) ||
+            (typeof input === 'object' &&
+              'fileset' in input &&
+              input.fileset.startsWith('!')),
+        );
+        if (
+          hasExclusions ||
+          required.some((input) => !inputs.has(JSON.stringify(input)))
+        ) {
           throw new Error(
-            `${project.root}: OpenAPI project "${name}:${targetName}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
+            `${name}:${targetName} inputs must retain the inferred OpenAPI source filesets and tool inputs. Remove the inputs override or set cache to false.`,
           );
         }
       }
-      requireCoreTaskOrder(project, name, options);
-    }
-    const openapi = parseOpenApiContractMetadata(
-      project.metadata.openapi,
-      `Project "${name}"`,
-    );
-    for (const [targetName, target] of Object.entries(project.targets ?? {})) {
-      if (
-        !target.cache ||
-        (target.executor !== lintExecutor && target.executor !== bundleExecutor)
-      )
-        continue;
-      const required = sourceInputs(
+      const allowedProjects = new Set([
+        name,
+        ...(project.implicitDependencies ?? []),
+      ]);
+      const outputLocations = (bundles ??= bundleLocations(
+        workspaceRoot,
+        projects,
+      ));
+      for (const location of outputLocations) {
+        if (location.task.startsWith(name + ':')) {
+          rejectExistingOutputOverlap(
+            workspaceRoot,
+            foreignOutputs,
+            location,
+            project.root,
+            [],
+          );
+        }
+      }
+      rejectDeclaredBundleInputOverlap(
+        outputLocations,
+        workspaceRoot,
+        project.root,
         openapi.additionalInputs,
         `Project "${name}"`,
       );
-      const inputs = new Set(
-        target.inputs?.map((input) => JSON.stringify(input)),
+      source = posix.join(project.root, openapi.entry);
+      visitContractSources(
+        workspaceRoot,
+        project.root,
+        openapi,
+        checkFile,
+        (plugin) => Object.hasOwn(context.externalNodes ?? {}, 'npm:' + plugin),
       );
-      const hasExclusions = target.inputs?.some(
-        (input) =>
-          (typeof input === 'string' && input.startsWith('!')) ||
-          (typeof input === 'object' &&
-            'fileset' in input &&
-            input.fileset.startsWith('!')),
-      );
-      if (
-        hasExclusions ||
-        required.some((input) => !inputs.has(JSON.stringify(input)))
-      ) {
-        throw new Error(
-          `${name}:${targetName} inputs must retain the inferred OpenAPI source filesets and tool inputs. Remove the inputs override or set cache to false.`,
-        );
-      }
-    }
-    const allowedProjects = new Set([
-      name,
-      ...(project.implicitDependencies ?? []),
-    ]);
-    const outputLocations = (bundles ??= bundleLocations(
-      workspaceRoot,
-      projects,
-    ));
-    for (const location of outputLocations) {
-      if (location.task.startsWith(name + ':')) {
-        rejectExistingOutputOverlap(
-          workspaceRoot,
-          foreignOutputs,
-          location,
-          project.root,
-          [],
-        );
-      }
-    }
-    rejectDeclaredBundleInputOverlap(
-      outputLocations,
-      workspaceRoot,
-      project.root,
-      openapi.additionalInputs,
-      `Project "${name}"`,
-    );
-    visitContractSources(
-      workspaceRoot,
-      project.root,
-      openapi,
-      checkFile,
-      (plugin) => Object.hasOwn(context.externalNodes ?? {}, 'npm:' + plugin),
-    );
 
-    function checkFile(file: string, source: string, kind: string): string {
-      const path = resolveWorkspacePath(workspaceRoot, file, `${source} input`);
-      rejectBundleSourceOverlap(outputLocations, file, path, kind);
-      checkSourceOwner(file, source, owners.get(file), name, allowedProjects);
-      checkTrackedSourcePath(file, source, path, canonicalWorkspace);
-      return path;
+      function checkFile(file: string, source: string, kind: string): string {
+        const path = resolveWorkspacePath(
+          workspaceRoot,
+          file,
+          `${source} input`,
+        );
+        rejectBundleSourceOverlap(outputLocations, file, path, kind);
+        checkSourceOwner(file, source, owners.get(file), name, allowedProjects);
+        checkTrackedSourcePath(file, source, path, canonicalWorkspace);
+        return path;
+      }
+    } catch (cause) {
+      if (!report) throw cause;
+      report(name, source, 'OPENAPI_GRAPH_INPUT', cause);
     }
   }
   // Nx supplies the cross-project edges from implicitDependencies.

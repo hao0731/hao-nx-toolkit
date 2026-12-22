@@ -1,0 +1,306 @@
+import { execa } from 'execa';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const scope = '@hao-nx-toolkit/';
+const repository = join(import.meta.dirname, '../../..');
+const workspaceRequire = createRequire(import.meta.url);
+
+async function fixture(plugins: string[], isolate: boolean) {
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'contract-diagnostics-')),
+  );
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('NX_') && key !== 'NODE_PATH',
+    ),
+  );
+  const nx = (args: string[]) =>
+    execa(
+      process.execPath,
+      [workspaceRequire.resolve('nx/bin/nx.js'), ...args],
+      {
+        cwd: workspace,
+        env: {
+          ...env,
+          NX_DAEMON: 'false',
+          NX_ISOLATE_PLUGINS: String(isolate),
+          NX_NO_CLOUD: 'true',
+        },
+        extendEnv: false,
+        timeout: 30_000,
+      },
+    );
+  const put = async (path: string, value: object | string) =>
+    writeFile(
+      join(workspace, path),
+      typeof value === 'string' ? value : JSON.stringify(value),
+    );
+  await mkdir(join(workspace, 'node_modules', scope), { recursive: true });
+  await symlink(
+    join(repository, 'node_modules/nx'),
+    join(workspace, 'node_modules/nx'),
+    'junction',
+  );
+  for (const plugin of plugins) {
+    await symlink(
+      join(repository, 'packages', plugin),
+      join(workspace, 'node_modules', scope, plugin),
+      'junction',
+    );
+  }
+  await put('package.json', {
+    name: 'graph-diagnostics-fixture',
+    private: true,
+  });
+  return { workspace, nx, put };
+}
+
+it('checks unaffected contract errors across the workspace and passes after repair', async () => {
+  const { workspace, nx, put } = await fixture(['openapi'], false);
+  try {
+    for (const project of ['catalog', 'shared', 'healthy', 'contracts'])
+      await mkdir(join(workspace, project));
+    await put('catalog/project.json', {
+      name: 'catalog',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+    });
+    await put('catalog/redocly.yaml', 'extends: [recommended]');
+    await put('catalog/openapi.yaml', '$ref: ./missing.yaml');
+    await put('shared/project.json', { name: 'shared' });
+    await put('shared/file.txt', 'shared input');
+    await put('healthy/project.json', {
+      name: 'healthy',
+      implicitDependencies: ['shared'],
+      targets: { build: { command: 'node --version' } },
+    });
+    await put('contracts/project.json', {
+      name: 'contracts',
+      targets: {
+        check: { executor: scope + 'openapi:check-graph', cache: false },
+      },
+    });
+    const configure = (policy?: 'throw' | 'report') =>
+      put('nx.json', {
+        neverConnectToCloud: true,
+        plugins: [
+          policy
+            ? { plugin: scope + 'openapi', options: { onGraphError: policy } }
+            : scope + 'openapi',
+        ],
+      });
+
+    for (const policy of [undefined, 'throw'] as const) {
+      await configure(policy);
+      await expect(nx(['show', 'projects'])).rejects.toThrow(
+        /catalog\/openapi.yaml.*catalog\/missing.yaml/,
+      );
+    }
+    await configure('report');
+    expect(
+      JSON.parse((await nx(['show', 'projects', '--json'])).stdout),
+    ).toContain('catalog');
+    const affected = JSON.parse(
+      (
+        await nx([
+          'show',
+          'projects',
+          '--affected',
+          '--files=shared/file.txt',
+          '--json',
+        ])
+      ).stdout,
+    );
+    expect(affected.sort()).toEqual(['healthy', 'shared']);
+    await nx(['run', 'healthy:build']);
+    const graph = async () =>
+      JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+    const initial = await graph();
+    expect(initial.dependencies.healthy).toContainEqual(
+      expect.objectContaining({ source: 'healthy', target: 'shared' }),
+    );
+    const [error] =
+      initial.nodes.catalog.data.metadata.contractDiagnostics.openapi;
+    expect(error).toMatchObject({
+      plugin: scope + 'openapi',
+      file: 'catalog/openapi.yaml',
+      project: 'catalog',
+      code: 'OPENAPI_GRAPH_INPUT',
+    });
+    const check = () => nx(['run', 'contracts:check', '--output-style=static']);
+    await expect(check()).rejects.toThrow(error.message);
+    await put('catalog/missing.yaml', 'openapi: 3.0.3');
+    await check();
+    expect(
+      (await graph()).nodes.catalog.data.metadata.contractDiagnostics?.openapi,
+    ).toBeUndefined();
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: [
+        { plugin: scope + 'openapi', options: { onGraphError: 'report' } },
+      ],
+      targetDefaults: { check: { cache: true } },
+    });
+    await put('contracts/project.json', {
+      name: 'contracts',
+      targets: { check: { executor: scope + 'openapi:check-graph' } },
+    });
+    await expect(check()).rejects.toThrow(/check-graph.*must remain uncached/);
+    await configure('report');
+    // A deterministic CLI substitute exercises actual Nx inference, hashing,
+    // cache and executor output publication without installing Redocly.
+    await mkdir(join(workspace, 'node_modules/@redocly/cli'), {
+      recursive: true,
+    });
+    await put('node_modules/@redocly/cli/package.json', {
+      name: '@redocly/cli',
+      version: '2.0.0',
+      bin: { redocly: 'cli.cjs' },
+    });
+    await put(
+      'node_modules/@redocly/cli/cli.cjs',
+      `
+      const fs = require('node:fs');
+      const args = process.argv.slice(2);
+      if (args[0] === 'bundle') fs.copyFileSync(args[1], args[args.indexOf('--output') + 1]);
+      else if (args[0] !== 'lint') process.exitCode = 1;
+    `,
+    );
+    const dependencies = {
+      '@redocly/cli': '2.0.0',
+      [scope + 'openapi']: '0.4.0',
+    };
+    await put('package.json', {
+      name: 'graph-diagnostics-fixture',
+      private: true,
+      dependencies,
+    });
+    await put('package-lock.json', {
+      name: 'graph-diagnostics-fixture',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'graph-diagnostics-fixture', dependencies },
+        'node_modules/@redocly/cli': { version: '2.0.0' },
+        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+      },
+    });
+    const api =
+      'openapi: 3.0.3\ninfo: {title: Catalog, version: 1.0.0}\npaths: {}\n';
+    await put('catalog/openapi.yaml', api);
+    await mkdir(join(workspace, 'sibling'));
+    await put('sibling/project.json', {
+      name: 'sibling',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+    });
+    await put('sibling/openapi.yaml', '$ref: ./absent.yaml');
+    await put('sibling/redocly.yaml', 'extends: [recommended]');
+    await nx(['run', 'catalog:lint']);
+    await rm(join(workspace, 'sibling'), { recursive: true, force: true });
+    const bundle = () => nx(['run', 'catalog:bundle', '--output-style=static']);
+    await bundle();
+    expect((await bundle()).stdout).toMatch(/catalog:bundle +\[local cache\]/);
+    const artifact = 'dist/contracts/catalog/openapi.yaml';
+    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
+
+    await mkdir(join(workspace, 'conflict'));
+    await put('conflict/project.json', {
+      name: 'conflict',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+      targets: { bundle: { outputs: ['{workspaceRoot}/' + artifact] } },
+    });
+    await put('conflict/openapi.yaml', api);
+    await put('conflict/redocly.yaml', 'extends: [recommended]');
+    const bytes = 'Bytes on disk must survive a rejected cache restoration.';
+    await put(artifact, bytes);
+    await expect(bundle()).rejects.toThrow(/OPENAPI_GRAPH_INPUT.*overlaps/);
+    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(bytes);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it('checks discovery errors from every registered protocol with one executor', async () => {
+  const plugins = ['openapi', 'asyncapi', 'protobuf'];
+  const { workspace, nx, put } = await fixture(plugins, true);
+  try {
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: plugins.map((name) => ({
+        plugin: scope + name,
+        options: { onGraphError: 'report' },
+      })),
+    });
+    for (const name of [
+      'contracts',
+      'http',
+      'events',
+      'stubs',
+      'syntax',
+      'invalid-events',
+    ])
+      await mkdir(join(workspace, name));
+    await put('contracts/project.json', {
+      name: 'contracts',
+      targets: {
+        check: { executor: scope + 'protobuf:check-graph', cache: false },
+      },
+    });
+    await put('http/project.json', {
+      name: 'http',
+      metadata: { openapi: { entry: 'api.txt' } },
+    });
+    await put('events/project.json', {
+      name: 'events',
+      metadata: { asyncapi: { entry: 'api.yaml' } },
+    });
+    await put('events/api.yaml', 'asyncapi: 2.6.0');
+    await put('stubs/project.json', { name: 'stubs' });
+    await put(
+      'stubs/protobuf.codegen.json',
+      JSON.stringify({
+        contract: 'inventory',
+        config: 'buf.gen.yaml',
+        outputDirectory: 'generated',
+        generatedMode: 'ephemeral',
+      }),
+    );
+    await put('stubs/buf.gen.yaml', 'version: v1');
+    await put('syntax/project.json', { name: 'syntax' });
+    await put('syntax/protobuf.codegen.json', '{');
+    await put('invalid-events/project.json', { name: 'invalid-events' });
+    await put('invalid-events/asyncapi.codegen.json', '{');
+    await mkdir(join(workspace, 'orphan'));
+    await put('orphan/asyncapi.codegen.json', '{');
+    const check = nx(['run', 'contracts:check', '--output-style=static']);
+    await expect(check).rejects.toThrow(
+      /openapi OPENAPI_GRAPH_MANIFEST\] http\/project.json/,
+    );
+    await expect(check).rejects.toThrow(
+      /asyncapi ASYNCAPI_GRAPH_INPUT\] events\/api.yaml/,
+    );
+    await expect(check).rejects.toThrow(
+      /asyncapi ASYNCAPI_GRAPH_MANIFEST\] orphan\/asyncapi.codegen.json/,
+    );
+    await expect(check).rejects.toThrow(
+      /protobuf PROTOBUF_GRAPH_MANIFEST\] stubs\/protobuf.codegen.json/,
+    );
+    await expect(check).rejects.toThrow(
+      /protobuf PROTOBUF_GRAPH_MANIFEST\] syntax\/protobuf.codegen.json/,
+    );
+    await expect(check).rejects.toThrow(
+      /asyncapi ASYNCAPI_GRAPH_MANIFEST\] invalid-events\/asyncapi.codegen.json/,
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);

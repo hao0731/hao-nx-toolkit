@@ -1,9 +1,11 @@
 import {
   readJsonFile,
+  type CreateNodesResultArray,
   type CreateNodesV2,
   type ProjectConfiguration,
 } from '@nx/devkit';
 import { parseOpenApiPluginOptions, resolveWorkspacePath } from '../config';
+import { diagnostic } from '../diagnostics/graph';
 import { additionalInputFilesets } from '../config/contract-sources';
 import { escapeNxOutputPath } from '../config/nx-output';
 import { readOpenApiPluginOptions, resolveOpenApiBundle } from '../devkit';
@@ -71,10 +73,45 @@ export const createNodesV2: CreateNodesV2 = [
     const options = registrations?.length
       ? readOpenApiPluginOptions(nxJsonConfiguration)
       : parseOpenApiPluginOptions(rawOptions);
-    const projects = readOpenApiProjects(files, options, (file) =>
-      readJsonFile(resolveWorkspacePath(workspaceRoot, file, file)),
+    const problems: CreateNodesResultArray = [];
+    const report = (
+      root: string,
+      source: string,
+      name: string,
+      cause: unknown,
+      needsName: boolean,
+    ) => {
+      if (options.onGraphError !== 'report') throw cause;
+      problems.push([
+        source,
+        {
+          projects: {
+            [root]: {
+              ...(needsName && { name: 'openapi-diagnostic:' + root }),
+              metadata: {
+                contractDiagnostics: {
+                  openapi: [
+                    diagnostic(
+                      cause,
+                      source,
+                      'OPENAPI_GRAPH_MANIFEST',
+                      needsName ? undefined : name,
+                    ),
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ]);
+    };
+    const projects = readOpenApiProjects(
+      files,
+      options,
+      (file) => readJsonFile(resolveWorkspacePath(workspaceRoot, file, file)),
+      options.onGraphError === 'report' ? report : undefined,
     );
-    return projects.map(
+    const inferred = projects.flatMap<CreateNodesResultArray[number]>(
       ({
         root,
         name,
@@ -86,103 +123,117 @@ export const createNodesV2: CreateNodesV2 = [
         manifest,
         explicit,
       }) => {
-        const projectRoot =
-          root === '.'
-            ? workspaceRoot
-            : resolveWorkspacePath(workspaceRoot, root, `${source} root`);
-        resolveWorkspacePath(
-          projectRoot,
-          openapi.entry,
-          `${source} metadata.openapi.entry`,
-        );
-        resolveWorkspacePath(
-          projectRoot,
-          openapi.redoclyConfig,
-          `${source} metadata.openapi.redoclyConfig`,
-        );
-        const bundle = resolveOpenApiBundle(name, options);
-        resolveWorkspacePath(
-          workspaceRoot,
-          bundle.output,
-          `${source} bundle output`,
-        );
-        const inputs = sourceInputs(openapi.additionalInputs, source);
-        const scriptNames =
-          manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
-        const packageTargets = {
-          ...Object.fromEntries(
-            scriptNames.map((script) => [
-              script,
-              { executor: 'nx:run-script' },
-            ]),
-          ),
-          ...manifest.nx?.targets,
-        };
-        for (const [option, target, executor] of [
-          ['lintTargetName', options.lintTargetName, lintExecutor],
-          ['bundleTargetName', bundle.target, openApiBundleExecutor],
-          ['breakingTargetName', options.breakingTargetName, breakingExecutor],
-        ]) {
-          if (projectFile)
-            assertTargetCompatible(
-              project,
-              name,
-              projectFile,
-              target,
-              option,
-              executor,
-            );
-          if (packageFile)
-            assertTargetCompatible(
-              { targets: packageTargets },
-              name,
-              packageFile,
-              target,
-              option,
-              executor,
-            );
-        }
-        return [
-          source,
-          {
-            projects: {
-              [root]: {
-                ...(!projectFile
-                  ? {
-                      name,
-                      root,
-                      projectType:
-                        manifest.nx?.projectType ?? ('library' as const),
-                    }
-                  : {}),
-                ...(!explicit || !projectFile ? { metadata: { openapi } } : {}),
-                targets: {
-                  [options.lintTargetName]: {
-                    executor: lintExecutor,
-                    cache: true,
-                    inputs,
-                    outputs: [],
-                  },
-                  [options.breakingTargetName]: {
-                    executor: breakingExecutor,
-                    dependsOn: [bundle.target],
-                    cache: false,
-                  },
-                  [bundle.target]: {
-                    executor: openApiBundleExecutor,
-                    cache: true,
-                    inputs,
-                    dependsOn: [options.lintTargetName],
-                    outputs: [
-                      `{workspaceRoot}/${escapeNxOutputPath(bundle.output)}`,
-                    ],
+        try {
+          const projectRoot =
+            root === '.'
+              ? workspaceRoot
+              : resolveWorkspacePath(workspaceRoot, root, `${source} root`);
+          resolveWorkspacePath(
+            projectRoot,
+            openapi.entry,
+            `${source} metadata.openapi.entry`,
+          );
+          resolveWorkspacePath(
+            projectRoot,
+            openapi.redoclyConfig,
+            `${source} metadata.openapi.redoclyConfig`,
+          );
+          const bundle = resolveOpenApiBundle(name, options);
+          resolveWorkspacePath(
+            workspaceRoot,
+            bundle.output,
+            `${source} bundle output`,
+          );
+          const inputs = sourceInputs(openapi.additionalInputs, source);
+          const scriptNames =
+            manifest.nx?.includedScripts ?? Object.keys(manifest.scripts ?? {});
+          const packageTargets = {
+            ...Object.fromEntries(
+              scriptNames.map((script) => [
+                script,
+                { executor: 'nx:run-script' },
+              ]),
+            ),
+            ...manifest.nx?.targets,
+          };
+          for (const [option, target, executor] of [
+            ['lintTargetName', options.lintTargetName, lintExecutor],
+            ['bundleTargetName', bundle.target, openApiBundleExecutor],
+            [
+              'breakingTargetName',
+              options.breakingTargetName,
+              breakingExecutor,
+            ],
+          ]) {
+            if (projectFile)
+              assertTargetCompatible(
+                project,
+                name,
+                projectFile,
+                target,
+                option,
+                executor,
+              );
+            if (packageFile)
+              assertTargetCompatible(
+                { targets: packageTargets },
+                name,
+                packageFile,
+                target,
+                option,
+                executor,
+              );
+          }
+          return [
+            [
+              source,
+              {
+                projects: {
+                  [root]: {
+                    ...(!projectFile
+                      ? {
+                          name,
+                          root,
+                          projectType:
+                            manifest.nx?.projectType ?? ('library' as const),
+                        }
+                      : {}),
+                    ...(!explicit || !projectFile
+                      ? { metadata: { openapi } }
+                      : {}),
+                    targets: {
+                      [options.lintTargetName]: {
+                        executor: lintExecutor,
+                        cache: true,
+                        inputs,
+                        outputs: [],
+                      },
+                      [options.breakingTargetName]: {
+                        executor: breakingExecutor,
+                        dependsOn: [bundle.target],
+                        cache: false,
+                      },
+                      [bundle.target]: {
+                        executor: openApiBundleExecutor,
+                        cache: true,
+                        inputs,
+                        dependsOn: [options.lintTargetName],
+                        outputs: [
+                          `{workspaceRoot}/${escapeNxOutputPath(bundle.output)}`,
+                        ],
+                      },
+                    },
                   },
                 },
               },
-            },
-          },
-        ];
+            ],
+          ];
+        } catch (cause) {
+          report(root, source, name, cause, !projectFile && !packageFile);
+          return [];
+        }
       },
     );
+    return [...inferred, ...problems];
   },
 ];

@@ -1,15 +1,22 @@
 {
   "executors": {
     "codegen": {
-      "implementation": "./dist/executors/codegen/codegen",
-      "hasher": "./dist/executors/codegen/hasher",
+      "implementation": "./dist/diagnostics/guard#safeCodegen",
+      "hasher": "./dist/diagnostics/guard",
       "schema": "./dist/executors/codegen/schema.json",
       "description": "Generate Go code from a bundled OpenAPI contract."
     },
     "check-generated": {
-      "implementation": "./dist/executors/check-generated/check-generated",
+      "implementation": "./dist/diagnostics/guard#safeCheckGenerated",
       "schema": "./dist/executors/check-generated/schema.json",
-      "description": "Check generated Go output against the current OpenAPI bundle."
+      "description": "Check generated Go output against the current OpenAPI bundle.",
+      "hasher": "./dist/diagnostics/guard#hash"
+    },
+    "check-graph": {
+      "implementation": "./dist/executors/check-graph/check-graph",
+      "schema": "./dist/executors/check-graph/schema.json",
+      "description": "Check the workspace for reported contract graph errors. Configure cache: false for this target.",
+      "hasher": "./dist/executors/check-graph/check-graph#hashCheckGraph"
     }
   }
 }

@@ -1,34 +1,40 @@
 {
   "executors": {
     "lint": {
-      "implementation": "./dist/executors/lint",
+      "implementation": "./dist/diagnostics/guard#safeLint",
       "schema": "./dist/executors/contract.schema.json",
-      "description": "Lint a Protobuf contract with Buf."
+      "description": "Lint a Protobuf contract with Buf.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "format": {
-      "implementation": "./dist/executors/format",
+      "implementation": "./dist/diagnostics/guard#safeFormat",
       "schema": "./dist/executors/contract.schema.json",
-      "description": "Format the Protobuf sources in place."
+      "description": "Format the Protobuf sources in place.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "format-check": {
-      "implementation": "./dist/executors/format#formatCheck",
+      "implementation": "./dist/diagnostics/guard#safeFormatCheck",
       "schema": "./dist/executors/contract.schema.json",
-      "description": "Check Protobuf source formatting."
+      "description": "Check Protobuf source formatting.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "bundle": {
-      "implementation": "./dist/executors/bundle",
+      "implementation": "./dist/diagnostics/guard#safeBundle",
       "schema": "./dist/executors/bundle.schema.json",
-      "description": "Build a Protobuf contract image."
+      "description": "Build a Protobuf contract image.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "codegen": {
-      "implementation": "./dist/executors/codegen",
+      "implementation": "./dist/diagnostics/guard#safeCodegen",
       "schema": "./dist/executors/contract.schema.json",
-      "description": "Generate source from a Protobuf contract image using local tools."
+      "description": "Generate source from a Protobuf contract image using local tools.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "breaking": {
-      "implementation": "./dist/executors/breaking",
+      "implementation": "./dist/diagnostics/guard#safeBreaking",
       "schema": "./dist/executors/breaking.schema.json",
-      "description": "Compare a Protobuf image against a trusted compatibility baseline."
+      "description": "Compare a Protobuf image against a trusted compatibility baseline.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "check-deletions": {
       "implementation": "./dist/executors/check-deletions",
@@ -36,9 +42,16 @@
       "description": "Reject disappearing Protobuf contracts and compare explicitly renamed contracts."
     },
     "check-generated": {
-      "implementation": "./dist/executors/codegen#checkGenerated",
+      "implementation": "./dist/diagnostics/guard#safeCheckGenerated",
       "schema": "./dist/executors/contract.schema.json",
-      "description": "Compare generated source in staging with the committed output."
+      "description": "Compare generated source in staging with the committed output.",
+      "hasher": "./dist/diagnostics/guard#hash"
+    },
+    "check-graph": {
+      "implementation": "./dist/executors/check-graph/check-graph",
+      "schema": "./dist/executors/check-graph/schema.json",
+      "description": "Check the workspace for reported contract graph errors. Configure cache: false for this target.",
+      "hasher": "./dist/executors/check-graph/check-graph#hashCheckGraph"
     }
   }
 }

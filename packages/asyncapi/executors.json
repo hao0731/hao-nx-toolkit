@@ -1,43 +1,51 @@
 {
   "executors": {
     "validate": {
-      "implementation": "./dist/executors/validate/validate",
+      "implementation": "./dist/diagnostics/guard#safeValidate",
       "schema": "./dist/executors/validate/schema.json",
       "description": "Validate an AsyncAPI 3.0.0 contract and its local references.",
-      "hasher": "./dist/executors/contract-hasher"
+      "hasher": "./dist/diagnostics/guard#hashContract"
     },
     "lint": {
-      "implementation": "./dist/executors/lint/lint",
+      "implementation": "./dist/diagnostics/guard#safeLint",
       "schema": "./dist/executors/lint/schema.json",
       "description": "Check an AsyncAPI contract against a local Spectral ruleset.",
-      "hasher": "./dist/executors/contract-hasher"
+      "hasher": "./dist/diagnostics/guard#hashContract"
     },
     "bundle": {
-      "implementation": "./dist/executors/bundle/bundle",
+      "implementation": "./dist/diagnostics/guard#safeBundle",
       "schema": "./dist/executors/bundle/schema.json",
       "description": "Write a validated, self-contained AsyncAPI YAML bundle.",
-      "hasher": "./dist/executors/contract-hasher"
+      "hasher": "./dist/diagnostics/guard#hashContract"
     },
     "codegen": {
-      "implementation": "./dist/executors/codegen/codegen",
-      "hasher": "./dist/executors/codegen/hasher",
+      "implementation": "./dist/diagnostics/guard#safeCodegen",
+      "hasher": "./dist/diagnostics/guard#hashCodegen",
       "schema": "./dist/executors/codegen/schema.json",
       "description": "Generate Go or Java models from an AsyncAPI bundle."
     },
     "check-generated": {
-      "implementation": "./dist/executors/check-generated/check-generated",
+      "implementation": "./dist/diagnostics/guard#safeCheckGenerated",
       "schema": "./dist/executors/codegen/schema.json",
-      "description": "Compare committed AsyncAPI output with freshly generated files."
+      "description": "Compare committed AsyncAPI output with freshly generated files.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "breaking": {
-      "implementation": "./dist/executors/breaking/breaking",
+      "implementation": "./dist/diagnostics/guard#safeBreaking",
       "schema": "./dist/executors/breaking/schema.json",
-      "description": "Compare AsyncAPI 3 contracts for supported compatibility changes."
+      "description": "Compare AsyncAPI 3 contracts for supported compatibility changes.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "check-deletions": {
       "implementation": "./dist/executors/breaking/check-deletions",
       "schema": "./dist/executors/breaking/governance.schema.json",
       "description": "Check managed AsyncAPI contracts for deletions and explicitly mapped renames."
+    },
+    "check-graph": {
+      "implementation": "./dist/executors/check-graph/check-graph",
+      "schema": "./dist/executors/check-graph/schema.json",
+      "description": "Check the workspace for reported contract graph errors. Configure cache: false for this target.",
+      "hasher": "./dist/executors/check-graph/check-graph#hashCheckGraph"
     }
   }
 }

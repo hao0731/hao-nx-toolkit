@@ -2,6 +2,8 @@ import { minimatch } from 'minimatch';
 import type { NxJsonConfiguration, PluginConfiguration } from '@nx/devkit';
 import { relativePath } from '../generators/paths';
 
+import { graphErrorPolicy } from '../diagnostics/graph';
+
 export const asyncapiPlugin = '@hao-nx-toolkit/asyncapi';
 
 const defaults = {
@@ -15,6 +17,7 @@ const defaults = {
 };
 
 export type ResolvedAsyncApiPluginOptions = typeof defaults & {
+  onGraphError: 'throw' | 'report';
   bundleDirectory: string;
   breaking?: Record<string, unknown>;
 };
@@ -29,10 +32,13 @@ export function parseAsyncApiPluginOptions(
   }
   const result: ResolvedAsyncApiPluginOptions = {
     ...defaults,
+    onGraphError: 'throw',
     bundleDirectory: 'dist/contracts/asyncapi',
   };
   for (const [key, value] of Object.entries(options)) {
-    if (
+    if (key === 'onGraphError') {
+      result.onGraphError = graphErrorPolicy(value);
+    } else if (
       key === 'breaking' &&
       value &&
       typeof value === 'object' &&

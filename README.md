@@ -29,6 +29,8 @@ without changing your application.
 | Comparison baseline | Git or trusted bundle                        | Git or trusted bundle                              | Git or trusted Buf image                              |
 | Standalone workflow | [OpenAPI examples](./examples/openapi-only/) | [AsyncAPI example](./examples/asyncapi-only/)      | [Protobuf example](./examples/protobuf-only/)         |
 
+See [Contract graph diagnostics](docs/contract-diagnostics.md) for report mode and the workspace-wide check.
+
 ## Nx version compatibility
 
 Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx `^23.2.0 || ^24.0.0`** as their peer range: stable versions `>=23.2.0 <25.0.0`. Prerelease versions are outside this range.

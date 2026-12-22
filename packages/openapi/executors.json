@@ -1,24 +1,33 @@
 {
   "executors": {
     "breaking": {
-      "implementation": "./dist/executors/breaking/breaking",
+      "implementation": "./dist/diagnostics/guard#safeBreaking",
       "schema": "./dist/executors/breaking/schema.json",
-      "description": "Check an OpenAPI bundle for breaking changes."
+      "description": "Check an OpenAPI bundle for breaking changes.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "lint": {
-      "implementation": "./dist/executors/lint/lint",
+      "implementation": "./dist/diagnostics/guard#safeLint",
       "schema": "./dist/executors/lint/schema.json",
-      "description": "Lint an OpenAPI contract with Redocly."
+      "description": "Lint an OpenAPI contract with Redocly.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "bundle": {
-      "implementation": "./dist/executors/bundle/bundle",
+      "implementation": "./dist/diagnostics/guard#safeBundle",
       "schema": "./dist/executors/bundle/schema.json",
-      "description": "Bundle an OpenAPI contract with Redocly."
+      "description": "Bundle an OpenAPI contract with Redocly.",
+      "hasher": "./dist/diagnostics/guard#hash"
     },
     "check-deletions": {
       "implementation": "./dist/executors/check-deletions/check-deletions",
       "schema": "./dist/executors/check-deletions/schema.json",
       "description": "Check the workspace for OpenAPI contracts removed since a Git baseline."
+    },
+    "check-graph": {
+      "implementation": "./dist/executors/check-graph/check-graph",
+      "schema": "./dist/executors/check-graph/schema.json",
+      "description": "Check the workspace for reported contract graph errors. Configure cache: false for this target.",
+      "hasher": "./dist/executors/check-graph/check-graph#hashCheckGraph"
     }
   }
 }
