@@ -24,21 +24,42 @@ import {
   resolveAsyncApiBundle,
 } from '../devkit/contract';
 
+function readConfiguration(workspace: string, file: string) {
+  return parseGeneratedConfiguration(
+    readJsonFile(workspacePath(workspace, 'codegen manifest', file)),
+  );
+}
+
+function discoverTemplate(
+  workspace: string,
+  config: ReturnType<typeof readConfiguration>,
+) {
+  return config.mode === 'template'
+    ? templateInputs(workspace, config.template)
+    : undefined;
+}
+
+export function discoverGenerationInputs(workspace: string, file: string) {
+  const config = readConfiguration(workspace, file);
+  return { config, template: discoverTemplate(workspace, config) };
+}
+
 export function generatedTarget(
   workspace: string,
   root: string,
   options: ResolvedAsyncApiPluginOptions,
-  file: string,
+  source: string | ReturnType<typeof discoverGenerationInputs>,
 ) {
-  const config = parseGeneratedConfiguration(
-    readJsonFile(workspacePath(workspace, 'codegen manifest', file)),
-  );
+  const config =
+    typeof source === 'string'
+      ? readConfiguration(workspace, source)
+      : source.config;
   const output = projectOutput(root, config);
   workspacePath(workspace, 'model output', output);
   const template =
-    config.mode === 'template'
-      ? templateInputs(workspace, config.template)
-      : undefined;
+    typeof source === 'string'
+      ? discoverTemplate(workspace, config)
+      : source.template;
   if (config.mode === 'template' && overlaps(output, config.template)) {
     throw new Error(
       'AsyncAPI template and generated output must use separate directories.',
@@ -50,7 +71,7 @@ export function generatedTarget(
     options,
     template ? Object.keys(template.dependencies) : [],
   );
-  return { config, output, target };
+  return { config, template, output, target };
 }
 
 export function codegenTarget(

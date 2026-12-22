@@ -3625,3 +3625,99 @@ it(
     }),
   180_000,
 );
+
+it(
+  'blocks cached and uncached peer bundles when an authored lint target hides contract inputs',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const write = (file: string, value: string | object) =>
+        writeFile(
+          join(workspace, file),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const config = JSON.parse(
+        await readFile(join(workspace, 'nx.json'), 'utf8'),
+      );
+      await write('nx.json', {
+        ...config,
+        plugins: [{ plugin: pluginName, options: { onGraphError: 'report' } }],
+      });
+      await write('fixture/project.json', {
+        name: 'fixture',
+        targets: {
+          check: { executor: pluginName + ':check-graph', cache: false },
+        },
+      });
+      for (const root of ['events', 'peer']) await mkdir(join(workspace, root));
+      const contract = (name: string) => ({
+        name,
+        metadata: { asyncapi: { entry: 'api.yaml' } },
+      });
+      const entry = [
+        'asyncapi: 3.0.0',
+        'info:',
+        '  title: Events',
+        '  version: 1.0.0',
+        '  description: Local fixture events',
+        '  contact: { name: Event Support }',
+        'channels: {}',
+      ].join('\n');
+      await write('peer/project.json', contract('peer'));
+      await write('peer/api.yaml', entry);
+      const bundle = ['run', 'peer:bundle', '--output-style=static'];
+      const check = () => nx(['run', 'fixture:check', '--output-style=static']);
+      await nx(bundle);
+      expect((await nx(bundle)).stdout).toMatch(
+        /peer:bundle +\[(?:local cache|existing outputs match the cache)/,
+      );
+      const output = 'dist/contracts/asyncapi/peer/asyncapi.yaml';
+      const original = await readFile(join(workspace, output), 'utf8');
+
+      await write('events/project.json', {
+        ...contract('events'),
+        targets: { lint: { command: 'echo authored' } },
+      });
+      await write(
+        'events/api.yaml',
+        [
+          entry,
+          'components:',
+          '  missing: { $ref: ./missing.yaml }',
+          '  peer: { $ref: ../' + output + ' }',
+        ].join('\n'),
+      );
+      const failure = check();
+      await expect(failure).rejects.toMatchObject({
+        exitCode: 1,
+        stdout: expect.stringContaining(
+          'Missing AsyncAPI document "events/missing.yaml".',
+        ),
+      });
+      await expect(failure).rejects.toMatchObject({
+        stdout: expect.stringContaining(
+          'peer:bundle bundle output "' + output + '" overlaps',
+        ),
+      });
+      for (const args of [bundle, [...bundle, '--skip-nx-cache']]) {
+        await write(output, 'preserve existing output');
+        const failure = await nx(args).catch(
+          (error: { exitCode: number; stdout: string; stderr: string }) =>
+            error,
+        );
+        expect(failure.exitCode).toBe(1);
+        expect(failure.stdout + failure.stderr).toContain(
+          'peer:bundle bundle output "' + output + '" overlaps',
+        );
+        expect(await readFile(join(workspace, output), 'utf8')).toBe(
+          'preserve existing output',
+        );
+      }
+
+      await write('events/project.json', contract('events'));
+      await write('events/api.yaml', entry);
+      await expect(check()).resolves.toMatchObject({ exitCode: 0 });
+      await expect(nx(bundle)).resolves.toMatchObject({ exitCode: 0 });
+      expect(await readFile(join(workspace, output), 'utf8')).toBe(original);
+    }),
+  180_000,
+);

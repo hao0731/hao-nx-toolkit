@@ -15,9 +15,17 @@ import { parseAsyncApiContractMetadata } from '../config/metadata';
 import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
 import { resolveAsyncApiBundle } from '../devkit/contract';
 import { discoverInputs, workspacePath } from '../config/files';
-import { diagnostic, startDiscovery } from '../diagnostics/graph';
+import {
+  diagnostic,
+  startDiscovery,
+  type ContractDiagnostic,
+} from '../diagnostics/graph';
 import { codegenManifest } from '../config/generated';
-import { driftTarget, generatedTarget } from './generated';
+import {
+  discoverGenerationInputs,
+  driftTarget,
+  generatedTarget,
+} from './generated';
 export { createDependencies } from './dependencies';
 
 interface PackageConfig {
@@ -58,6 +66,8 @@ export const createNodesV2: CreateNodesV2 = [
           : {};
         const projectName = project.name ?? manifest.nx?.name ?? manifest.name;
         let source = paths.generated ?? paths.project ?? paths.package ?? root;
+        let contractMetadata: ProjectConfiguration['metadata'];
+        let inputDiagnostics: ContractDiagnostic[] = [];
         try {
           const projectMetadata = project.metadata?.asyncapi;
           const packageMetadata = manifest.nx?.metadata?.asyncapi;
@@ -70,6 +80,14 @@ export const createNodesV2: CreateNodesV2 = [
               throw new Error(
                 root + ' must be an AsyncAPI contract or generated project.',
               );
+            const inputs =
+              options.onGraphError === 'report'
+                ? discoverGenerationInputs(
+                    context.workspaceRoot,
+                    paths.generated,
+                  )
+                : undefined;
+            if (inputs) discovered?.generated.add(root);
             const targetName = options.codegenTargetName;
             if (
               [
@@ -96,9 +114,8 @@ export const createNodesV2: CreateNodesV2 = [
               context.workspaceRoot,
               root,
               options,
-              paths.generated,
+              inputs ?? paths.generated,
             );
-            discovered?.generated.add(root);
             return [
               [
                 paths.generated,
@@ -188,6 +205,22 @@ export const createNodesV2: CreateNodesV2 = [
             manifest.nx?.name ??
             manifest.name ??
             posix.basename(root);
+          // Nx's package plugin constructs its own metadata. Pass through the
+          // AsyncAPI declarations used by executors and graph consumers.
+          const packageBreaking = manifest.nx?.metadata?.asyncapiBreaking;
+          contractMetadata = {
+            asyncapi: metadata,
+            ...(options.onGraphError === 'report' && {
+              asyncapiContract: true,
+            }),
+            ...(packageBreaking !== undefined && {
+              asyncapiBreaking: packageBreaking,
+            }),
+          };
+          inputDiagnostics = inputErrors.map(({ file, cause }) =>
+            diagnostic(cause, file, 'ASYNCAPI_GRAPH_INPUT', name),
+          );
+          discovered?.contracts.add(root);
           const { output } = resolveAsyncApiBundle(name, options);
           workspacePath(context.workspaceRoot, 'bundle output', output);
           const outputPattern = `{workspaceRoot}/${output}`;
@@ -214,10 +247,6 @@ export const createNodesV2: CreateNodesV2 = [
               ...(kind === 'bundle' ? { options: { output } } : {}),
             };
           }
-          // Nx's package plugin constructs its own metadata. Pass through the
-          // AsyncAPI declarations used by executors and graph consumers.
-          const packageBreaking = manifest.nx?.metadata?.asyncapiBreaking;
-          discovered?.contracts.add(root);
           return [
             [
               configFile,
@@ -225,24 +254,9 @@ export const createNodesV2: CreateNodesV2 = [
                 projects: {
                   [root]: {
                     metadata: {
-                      asyncapi: metadata,
-                      ...(options.onGraphError === 'report' && {
-                        asyncapiContract: true,
-                      }),
-                      ...(inputErrors.length && {
-                        contractDiagnostics: {
-                          asyncapi: inputErrors.map(({ file, cause }) =>
-                            diagnostic(
-                              cause,
-                              file,
-                              'ASYNCAPI_GRAPH_INPUT',
-                              name,
-                            ),
-                          ),
-                        },
-                      }),
-                      ...(packageBreaking !== undefined && {
-                        asyncapiBreaking: packageBreaking,
+                      ...contractMetadata,
+                      ...(inputDiagnostics.length && {
+                        contractDiagnostics: { asyncapi: inputDiagnostics },
                       }),
                     },
                     targets,
@@ -262,8 +276,10 @@ export const createNodesV2: CreateNodesV2 = [
                     ...(!paths.project &&
                       !projectName && { name: 'asyncapi-diagnostic:' + root }),
                     metadata: {
+                      ...contractMetadata,
                       contractDiagnostics: {
                         asyncapi: [
+                          ...inputDiagnostics,
                           diagnostic(
                             cause,
                             source,

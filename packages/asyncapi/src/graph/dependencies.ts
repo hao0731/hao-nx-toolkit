@@ -17,7 +17,6 @@ import {
   startDependencyDiagnostics,
 } from '../diagnostics/graph';
 import { posix } from 'node:path';
-import { templateInputs } from '../config/template';
 import {
   codegenManifest,
   overlaps,
@@ -26,6 +25,7 @@ import {
 import {
   assertDriftTarget,
   checkGeneratedTarget,
+  discoverGenerationInputs,
   generatedTarget,
 } from './generated';
 import { discoverInputs, workspacePath } from '../config/files';
@@ -66,12 +66,17 @@ export const createDependencies: CreateDependencies = (
     let file = posix.join(project.root, 'project.json');
     try {
       const governance = project.targets?.[options.checkDeletionsTargetName];
-      if (governance?.executor === asyncapiPlugin + ':check-deletions')
-        assertGovernanceTarget(
-          name,
-          options.checkDeletionsTargetName,
-          governance,
-        );
+      if (governance?.executor === asyncapiPlugin + ':check-deletions') {
+        try {
+          assertGovernanceTarget(
+            name,
+            options.checkDeletionsTargetName,
+            governance,
+          );
+        } catch (cause) {
+          recover(name, file, cause);
+        }
+      }
       const metadata = project.metadata?.asyncapi;
       if (
         metadata === undefined ||
@@ -85,9 +90,9 @@ export const createDependencies: CreateDependencies = (
       )
         continue;
 
-      const { bundleTargetName } = options;
-      const { output } = resolveAsyncApiBundle(name, options);
-      if (!report) assertContractTargetShape(name, project, options, output);
+      const bundle = report ? undefined : resolveAsyncApiBundle(name, options);
+      if (bundle)
+        assertContractTargetShape(name, project, options, bundle.output);
 
       const contract = parseAsyncApiContractMetadata(metadata, name);
       file = posix.join(project.root, contract.entry);
@@ -116,15 +121,16 @@ export const createDependencies: CreateDependencies = (
           );
         }
       };
-      if (!report) assertInputs();
-      workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
+      if (bundle) {
+        assertInputs();
+        workspacePath(workspaceRoot, 'AsyncAPI bundle output', bundle.output);
+      }
       for (const file of files) contractInputs.add(file);
-      const label = name + ':' + bundleTargetName;
-      bundleOutputs.set(label, { name, file, output });
       const references = new Set<string>();
       for (const file of files) {
         const owner = owners.get(file);
-        if (owner && owner !== name) references.add(owner);
+        if (owner && owner !== name && Object.hasOwn(projects, owner))
+          references.add(owner);
       }
       for (const target of references) {
         dependencies.push({
@@ -133,6 +139,11 @@ export const createDependencies: CreateDependencies = (
           type: DependencyType.implicit as const,
         });
       }
+      const { target: bundleTargetName, output } =
+        bundle ?? resolveAsyncApiBundle(name, options);
+      if (report)
+        workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
+      bundleOutputs.set(name + ':' + bundleTargetName, { name, file, output });
       if (report) {
         // Referenced files still participate in affected selection even if
         // another plugin replaced all inferred targets.
@@ -197,34 +208,50 @@ export const createDependencies: CreateDependencies = (
           `"${sourceFile}" must belong to "${name}" in the Nx file map. Track it in the project and remove rules that ignore it.`,
         );
       }
-      const { config, output, target } = generatedTarget(
-        workspaceRoot,
-        project.root,
-        options,
-        sourceFile,
-      );
-      const contract = projects[config.contract];
+      const effective = report
+        ? undefined
+        : generatedTarget(workspaceRoot, project.root, options, sourceFile);
+      const inputs =
+        effective ?? discoverGenerationInputs(workspaceRoot, sourceFile);
+      const { config, template } = inputs;
+      const contract = Object.hasOwn(projects, config.contract)
+        ? projects[config.contract]
+        : undefined;
       const hasBundle =
         contract?.targets?.[options.bundleTargetName]?.executor ===
         asyncapiPlugin + ':bundle';
       const knownContract =
         contract?.metadata?.asyncapi &&
         (hasBundle || contract.metadata.asyncapiContract === true);
-      if (!knownContract || (!report && !hasBundle)) {
-        throw new Error(
-          name +
-            ' must refer to an AsyncAPI contract with an inferred bundle target.',
+      const validContract = config.contract !== name && knownContract;
+      const linked = new Set<string>();
+      const addEdge = (target: string) => {
+        if (
+          target === name ||
+          !Object.hasOwn(projects, target) ||
+          linked.has(target)
+        )
+          return;
+        linked.add(target);
+        dependencies.push({
+          source: name,
+          target,
+          type: DependencyType.implicit as const,
+        });
+      };
+      if (!validContract || (!report && !hasBundle)) {
+        recover(
+          name,
+          sourceFile,
+          new Error(
+            name +
+              ' must refer to an AsyncAPI contract with an inferred bundle target.',
+          ),
         );
       }
       // The graph still needs this edge if an output or merged target is unsafe.
-      if (report) {
-        dependencies.push({
-          source: name,
-          target: config.contract,
-          type: DependencyType.implicit as const,
-        });
-      }
-      if (report && !hasBundle) {
+      if (report && validContract) addEdge(config.contract);
+      if (report && validContract && !hasBundle) {
         recover(
           name,
           sourceFile,
@@ -233,6 +260,58 @@ export const createDependencies: CreateDependencies = (
           ),
         );
       }
+      const addTemplateDependencies = () => {
+        if (config.mode !== 'template') return;
+        for (const file of template?.files ?? []) {
+          const owner = owners.get(file);
+          if (
+            owner &&
+            (report ||
+              (owner !== config.contract && owner !== config.modelProject))
+          ) {
+            addEdge(owner);
+          }
+        }
+        const model = config.modelProject;
+        if (!model) return;
+        try {
+          const modelProject = Object.hasOwn(projects, model)
+            ? projects[model]
+            : undefined;
+          if (!modelProject || model === name || model === config.contract) {
+            throw new Error(
+              name + ' must refer to a separate AsyncAPI Go models project.',
+            );
+          }
+          const modelConfig = parseGeneratedConfiguration(
+            readJsonFile(
+              workspacePath(
+                workspaceRoot,
+                'model manifest',
+                posix.join(modelProject.root, codegenManifest),
+              ),
+            ),
+          );
+          if (
+            modelConfig.mode !== 'models' ||
+            modelConfig.language !== 'go' ||
+            modelConfig.contract !== config.contract
+          ) {
+            throw new Error(
+              name +
+                ' modelProject must generate Go models from the same contract.',
+            );
+          }
+          addEdge(model);
+        } catch (cause) {
+          if (!report) throw cause;
+          recover(name, sourceFile, cause);
+        }
+      };
+      if (report) addTemplateDependencies();
+      const { output, target } =
+        effective ??
+        generatedTarget(workspaceRoot, project.root, options, inputs);
       checkGeneratedTarget(name, project, options.codegenTargetName, target);
       if (config.generatedMode === 'committed')
         assertDriftTarget(
@@ -259,59 +338,7 @@ export const createDependencies: CreateDependencies = (
         );
       }
       generated.add(output);
-      if (config.mode === 'template') {
-        const ownersOfTemplate = new Set(
-          templateInputs(workspaceRoot, config.template).files.map((file) =>
-            owners.get(file),
-          ),
-        );
-        for (const owner of ownersOfTemplate) {
-          if (
-            owner &&
-            owner !== name &&
-            owner !== config.contract &&
-            owner !== config.modelProject
-          ) {
-            dependencies.push({
-              source: name,
-              target: owner,
-              type: DependencyType.implicit as const,
-            });
-          }
-        }
-        if (config.modelProject) {
-          const modelProject = projects[config.modelProject];
-          if (!modelProject || config.modelProject === name) {
-            throw new Error(
-              name + ' must refer to a separate AsyncAPI Go models project.',
-            );
-          }
-          const modelConfig = parseGeneratedConfiguration(
-            readJsonFile(
-              workspacePath(
-                workspaceRoot,
-                'model manifest',
-                posix.join(modelProject.root, codegenManifest),
-              ),
-            ),
-          );
-          if (
-            modelConfig.mode !== 'models' ||
-            modelConfig.language !== 'go' ||
-            modelConfig.contract !== config.contract
-          ) {
-            throw new Error(
-              name +
-                ' modelProject must generate Go models from the same contract.',
-            );
-          }
-          dependencies.push({
-            source: name,
-            target: config.modelProject,
-            type: DependencyType.implicit as const,
-          });
-        }
-      }
+      if (!report) addTemplateDependencies();
       if (
         !report &&
         filesToProcess?.projectFileMap[name]?.some(

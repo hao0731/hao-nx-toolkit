@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { ContractDiagnostic } from './graph';
-import { createDependencies, createNodesV2 } from '../index';
+import { createDependencies, createMetadata, createNodesV2 } from '../index';
 
 it.each([
   ['asyncapi: 2.6.0', 'asyncapi: 3.0.0'],
@@ -275,6 +275,216 @@ it.each([
       expect(projects.models.targets.codegen).toMatchObject({
         executor: '@hao-nx-toolkit/asyncapi:codegen',
       });
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+it('protects a peer bundle despite an authored lint collision on a referencing contract', async () => {
+  const workspaceRoot = mkdtempSync(
+    join(tmpdir(), 'asyncapi-report-collision-'),
+  );
+  try {
+    const peerOutput = 'dist/contracts/asyncapi/peer/asyncapi.yaml';
+    const fixtures = {
+      events: {
+        entry: [
+          'asyncapi: 3.0.0',
+          'components:',
+          '  missing: { $ref: ./missing.yaml }',
+          '  bundle: { $ref: ../' + peerOutput + ' }',
+        ].join('\n'),
+        targets: { lint: { command: 'echo authored' } },
+      },
+      peer: { entry: 'asyncapi: 3.0.0', targets: {} },
+    };
+    for (const [root, { entry, targets }] of Object.entries(fixtures)) {
+      mkdirSync(join(workspaceRoot, root));
+      writeFileSync(join(workspaceRoot, root, 'api.yaml'), entry);
+      writeFileSync(
+        join(workspaceRoot, root, 'project.json'),
+        JSON.stringify({
+          name: root,
+          metadata: { asyncapi: { entry: 'api.yaml' } },
+          targets,
+        }),
+      );
+    }
+    const options = { onGraphError: 'report' };
+    const context = { workspaceRoot, nxJsonConfiguration: {} };
+    const nodes = Object.assign(
+      {},
+      ...(
+        await createNodesV2[1](
+          ['events/project.json', 'peer/project.json'],
+          options,
+          context,
+        )
+      ).map(([, result]) => result.projects),
+    );
+    const fileMap = { projectFileMap: {}, nonProjectFiles: [] };
+    await createDependencies(options, {
+      ...context,
+      projects: {
+        events: { ...nodes.events, root: 'events' },
+        peer: { ...nodes.peer, root: 'peer' },
+      },
+      fileMap,
+      filesToProcess: fileMap,
+      externalNodes: {},
+    });
+    const md = createMetadata(
+      { nodes: {}, dependencies: {} },
+      options,
+      context,
+    );
+    expect(nodes.events.metadata.contractDiagnostics.asyncapi).toEqual([
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_INPUT',
+        message: 'Missing AsyncAPI document "events/missing.yaml".',
+      }),
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_INPUT',
+        message: 'Missing AsyncAPI document "' + peerOutput + '".',
+      }),
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_MANIFEST',
+        message: expect.stringContaining(
+          'target "lint" already has a different executor',
+        ),
+      }),
+    ]);
+    expect(md.peer?.metadata.contractDiagnostics.asyncapi).toEqual([
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+        message: expect.stringContaining('overlaps "' + peerOutput + '"'),
+      }),
+    ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ['check-generated', 'must keep the AsyncAPI drift executor'],
+  ['codegen', 'has a conflicting target'],
+])(
+  'keeps template and model dependencies when an authored %s target conflicts',
+  async (conflictingTarget, message) => {
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), 'asyncapi-report-generated-'),
+    );
+    try {
+      const files = {
+        events: ['project.json', 'api.yaml'],
+        models: ['project.json', 'asyncapi.codegen.json'],
+        ports: ['project.json', 'asyncapi.codegen.json'],
+        templates: ['project.json', 'template.cjs', 'parameters.schema.json'],
+      };
+      for (const root of Object.keys(files))
+        mkdirSync(join(workspaceRoot, root));
+      const write = (file: string, data: object | string) =>
+        writeFileSync(
+          join(workspaceRoot, file),
+          typeof data === 'string' ? data : JSON.stringify(data),
+        );
+      write('events/project.json', {
+        name: 'events',
+        metadata: { asyncapi: { entry: 'api.yaml' } },
+      });
+      write('events/api.yaml', 'asyncapi: 3.0.0');
+      write('models/project.json', { name: 'models' });
+      write('models/asyncapi.codegen.json', {
+        contract: 'events',
+        mode: 'models',
+        language: 'go',
+        package: 'models',
+      });
+      write('ports/project.json', {
+        name: 'ports',
+        targets: { [conflictingTarget]: { command: 'echo authored' } },
+      });
+      write('ports/asyncapi.codegen.json', {
+        contract: 'events',
+        mode: 'template',
+        template: 'templates',
+        modelProject: 'models',
+        generatedMode: 'committed',
+        outputDirectory: 'generated',
+      });
+      write('templates/project.json', { name: 'templates' });
+      write('templates/template.cjs', 'module.exports = () => ({})');
+      write('templates/parameters.schema.json', {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      });
+      const options = { onGraphError: 'report' };
+      const context = { workspaceRoot, nxJsonConfiguration: {} };
+      const paths = Object.entries(files).flatMap(([root, names]) =>
+        names.map((name) => root + '/' + name),
+      );
+      const nodes = Object.assign(
+        {},
+        ...(
+          await createNodesV2[1](
+            paths.filter(
+              (path) =>
+                path.endsWith('.json') && !path.endsWith('.schema.json'),
+            ),
+            options,
+            context,
+          )
+        ).map(([, result]) => result.projects),
+      );
+      const fileMap = {
+        projectFileMap: Object.fromEntries(
+          Object.entries(files).map(([root, names]) => [
+            root,
+            names.map((name) => ({ file: root + '/' + name, hash: 'file' })),
+          ]),
+        ),
+        nonProjectFiles: [],
+      };
+      const edges = await createDependencies(options, {
+        ...context,
+        projects: {
+          events: { ...nodes.events, root: 'events' },
+          models: { ...nodes.models, root: 'models' },
+          ports: {
+            ...nodes.ports,
+            root: 'ports',
+            targets: {
+              ...nodes.ports.targets,
+              [conflictingTarget]: { executor: 'nx:run-commands' },
+            },
+          },
+          templates: { root: 'templates' },
+        },
+        fileMap,
+        filesToProcess: fileMap,
+        externalNodes: {},
+      });
+      const metadata = createMetadata(
+        { nodes: {}, dependencies: {} },
+        options,
+        context,
+      );
+      const diagnostics = [
+        ...(nodes.ports.metadata?.contractDiagnostics?.asyncapi ?? []),
+        ...(metadata.ports?.metadata.contractDiagnostics.asyncapi ?? []),
+      ];
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({ message: expect.stringContaining(message) }),
+      );
+      expect(edges.filter(({ source }) => source === 'ports')).toEqual(
+        ['events', 'templates', 'models'].map((target) => ({
+          source: 'ports',
+          target,
+          type: 'implicit',
+        })),
+      );
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
