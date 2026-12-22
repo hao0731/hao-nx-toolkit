@@ -319,8 +319,42 @@ it('checks unaffected contract errors across the workspace and passes after repa
     await put('conflict/redocly.yaml', 'extends: [recommended]');
     const bytes = 'Bytes on disk must survive a rejected cache restoration.';
     await put(artifact, bytes);
-    await expect(bundle()).rejects.toThrow(/OPENAPI_GRAPH_INPUT.*overlaps/);
-    expect(await readFile(join(workspace, artifact), 'utf8')).toBe(bytes);
+    const collisionGraph = await graph();
+    const collisionCheck = check();
+    await expect(collisionCheck).rejects.toMatchObject({ exitCode: 1 });
+    for (const [owner, peer] of [
+      ['catalog', 'conflict'],
+      ['conflict', 'catalog'],
+    ]) {
+      const file = owner + '/project.json';
+      const code = 'OPENAPI_GRAPH_BUNDLE_OUTPUT';
+      const problem = `${owner}:bundle bundle output "${artifact}" overlaps the bundle output for "${peer}:bundle"`;
+      expect(
+        collisionGraph.nodes[owner].data.metadata.contractDiagnostics.openapi,
+      ).toEqual([
+        {
+          plugin: scope + 'openapi',
+          project: owner,
+          file,
+          code,
+          message: expect.stringContaining(problem),
+        },
+      ]);
+      const diagnostic = `[${scope}openapi ${code}] ${file} (${owner}): ${problem}`;
+      await expect(collisionCheck).rejects.toThrow(diagnostic);
+      await nx(['run', `${owner}:lint`, '--skip-nx-cache']);
+      for (const cacheOptions of [[], ['--skip-nx-cache']]) {
+        const blockedBundle = nx([
+          'run',
+          `${owner}:bundle`,
+          '--output-style=static',
+          ...cacheOptions,
+        ]);
+        await expect(blockedBundle).rejects.toMatchObject({ exitCode: 1 });
+        await expect(blockedBundle).rejects.toThrow(diagnostic);
+        expect(await readFile(join(workspace, artifact), 'utf8')).toBe(bytes);
+      }
+    }
 
     await put('conflict/project.json', {
       name: 'conflict',
