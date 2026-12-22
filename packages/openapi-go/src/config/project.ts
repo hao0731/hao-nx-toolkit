@@ -251,11 +251,53 @@ function canonicalLocation(path: string): string {
   }
 }
 
+const bundleExecutor = '@hao-nx-toolkit/openapi:bundle';
+
+function peerBundleOutputs(
+  task: string,
+  root: string,
+  target: TargetConfiguration,
+): string[] {
+  const uncertain = () =>
+    new Error(
+      `Cannot establish bundle output ownership for "${task}". Declare concrete workspace-relative files in outputs.`,
+    );
+  if (!Array.isArray(target.outputs)) throw uncertain();
+
+  // Explicitly empty outputs reserve nothing. Unresolved tokens and wildcard
+  // patterns could overlap generated paths that do not yet exist.
+  return target.outputs.map((declaration) => {
+    const anchored = /^(\{workspaceRoot\}|\{projectRoot\})\/(.+)$/.exec(
+      declaration,
+    );
+    if (!anchored) throw uncertain();
+    const [, anchor, pattern] = anchored;
+    const projectRelative = anchor === '{projectRoot}';
+    const globSyntax = /[[\]{}()*?\\]/;
+    const escapedCharacter = /\[([[\]{}()*?])\]/g;
+    if (
+      (projectRelative && globSyntax.test(root)) ||
+      pattern.startsWith('!') ||
+      globSyntax.test(pattern.replace(escapedCharacter, ''))
+    ) {
+      throw uncertain();
+    }
+    const file = normalizeRelativePath(
+      pattern.replace(escapedCharacter, '$1'),
+      `${task} bundle output`,
+    );
+    return projectRelative ? posix.join(root, file) : file;
+  });
+}
+
 export function assertNoBundleOutputOverlap(
   workspaceRoot: string,
   outputDirectory: string,
   graph: ProjectGraph,
-  scaffoldFiles: readonly string[] = [],
+  {
+    scaffoldFiles = [],
+    reportForContract,
+  }: { scaffoldFiles?: readonly string[]; reportForContract?: string } = {},
 ): void {
   const locations = [
     {
@@ -275,17 +317,35 @@ export function assertNoBundleOutputOverlap(
     ).toLowerCase(),
   }));
   for (const [name, { data }] of Object.entries(graph.nodes)) {
-    if (
-      !Object.values(data.targets ?? {}).some(
-        ({ executor }) => executor === '@hao-nx-toolkit/openapi:bundle',
-      )
-    )
-      continue;
+    const targets = Object.entries(data.targets ?? {}).filter(
+      ([, { executor }]) => executor === bundleExecutor,
+    );
+    if (!targets.length) continue;
 
-    const {
-      bundle: { target, output },
-    } = resolveOpenApiContract(graph, name);
-    const task = `${name}:${target}`;
+    let bundle;
+    try {
+      ({ bundle } = resolveOpenApiContract(graph, name));
+    } catch (error) {
+      if (
+        reportForContract === undefined ||
+        name === reportForContract ||
+        !(error instanceof Error) ||
+        error.constructor !== Error
+      ) {
+        throw error;
+      }
+      for (const [target, config] of targets) {
+        const task = `${name}:${target}`;
+        for (const output of peerBundleOutputs(task, data.root, config))
+          assertDisjoint(task, output);
+      }
+      continue;
+    }
+
+    assertDisjoint(`${name}:${bundle.target}`, bundle.output);
+  }
+
+  function assertDisjoint(task: string, output: string) {
     const bundle = canonicalLocation(
       resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`),
     ).toLowerCase();

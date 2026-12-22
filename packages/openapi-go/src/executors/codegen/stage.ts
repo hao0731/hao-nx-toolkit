@@ -16,6 +16,7 @@ import {
   assertOutputOwnership,
   readGeneratedProject,
 } from '../../config/project';
+import { readOpenApiGoPluginOptions } from '../../config/plugin';
 import { resolveOapiCodegen } from '../../tools/oapi-codegen';
 import { parse } from 'yaml';
 import { goPackageName } from './go-source';
@@ -136,10 +137,17 @@ export async function withStagedGeneration<T>(
     settings.outputFile,
     'Go output file',
   );
+  const { onGraphError } = readOpenApiGoPluginOptions(
+    context.nxJsonConfiguration,
+    { allowUnregistered: true },
+  );
   assertNoBundleOutputOverlap(
     context.root,
     settings.outputDirectory,
     context.projectGraph,
+    {
+      reportForContract: onGraphError === 'report' ? contract.name : undefined,
+    },
   );
   await validateBundle(bundle, contract.name, contract.bundle.target);
   const entrySources =

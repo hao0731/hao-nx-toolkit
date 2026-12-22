@@ -58,7 +58,8 @@ export function parseOpenApiGoPluginOptions(
 }
 
 export function readOpenApiGoPluginOptions(
-  nxJson: Pick<NxJsonConfiguration, 'plugins'>,
+  nxJson: Pick<NxJsonConfiguration, 'plugins'> = {},
+  { allowUnregistered = false } = {},
 ): Required<OpenApiGoPluginOptions> {
   const registrations = nxJson.plugins?.filter(
     (registration) =>
@@ -67,6 +68,7 @@ export function readOpenApiGoPluginOptions(
         : registration.plugin) === plugin,
   );
   if (!registrations?.length) {
+    if (allowUnregistered) return parseOpenApiGoPluginOptions();
     throw new Error(
       `The ${plugin} plugin is missing from nx.json. Run its init generator.`,
     );

@@ -7,10 +7,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import {
+  assertNoBundleOutputOverlap,
   assertNoOutputSymlinks,
   assertOutputOwnership,
   readGeneratedProject,
 } from '../../config/project';
+import { readOpenApiGoPluginOptions } from '../../config/plugin';
 import { assertCacheableOutput } from './publish';
 import { resolveOapiCodegen } from '../../tools/oapi-codegen';
 import type { CodegenExecutorSchema } from './schema';
@@ -41,6 +43,21 @@ const hashCodegen: CustomHasher = async (task, context) => {
     })),
     true,
   );
+  const { onGraphError } = readOpenApiGoPluginOptions(
+    context.nxJsonConfiguration,
+    { allowUnregistered: true },
+  );
+  if (onGraphError === 'report') {
+    resolveOpenApiContract(context.projectGraph, manifest.contract);
+    assertNoBundleOutputOverlap(
+      workspaceRoot,
+      outputDirectory,
+      context.projectGraph,
+      {
+        reportForContract: manifest.contract,
+      },
+    );
+  }
   const entryFiles =
     manifest.source === 'entry'
       ? readOpenApiContractSources(

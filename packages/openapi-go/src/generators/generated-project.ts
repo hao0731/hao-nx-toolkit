@@ -202,12 +202,14 @@ export async function scaffoldGeneratedProject(
   }
 
   if (hasWorkspace) {
-    assertNoBundleOutputOverlap(tree.root, outputRoot, await loadGraph(), [
-      `${root}/project.json`,
-      manifestPath,
-      configPath,
-      ...(generatedMode === 'ephemeral' ? [ignorePath] : []),
-    ]);
+    assertNoBundleOutputOverlap(tree.root, outputRoot, await loadGraph(), {
+      scaffoldFiles: [
+        `${root}/project.json`,
+        manifestPath,
+        configPath,
+        ...(generatedMode === 'ephemeral' ? [ignorePath] : []),
+      ],
+    });
   }
 
   const ignoreContents = nextIgnore();

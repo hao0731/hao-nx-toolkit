@@ -255,6 +255,7 @@ export const createDependencies: CreateDependencies = async (
         workspaceRoot,
         settings.outputDirectory,
         graph,
+        { reportForContract: onOpenApiGoError ? target : undefined },
       );
     }
   }
