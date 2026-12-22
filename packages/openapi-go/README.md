@@ -1,6 +1,6 @@
 # OpenAPI Go for Nx
 
-Generate chi or standard-library HTTP servers, clients, and standalone Go models from a Core contract. Install the matching Toolkit release of Core and Go adapter with stable Nx `^23.2.0 || ^24.0.0`. The compatibility workflow tests Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
+Generate Chi, standard-library HTTP, or Echo v5 servers, clients, and standalone Go models from a Core contract. Install the matching Toolkit release of Core and Go adapter with stable Nx `^23.2.0 || ^24.0.0`. The compatibility workflow tests Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 
 ## Install and generate
 
@@ -37,7 +37,7 @@ pnpm nx test storefront
 | `outputDirectory` | Project-relative directory dedicated to generated output, default `generated`.                                                      |
 | `generatedMode`   | `committed` by default or `ephemeral`.                                                                                              |
 | `consumer`        | Optional Nx project whose existing `build` and `test` targets depend on generation.                                                 |
-| `framework`       | Server only. `chi` by default or `std-http`.                                                                                        |
+| `framework`       | Server only. `chi` by default. Also accepts `std-http` and `echo5`.                                                                 |
 | `strict`          | Server only. Generate the Strict Server wrapper by default. Set false for the non-strict handler API.                               |
 | `models`          | Server only. True by default. False is supported for a non-strict server with an inline contract free of references and parameters. |
 
@@ -49,6 +49,31 @@ pnpm nx g @hao-nx-toolkit/openapi-go:connect --consumer=storefront \
 ```
 
 After changing `codegenTargetName` or the native output filename, rerun `connect` for each connected Consumer target. The generator replaces prerequisites and inputs it recorded when connecting the targets. Run `doctor` to find stale connections and the commands to refresh them. If a connection predates this tracking or has manually configured entries, review the entries reported by `connect`, remove obsolete ones from the Consumer configuration, and rerun the command.
+
+## Generate an Echo v5 server
+
+With oapi-codegen v2.9.0 on PATH and an existing OpenAPI 3.0.x contract named `shipping-api`, run the following commands from the workspace root. Use a contract with an operation that references a schema to generate both the handlers and a model. The generator enables models and the strict wrapper by default. Pass `--strict=false` to generate the Echo handlers without the wrapper.
+
+```sh
+pnpm nx g @hao-nx-toolkit/openapi-go:server --contract=shipping-api --framework=echo5
+pnpm nx run shipping-api-server-go:codegen
+```
+
+The example uses Go 1.26.2. If the generated package is already inside a Go module, omit the `go mod init` line and add the dependencies to that module.
+
+```sh
+(
+  cd libs/generated/go/shipping-api-server-go
+  go mod init example.com/shipping-server
+  go get github.com/labstack/echo/v5@v5.5.0 github.com/oapi-codegen/runtime@v1.10.0
+  go build ./generated
+)
+
+git add libs/generated/go/shipping-api-server-go/generated/server.gen.go
+pnpm nx run shipping-api-server-go:check-generated
+```
+
+Commit the generated Go file together with the scaffold and the module's `go.mod` and `go.sum`.
 
 ## Nx project tags
 

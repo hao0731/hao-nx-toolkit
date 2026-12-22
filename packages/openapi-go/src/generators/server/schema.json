@@ -38,7 +38,7 @@
     },
     "framework": {
       "type": "string",
-      "enum": ["chi", "std-http"],
+      "enum": ["chi", "std-http", "echo5"],
       "default": "chi",
       "description": "HTTP server framework."
     },

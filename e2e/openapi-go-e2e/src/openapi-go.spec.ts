@@ -271,6 +271,115 @@ it(
 );
 
 it(
+  'builds a committed strict Echo v5 server with a model and checks its generated output',
+  async () => {
+    await runNx([
+      'generate',
+      `${core}:contract`,
+      '--name=echo-api',
+      '--directory=contracts/echo-api',
+      '--layout=single',
+      '--no-interactive',
+    ]);
+    write(
+      'contracts/echo-api/openapi.yaml',
+      `openapi: 3.0.3
+info:
+  title: Echo API
+  version: 1.0.0
+  license: { name: MIT, url: 'https://opensource.org/license/mit' }
+servers: [{ url: 'https://api.example.org' }]
+security: []
+paths:
+  /status:
+    get:
+      operationId: getStatus
+      summary: Get API status
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Status' }
+        '400':
+          description: Invalid request
+components:
+  schemas:
+    Status:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+`,
+    );
+    await runNx([
+      'generate',
+      `${adapter}:server`,
+      '--contract=echo-api',
+      '--framework=echo5',
+      '--no-interactive',
+    ]);
+    await runNx([
+      'run',
+      'echo-api-server-go:generate-go',
+      '--output-style=static',
+    ]);
+    const directory = 'libs/generated/go/echo-api-server-go';
+    const file = `${directory}/generated/server.gen.go`;
+    const generated = readFileSync(join(workspace, file), 'utf8');
+    expect(generated).toContain('"github.com/labstack/echo/v5"');
+    expect(generated).toContain('type Status struct');
+    expect(generated).toContain('type StrictServerInterface interface');
+
+    const module = join(workspace, directory);
+    await command('go', ['mod', 'init', 'example.com/echo-api'], 0, module);
+    await command(
+      'go',
+      [
+        'get',
+        'github.com/labstack/echo/v5@v5.5.0',
+        'github.com/oapi-codegen/runtime@v1.10.0',
+      ],
+      0,
+      module,
+    );
+    await command('go', ['build', './generated'], 0, module);
+    await git('add', '--', file);
+    await runNx(['run', 'echo-api-server-go:verify-go']);
+  },
+  timeout,
+);
+
+it(
+  'generates Echo v5 handlers without a strict wrapper when strict is disabled',
+  async () => {
+    await runNx([
+      'generate',
+      `${adapter}:server`,
+      '--contract=shipping-api',
+      '--name=shipping-echo',
+      '--framework=echo5',
+      '--strict=false',
+      '--no-interactive',
+    ]);
+    await runNx(['run', 'shipping-echo:generate-go', '--output-style=static']);
+    const generated = readFileSync(
+      join(
+        workspace,
+        'libs/generated/go/shipping-echo/generated/server.gen.go',
+      ),
+      'utf8',
+    );
+    expect(generated).toContain('"github.com/labstack/echo/v5"');
+    expect(generated).toContain('func RegisterHandlers(');
+    expect(generated).toContain('GetStatus(ctx *echo.Context');
+    expect(generated).not.toContain('StrictServerInterface');
+    expect(generated).not.toContain('NewStrictHandler');
+  },
+  timeout,
+);
+
+it(
   'detects drift without rewriting output bytes or the Git index',
   async () => {
     const generated = readFileSync(join(workspace, artifact));
