@@ -20,6 +20,7 @@ import { posix } from 'node:path';
 import {
   assertWorkingDirectoryOutsideOutput,
   codegenManifest,
+  overlaps,
 } from '../config/codegen';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import {
@@ -100,6 +101,25 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const protobufOutputs = protobufCodegenOutputs(projects);
   const links = [];
   for (const { source, sourceFile, settings } of generated) {
+    // Both writers on a shared project read its diagnostics. Report the
+    // collision independently of edge inference so the bundle stays linked.
+    if (report) {
+      for (const output of otherOutputs) {
+        if (
+          output.project === source &&
+          overlaps(settings.outputPath, output.path)
+        ) {
+          report(
+            source,
+            sourceFile,
+            'PROTOBUF_GRAPH_DEPENDENCY',
+            new Error(
+              `Protobuf output "${settings.outputPath}" overlaps output "${output.path}" from "${output.owner}". Set a separate outputDirectory in "${sourceFile}" and update the Buf template to match.`,
+            ),
+          );
+        }
+      }
+    }
     try {
       if (settings.workingDirectory !== undefined) {
         for (const { path } of otherOutputs) {

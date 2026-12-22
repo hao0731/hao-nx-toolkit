@@ -36,6 +36,7 @@ function declaredOutputs(
   for (const [name, project] of Object.entries(projects)) {
     for (const [target, config] of Object.entries(project.targets ?? {})) {
       if (!config.executor || !executors.has(config.executor)) continue;
+      const paths = new Set<string>();
       for (const output of config.outputs ?? []) {
         const match = /^\{(workspaceRoot|projectRoot)\}\/(.+)$/.exec(output);
         if (!match) continue;
@@ -55,14 +56,15 @@ function declaredOutputs(
           (base !== 'projectRoot' || escaped.replace(/^\.\//, '') !== pattern)
         )
           continue;
-        outputs.push({
-          path: relativePath(
+        paths.add(
+          relativePath(
             base === 'workspaceRoot' ? decoded : project.root + '/' + decoded,
             `${name}:${target} output`,
           ),
-          owner: `${name}:${target}`,
-          project: name,
-        });
+        );
+      }
+      for (const path of paths) {
+        outputs.push({ path, owner: `${name}:${target}`, project: name });
       }
     }
   }

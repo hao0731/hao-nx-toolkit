@@ -808,3 +808,112 @@ it.each([
   },
   120_000,
 );
+
+it('reports overlapping generation targets on one Protobuf SDK and clears the report after repair', async () => {
+  const { workspace, nx, put } = await fixture(['protobuf'], true);
+  try {
+    for (const name of ['inventory', 'sdk', 'contracts'])
+      await mkdir(join(workspace, name));
+    await put('nx.json', {
+      neverConnectToCloud: true,
+      plugins: [
+        {
+          plugin: scope + 'protobuf',
+          options: { onGraphError: 'report', codegenTargetName: 'gen-proto' },
+        },
+      ],
+    });
+    await put('inventory/project.json', {
+      name: 'inventory',
+      metadata: { protobuf: { config: 'buf.yaml' } },
+      targets: { status: { command: 'node --version' } },
+    });
+    await put('inventory/buf.yaml', 'version: v2');
+    await put('contracts/project.json', {
+      name: 'contracts',
+      targets: {
+        check: { executor: scope + 'protobuf:check-graph', cache: false },
+      },
+    });
+    const setGoOutput = (outputs: string[]) =>
+      put('sdk/project.json', {
+        name: 'sdk',
+        targets: {
+          codegen: {
+            executor: scope + 'openapi-go:codegen',
+            outputs,
+          },
+        },
+      });
+    await setGoOutput(['{projectRoot}/generated']);
+    const setProtobufOutput = async (outputDirectory: string) => {
+      await put('sdk/protobuf.codegen.json', {
+        contract: 'inventory',
+        config: 'buf.gen.yaml',
+        generatedMode: 'ephemeral',
+        outputDirectory,
+      });
+      await put(
+        'sdk/buf.gen.yaml',
+        'version: v2\nplugins: [{local: protoc-gen-go, out: ' +
+          JSON.stringify(outputDirectory) +
+          '}]',
+      );
+    };
+    const graph = async () =>
+      JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+    const check = () => nx(['run', 'contracts:check', '--output-style=static']);
+    await setProtobufOutput('proto');
+    await check();
+
+    for (const { protobuf, declarations, go } of [
+      {
+        protobuf: 'generated',
+        declarations: [
+          '{projectRoot}/generated',
+          '{workspaceRoot}/sdk/generated',
+        ],
+        go: 'sdk/generated',
+      },
+      {
+        protobuf: 'generated[v1]',
+        declarations: ['{workspaceRoot}/sdk/generated[[]v1[]]/go/**/*'],
+        go: 'sdk/generated[v1]/go',
+      },
+    ]) {
+      await setGoOutput(declarations);
+      await setProtobufOutput(protobuf);
+      const conflicted = await graph();
+      expect(
+        conflicted.nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
+      ).toEqual([
+        {
+          plugin: scope + 'protobuf',
+          project: 'sdk',
+          file: 'sdk/protobuf.codegen.json',
+          code: 'PROTOBUF_GRAPH_DEPENDENCY',
+          message: expect.stringContaining(
+            `Protobuf output "sdk/${protobuf}" overlaps output "${go}" from "sdk:codegen".`,
+          ),
+        },
+      ]);
+      expect(conflicted.dependencies.sdk).toContainEqual({
+        source: 'sdk',
+        target: 'inventory',
+        type: 'implicit',
+      });
+      await expect(check()).rejects.toThrow(
+        /PROTOBUF_GRAPH_DEPENDENCY.*sdk\/protobuf.codegen.json.*sdk:codegen.*Set a separate outputDirectory/,
+      );
+    }
+    await nx(['run', 'inventory:status', '--output-style=static']);
+
+    await setProtobufOutput('proto');
+    await check();
+    expect(
+      (await graph()).nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
+    ).toBeUndefined();
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}, 120_000);

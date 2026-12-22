@@ -92,6 +92,10 @@ track the Buf configuration, lockfile, and installed tool contents.
 For disjoint Protobuf registrations, each registration's `onGraphError` policy
 applies to its projects during discovery and dependency inference. Output
 checks still consider project roots and declared outputs across registrations.
+In report mode, Protobuf also reports overlapping output directories for
+Protobuf and OpenAPI Go or AsyncAPI generation targets on the same project.
+Set a separate `outputDirectory` in the Protobuf manifest and update the Buf
+template to match before running either generation target.
 See [contract graph diagnostics](../../docs/contract-diagnostics.md) for the
 workspace check and report format.
 
