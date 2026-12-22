@@ -4,15 +4,29 @@ import {
   type CreateDependencies,
   type ProjectConfiguration,
 } from '@nx/devkit';
-import { startDependencyDiagnostics } from '../diagnostics/graph';
-import { parseProtobufPluginOptions } from '../config/plugin';
+import {
+  diagnostic,
+  scannedRoots,
+  startDependencyDiagnostics,
+} from '../diagnostics/graph';
+import {
+  codegenProjectFiles,
+  parseProtobufPluginOptions,
+  registrations,
+  scansManifest,
+} from '../config/plugin';
+import { isDeepStrictEqual } from 'node:util';
 import { posix } from 'node:path';
 import {
   assertWorkingDirectoryOutsideOutput,
   codegenManifest,
 } from '../config/codegen';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
-import { otherCodegenOutputs, validateBundles } from './validate-bundles';
+import {
+  otherCodegenOutputs,
+  protobufCodegenOutputs,
+  validateBundles,
+} from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
 
 import { validateCodegenTarget } from './validate-generated';
@@ -23,17 +37,50 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
     parseProtobufPluginOptions(rawOptions).onGraphError === 'report'
       ? startDependencyDiagnostics(workspaceRoot, rawOptions)
       : undefined;
+  const configured = registrations(context.nxJsonConfiguration);
+  // Nx passes the entire graph to every dependency hook. When node inference
+  // has run, its actual file scopes also distinguish identical options.
+  const scanned = scannedRoots(workspaceRoot, rawOptions);
+  const owned = new Set(
+    Object.entries(projects).flatMap(([name, { root }]) => {
+      if (configured.length < 2) return [name];
+      const files = codegenProjectFiles(workspaceRoot, root);
+      const matching = configured.filter((entry) =>
+        files.some((file) => scansManifest(entry, posix.join(root, file))),
+      );
+      // Keep validating explicitly declared targets outside inference scopes.
+      if (!matching.length) return [name];
+      const inScope = scanned
+        ? scanned.has(root)
+        : matching.some((entry) =>
+            isDeepStrictEqual(
+              (typeof entry === 'string' ? undefined : entry.options) ?? {},
+              rawOptions ?? {},
+            ),
+          );
+      return inScope ? [name] : [];
+    }),
+  );
   const recover = (project: string, file: string, cause: unknown) => {
+    if (!owned.has(project)) {
+      // Peer paths still participate in collision checks. Suppress only
+      // errors that the owning registration can report or throw itself.
+      diagnostic(cause, file, 'PROTOBUF_GRAPH_DEPENDENCY', project);
+      return;
+    }
     if (!report) throw cause;
     report(project, file, 'PROTOBUF_GRAPH_DEPENDENCY', cause);
   };
-  if (report) {
-    validateReportedBundles(workspaceRoot, projects, recover);
+  if (report || configured.length > 1) {
+    validateScopedBundles(workspaceRoot, projects, owned, recover);
   } else {
     validateBundles(workspaceRoot, projects);
   }
   const generated = Object.entries(projects)
-    .filter(([, project]) => project.metadata?.protobufCodegen === true)
+    .filter(
+      ([name, project]) =>
+        owned.has(name) && project.metadata?.protobufCodegen === true,
+    )
     .flatMap(([source, project]) => {
       const sourceFile = posix.join(project.root, codegenManifest);
       try {
@@ -50,6 +97,7 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
       }
     });
   const otherOutputs = otherCodegenOutputs(projects);
+  const protobufOutputs = protobufCodegenOutputs(projects);
   const links = [];
   for (const { source, sourceFile, settings } of generated) {
     try {
@@ -62,11 +110,11 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
             false,
           );
         }
-        for (const peer of generated) {
+        for (const { path } of protobufOutputs) {
           assertWorkingDirectoryOutsideOutput(
             sourceFile,
             settings.workingDirectory,
-            peer.settings.outputPath,
+            path,
           );
         }
       }
@@ -116,19 +164,21 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
 
 // Validate each participating project against the complete set of peer roots
 // and declared outputs. Ownership checks still see peers with a reported error.
-function validateReportedBundles(
+function validateScopedBundles(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
+  owned: ReadonlySet<string>,
   recover: (project: string, file: string, cause: unknown) => void,
 ) {
   const subjects = Object.entries(projects).filter(
-    ([, project]) =>
-      project.metadata?.protobuf ||
-      project.metadata?.protobufCodegen ||
-      Object.values(project.targets ?? {}).some(
-        ({ executor }) =>
-          executor === '@hao-nx-toolkit/protobuf:check-deletions',
-      ),
+    ([name, project]) =>
+      owned.has(name) &&
+      (project.metadata?.protobuf ||
+        project.metadata?.protobufCodegen ||
+        Object.values(project.targets ?? {}).some(
+          ({ executor }) =>
+            executor === '@hao-nx-toolkit/protobuf:check-deletions',
+        )),
   );
   const images = Object.entries(projects).flatMap(([name, project]) =>
     Object.entries(project.targets ?? {}).flatMap(([target, config]) => {

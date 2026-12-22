@@ -1,4 +1,5 @@
 import type { CreateNodesV2, ProjectGraph } from '@nx/devkit';
+import { posix } from 'node:path';
 
 export const protocol = 'protobuf';
 const plugin = '@hao-nx-toolkit/' + protocol;
@@ -47,17 +48,48 @@ export function diagnostic(
   };
 }
 
-// Nx invokes these hooks in sequence on the same loaded plugin, including
-// when isolated. Every dependency pass replaces the previous diagnostics.
-const pending = new Map<string, ProjectsDiagnostics>();
-type ProjectsDiagnostics = Map<string, ContractDiagnostic[]>;
+// Nx retains each registration's options object across hooks, even in an
+// isolated worker. Use its identity so equal options cannot overwrite reports.
+const registrations = new WeakMap<object, Map<string, RegistrationState>>();
+
+type RegistrationState = {
+  roots?: ReadonlySet<string>;
+  reports?: Map<string, ContractDiagnostic[]>;
+};
+
+function registrationState(workspace: string, options: object) {
+  let workspaces = registrations.get(options);
+  if (!workspaces) registrations.set(options, (workspaces = new Map()));
+  let state = workspaces.get(workspace);
+  if (!state) workspaces.set(workspace, (state = {}));
+  return state;
+}
+
+export function recordScannedRoots(
+  workspace: string,
+  options: unknown,
+  files: readonly string[],
+) {
+  if (options && typeof options === 'object') {
+    registrationState(workspace, options).roots = new Set(
+      files.map((file) => posix.dirname(file)),
+    );
+  }
+}
+
+export function scannedRoots(workspace: string, options: unknown) {
+  if (options && typeof options === 'object')
+    return registrations.get(options)?.get(workspace)?.roots;
+  return undefined;
+}
 
 export function startDependencyDiagnostics(
   workspace: string,
   options: unknown,
 ) {
-  const reports: ProjectsDiagnostics = new Map();
-  pending.set(JSON.stringify([workspace, options]), reports);
+  const reports = new Map<string, ContractDiagnostic[]>();
+  if (options && typeof options === 'object')
+    registrationState(workspace, options).reports = reports;
   return (project: string, file: string, code: string, cause: unknown) => {
     const entries = reports.get(project) ?? [];
     entries.push(diagnostic(cause, file, code, project));
@@ -70,9 +102,12 @@ export function createMetadata(
   options: unknown,
   context: Parameters<CreateNodesV2[1]>[2],
 ) {
-  const key = JSON.stringify([context.workspaceRoot, options]);
-  const reports = pending.get(key);
-  pending.delete(key);
+  const state =
+    options && typeof options === 'object'
+      ? registrations.get(options)?.get(context.workspaceRoot)
+      : undefined;
+  const reports = state?.reports;
+  if (state) delete state.reports;
   return Object.fromEntries(
     [...(reports ?? [])].map(([project, entries]) => [
       project,

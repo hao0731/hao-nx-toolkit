@@ -16,7 +16,7 @@ import {
 } from '../config/plugin';
 import { readBufWorkspace } from '../config/workspace';
 import { safePath } from '../executors/contract';
-import { diagnostic } from '../diagnostics/graph';
+import { diagnostic, recordScannedRoots } from '../diagnostics/graph';
 import { checkProjectName } from '../generators/locations';
 
 import { codegenManifest } from '../config/codegen';
@@ -27,6 +27,7 @@ export const createNodesV2: CreateNodesV2 = [
   '**/{project.json,package.json,protobuf.codegen.json}',
   (files, rawOptions, { workspaceRoot, nxJsonConfiguration }) => {
     const options = parseProtobufPluginOptions(rawOptions);
+    recordScannedRoots(workspaceRoot, rawOptions, files);
     const roots = new Map<
       string,
       { projectFile?: string; packageFile?: string; marker?: string }

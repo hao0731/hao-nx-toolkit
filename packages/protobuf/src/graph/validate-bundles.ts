@@ -11,9 +11,10 @@ import {
 import { posix } from 'node:path';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import { safePath } from '../executors/contract';
+import { codegenExecutor } from './validate-generated';
 
 const outputExecutors = new Set([
-  '@hao-nx-toolkit/protobuf:codegen',
+  codegenExecutor,
   '@hao-nx-toolkit/asyncapi:bundle',
   '@hao-nx-toolkit/asyncapi:codegen',
   '@hao-nx-toolkit/openapi:bundle',
@@ -72,6 +73,12 @@ export function otherCodegenOutputs(
   projects: Record<string, ProjectConfiguration>,
 ) {
   return declaredOutputs(projects, directoryOutputExecutors);
+}
+
+export function protobufCodegenOutputs(
+  projects: Record<string, ProjectConfiguration>,
+) {
+  return declaredOutputs(projects, new Set([codegenExecutor]));
 }
 
 function assertNoOutputOverlap(

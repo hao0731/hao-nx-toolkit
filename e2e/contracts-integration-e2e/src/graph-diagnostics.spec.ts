@@ -634,3 +634,177 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
     await rm(workspace, { recursive: true, force: true });
   }
 }, 120_000);
+
+it.each([
+  { reverse: false, isolate: false, secondOptions: undefined },
+  { reverse: true, isolate: true, secondOptions: { onGraphError: 'throw' } },
+  { reverse: false, isolate: true, secondOptions: { onGraphError: 'report' } },
+])(
+  'handles scoped Protobuf dependencies (reverse=$reverse, isolate=$isolate, second=$secondOptions)',
+  async ({ reverse, isolate, secondOptions }) => {
+    const { workspace, nx, put } = await fixture(['protobuf'], isolate);
+    try {
+      const registrations = [
+        {
+          plugin: scope + 'protobuf',
+          include: ['inventory-sdk/**'],
+          options: { onGraphError: 'report' },
+        },
+        {
+          plugin: scope + 'protobuf',
+          exclude: ['inventory-sdk/**'],
+          options: secondOptions,
+        },
+      ];
+      await put('nx.json', {
+        neverConnectToCloud: true,
+        plugins: reverse ? registrations.reverse() : registrations,
+      });
+      for (const name of [
+        'inventory',
+        'inventory-sdk',
+        'peer-sdk',
+        'contracts',
+      ])
+        await mkdir(join(workspace, name));
+      await put('inventory/project.json', {
+        name: 'inventory',
+        metadata: { protobuf: { config: 'buf.yaml' } },
+        targets: { status: { command: 'node --version' } },
+      });
+      await put('inventory/buf.yaml', 'version: v2');
+      await put('contracts/project.json', {
+        name: 'contracts',
+        targets: {
+          check: { executor: scope + 'protobuf:check-graph', cache: false },
+        },
+      });
+      for (const name of ['inventory-sdk', 'peer-sdk']) {
+        await put(name + '/project.json', { name });
+        await put(
+          name + '/buf.gen.yaml',
+          'version: v2\nplugins: [{local: protoc-gen-go, out: generated}]',
+        );
+      }
+      const setContract = (
+        project: string,
+        contract: string,
+        workingDirectory?: string,
+      ) =>
+        put(project + '/protobuf.codegen.json', {
+          contract,
+          config: 'buf.gen.yaml',
+          generatedMode: 'ephemeral',
+          outputDirectory: 'generated',
+          workingDirectory,
+        });
+      const graph = async () =>
+        JSON.parse((await nx(['graph', '--print'])).stdout).graph;
+      const projects = async () =>
+        JSON.parse((await nx(['show', 'projects', '--json'])).stdout);
+      const check = () =>
+        nx(['run', 'contracts:check', '--output-style=static']);
+      const diagnostic = (project: string) =>
+        expect.objectContaining({
+          plugin: '@hao-nx-toolkit/protobuf',
+          project,
+          file: project + '/protobuf.codegen.json',
+          code: 'PROTOBUF_GRAPH_DEPENDENCY',
+          message: expect.stringContaining(
+            'Check target overrides and plugin registration.',
+          ),
+        });
+
+      await setContract('inventory-sdk', 'absent');
+      await setContract('peer-sdk', 'inventory');
+      expect(await projects()).toEqual(
+        expect.arrayContaining(['inventory', 'inventory-sdk', 'peer-sdk']),
+      );
+      const broken = await graph();
+      expect(
+        broken.nodes['inventory-sdk'].data.metadata.contractDiagnostics
+          .protobuf,
+      ).toEqual([diagnostic('inventory-sdk')]);
+      expect(broken.dependencies['peer-sdk']).toEqual([
+        {
+          source: 'peer-sdk',
+          target: 'inventory',
+          type:
+            secondOptions?.onGraphError === 'report' ? 'implicit' : 'static',
+        },
+      ]);
+      await expect(check()).rejects.toThrow(
+        /protobuf PROTOBUF_GRAPH_DEPENDENCY\] inventory-sdk\/protobuf.codegen.json/,
+      );
+      const affected = await nx([
+        'show',
+        'projects',
+        '--affected',
+        '--files',
+        'inventory/buf.yaml',
+        '--json',
+      ]);
+      expect(JSON.parse(affected.stdout).sort()).toEqual([
+        'inventory',
+        'peer-sdk',
+      ]);
+      await nx(['run', 'inventory:status', '--output-style=static']);
+
+      await setContract('peer-sdk', 'absent');
+      if (secondOptions?.onGraphError === 'report') {
+        const bothBroken = await graph();
+        expect(
+          bothBroken.nodes['peer-sdk'].data.metadata.contractDiagnostics
+            .protobuf,
+        ).toEqual([diagnostic('peer-sdk')]);
+        expect(
+          bothBroken.nodes['inventory-sdk'].data.metadata.contractDiagnostics
+            .protobuf,
+        ).toEqual([diagnostic('inventory-sdk')]);
+        await expect(check()).rejects.toThrow(
+          /inventory-sdk\/protobuf.codegen.json.*\n.*peer-sdk\/protobuf.codegen.json/s,
+        );
+
+        await mkdir(join(workspace, 'peer-sdk/generated.protobuf-staging'));
+        await setContract(
+          'inventory-sdk',
+          'inventory',
+          'peer-sdk/generated.protobuf-staging',
+        );
+        const collision = await graph();
+        expect(
+          collision.nodes['inventory-sdk'].data.metadata.contractDiagnostics
+            ?.protobuf,
+        ).toEqual([
+          expect.objectContaining({
+            file: 'inventory-sdk/protobuf.codegen.json',
+            code: 'PROTOBUF_GRAPH_DEPENDENCY',
+            message: expect.stringContaining(
+              'overlaps generated output or staging for "peer-sdk/generated"',
+            ),
+          }),
+        ]);
+        expect(collision.dependencies['inventory-sdk']).toEqual([]);
+      } else {
+        await expect(projects()).rejects.toThrow(
+          /peer-sdk must retain the inferred/,
+        );
+      }
+
+      await setContract('inventory-sdk', 'inventory');
+      await setContract('peer-sdk', 'inventory');
+      const repaired = await graph();
+      expect(repaired.dependencies['inventory-sdk']).toEqual([
+        { source: 'inventory-sdk', target: 'inventory', type: 'implicit' },
+      ]);
+      for (const name of ['inventory-sdk', 'peer-sdk'])
+        expect(
+          repaired.nodes[name].data.metadata.contractDiagnostics?.protobuf,
+        ).toBeUndefined();
+      await check();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);

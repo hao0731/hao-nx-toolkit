@@ -89,6 +89,12 @@ project configurations Nx passes to the plugin. Keep the inferred image
 output and bundle dependency when extending targets. The cached tasks
 track the Buf configuration, lockfile, and installed tool contents.
 
+For disjoint Protobuf registrations, each registration's `onGraphError` policy
+applies to its projects during discovery and dependency inference. Output
+checks still consider project roots and declared outputs across registrations.
+See [contract graph diagnostics](../../docs/contract-diagnostics.md) for the
+workspace check and report format.
+
 Consumers can import `resolveProtobufContract`, `createBundleDependency`,
 and `createBundleInput` from `@hao-nx-toolkit/protobuf/devkit`. Pass the
 resolved Nx project graph to discover the active bundle target and its
