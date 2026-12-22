@@ -1,5 +1,7 @@
 import type { ExecutorContext } from '@nx/devkit';
 import {
+  readOpenApiContractSources,
+  type OpenApiDocumentReference,
   resolveOpenApiContract,
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
@@ -65,6 +67,25 @@ async function validateBundle(
   }
 }
 
+function missingImportMapping(
+  stderr: string,
+  references: OpenApiDocumentReference[],
+): string | undefined {
+  // The native generator knows which traversed references actually need Go
+  // types. File-only references and pruned operations need no blanket mapping.
+  const key =
+    /unrecognized external reference '(.+)'; please provide the known import/.exec(
+      stderr,
+    )?.[1];
+  if (!key) return undefined;
+  const locations = new Set(
+    references
+      .filter(({ reference }) => reference.split('#', 1)[0] === key)
+      .map(({ source, reference }) => `${source}: reference "${reference}"`),
+  );
+  return `${[...locations].join('\n') || `Reference to "${key}"`} needs a Go import-mapping. Add the key "${key}" to the native config with its Go package path or "-" for the current package.`;
+}
+
 export interface StagedGeneration {
   stagedFile: string;
   outputFile: string;
@@ -120,6 +141,13 @@ export async function withStagedGeneration<T>(
     context.projectGraph,
   );
   await validateBundle(bundle, contract.name, contract.bundle.target);
+  const entrySources =
+    settings.manifest.source === 'entry'
+      ? readOpenApiContractSources(context.root, context.projectGraph, contract)
+      : undefined;
+  const inputFile = entrySources
+    ? resolveWorkspacePath(context.root, contract.entry, 'Contract entry')
+    : bundle;
   const relativeFile = relative(outputDirectory, outputFile);
   const tool = resolveOapiCodegen({
     ...options,
@@ -137,23 +165,33 @@ export async function withStagedGeneration<T>(
     await new Promise<void>((resolve, reject) => {
       const child = spawn(
         tool.command,
-        [...tool.args, '-config', config, bundle],
+        [...tool.args, '-config', config, inputFile],
         {
           cwd: tool.cwd,
           env: tool.env,
-          stdio: 'inherit',
+          stdio: entrySources ? ['inherit', 'inherit', 'pipe'] : 'inherit',
           windowsHide: true,
         },
       );
+      let stderr = '';
+      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+        process.stderr.write(chunk);
+        stderr = (stderr + chunk).slice(-16_384);
+      });
       child.once('error', reject);
       child.once('close', (code, signal) => {
         if (code === 0) resolve();
-        else
+        else {
+          const mappingError = entrySources
+            ? missingImportMapping(stderr, entrySources.references)
+            : undefined;
           reject(
             new Error(
-              `oapi-codegen failed for "${name}" (${signal ? `signal ${signal}` : `exit code ${code}`}).`,
+              mappingError ??
+                `oapi-codegen failed for "${name}" (${signal ? `signal ${signal}` : `exit code ${code}`}).`,
             ),
           );
+        }
       });
     });
     const produced = await lstat(stagedFile).catch(() => undefined);

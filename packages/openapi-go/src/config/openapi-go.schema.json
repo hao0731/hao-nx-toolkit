@@ -26,6 +26,11 @@
       ],
       "description": "Exclusive directory for generated Go files, relative to the generated project."
     },
+    "source": {
+      "enum": ["bundle", "entry"],
+      "default": "bundle",
+      "description": "Generate from the self-contained bundle or the original contract entry."
+    },
     "generatedMode": {
       "enum": ["committed", "ephemeral"],
       "description": "Whether to commit and check generated output or regenerate it at build time."

@@ -3,6 +3,7 @@ import {
   validateDependency,
   type CreateDependencies,
   type ProjectGraph,
+  type StaticDependency,
   type TargetConfiguration,
   type TargetDependencyConfig,
 } from '@nx/devkit';
@@ -22,7 +23,10 @@ export const createDependencies: CreateDependencies = async (
   context,
 ) => {
   const { projects, workspaceRoot, fileMap, filesToProcess } = context;
-  const dependencies = [];
+  const { onOpenApiGoError } = context as typeof context & {
+    onOpenApiGoError?: (source: string, marker: string, error: unknown) => void;
+  };
+  const dependencies: StaticDependency[] = [];
   const generated = Object.entries(projects).flatMap(([source, project]) => {
     const marker = posix.join(project.root, 'openapi-go.json');
     return existsSync(posix.join(workspaceRoot, marker))
@@ -59,7 +63,21 @@ export const createDependencies: CreateDependencies = async (
     ),
     dependencies: {},
   };
-  for (const { source, project, marker } of generated) {
+  for (const item of generated) {
+    try {
+      validateGeneratedProject(item);
+    } catch (error) {
+      if (!onOpenApiGoError) throw error;
+      onOpenApiGoError(item.source, item.marker, error);
+    }
+  }
+  return dependencies;
+
+  function validateGeneratedProject({
+    source,
+    project,
+    marker,
+  }: (typeof generated)[number]) {
     const settings = readGeneratedProject(workspaceRoot, project.root);
     for (const file of [marker, settings.config]) {
       if (fileOwners.get(file) !== source) {
@@ -179,7 +197,6 @@ export const createDependencies: CreateDependencies = async (
       dependencies.push(dependency);
     }
   }
-  return dependencies;
 };
 
 function requireBundleTarget(

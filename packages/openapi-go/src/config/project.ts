@@ -13,6 +13,7 @@ export interface GeneratedProjectManifest {
   config: string;
   outputDirectory: string;
   generatedMode: 'committed' | 'ephemeral';
+  source: 'bundle' | 'entry';
 }
 
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -211,7 +212,12 @@ export function readGeneratedProject(
       `${manifestLabel} generatedMode must be committed or ephemeral.`,
     );
   }
+  const source = raw.source === undefined ? 'bundle' : raw.source;
+  if (source !== 'bundle' && source !== 'entry') {
+    throw new Error(`${manifestLabel} source must be bundle or entry.`);
+  }
   const manifest: GeneratedProjectManifest = {
+    source,
     contract,
     generatedMode,
     config: normalizeRelativePath(raw.config, `${manifestLabel} config`),

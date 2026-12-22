@@ -1,4 +1,8 @@
 import { logger, workspaceRoot, type CustomHasher } from '@nx/devkit';
+import {
+  readOpenApiContractSources,
+  resolveOpenApiContract,
+} from '@hao-nx-toolkit/openapi/devkit';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
@@ -24,10 +28,16 @@ const hashCodegen: CustomHasher = async (task, context) => {
   const env =
     (context as typeof context & { env?: NodeJS.ProcessEnv }).env ??
     process.env;
-  const { config, outputDirectory, templateFiles } = readGeneratedProject(
-    workspaceRoot,
-    node.data.root,
-  );
+  const { config, manifest, outputDirectory, templateFiles } =
+    readGeneratedProject(workspaceRoot, node.data.root);
+  const entryFiles =
+    manifest.source === 'entry'
+      ? readOpenApiContractSources(
+          workspaceRoot,
+          context.projectGraph,
+          resolveOpenApiContract(context.projectGraph, manifest.contract),
+        ).files
+      : [];
   // This guard runs before Nx can restore the whole directory from cache.
   if (
     (task.cache ?? definition?.cache) &&
@@ -43,6 +53,7 @@ const hashCodegen: CustomHasher = async (task, context) => {
     posix.join(node.data.root, 'openapi-go.json'),
     config,
     ...templateFiles,
+    ...entryFiles,
   ]);
   const sourceHash = createHash('sha256');
   for (const path of [...sources].sort()) {

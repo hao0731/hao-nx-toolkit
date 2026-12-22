@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { posix, relative, sep } from 'node:path';
 import { parse } from 'yaml';
 import { references } from '../baseline/references';
@@ -115,7 +115,7 @@ export function checkTrackedSourcePath(
   canonicalWorkspace: string,
 ): void {
   if (
-    !statSync(path).isFile() ||
+    !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
     relative(canonicalWorkspace, realpathSync(path)).split(sep).join('/') !==
       file
   ) {
@@ -123,6 +123,36 @@ export function checkTrackedSourcePath(
       `${source}: OpenAPI input "${file}" must be a regular file addressed by its tracked path.`,
     );
   }
+}
+
+export interface OpenApiDocumentReference {
+  readonly source: string;
+  readonly reference: string;
+}
+
+export function visitContractDocuments(
+  entry: string,
+  checkFile: (file: string, source: string) => string,
+  read: (file: string, path: string) => string,
+  onReference?: (reference: OpenApiDocumentReference) => void,
+): (file: string, source?: string) => void {
+  const visited = new Set<string>();
+
+  function visit(file: string, source = file): void {
+    if (visited.has(file)) return;
+    const path = checkFile(file, source);
+    visited.add(file);
+    const document = readYaml(() => read(file, path), file);
+    for (const reference of references(document)) {
+      if (reference.startsWith('#')) continue;
+      const target = referencePath(file, reference);
+      onReference?.({ source: file, reference });
+      visit(target, `${file} reference "${reference}"`);
+    }
+  }
+
+  visit(entry);
+  return visit;
 }
 
 export function visitContractSources(
@@ -137,22 +167,14 @@ export function visitContractSources(
       existsSync(resolveWorkspacePath(workspaceRoot, file, source)),
   },
 ): void {
-  const specFiles = new Set<string>();
   const configFiles = new Set<string>();
-  checkSpec(posix.join(root, openapi.entry));
+  const checkSpec = visitContractDocuments(
+    posix.join(root, openapi.entry),
+    (file, source) =>
+      checkFile(file, source, 'entry or referenced specification'),
+    fileSystem.read,
+  );
   checkConfig(posix.join(root, openapi.redoclyConfig));
-
-  function checkSpec(file: string, source = file): void {
-    if (specFiles.has(file)) return;
-    const path = checkFile(file, source, 'entry or referenced specification');
-    specFiles.add(file);
-    const document = readYaml(() => fileSystem.read(file, path), file);
-    for (const reference of references(document)) {
-      if (!reference.startsWith('#')) {
-        checkSpec(referencePath(file, reference), file);
-      }
-    }
-  }
 
   function checkConfig(file: string, source = file): void {
     if (configFiles.has(file)) return;
