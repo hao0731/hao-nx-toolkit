@@ -32,24 +32,19 @@ export function assertDriftTarget(
   actual: TargetConfiguration | undefined,
   contract: string,
   bundle: string,
+  allowPrerequisites = false,
 ) {
-  const [dependency] = actual?.dependsOn ?? [];
+  const dependencies = actual?.dependsOn ?? [];
   if (
     actual?.executor !== plugin + ':check-generated' ||
     actual.cache !== false ||
     actual.continuous ||
     actual.outputs?.length !== 0 ||
-    actual.dependsOn?.length !== 1 ||
-    typeof dependency !== 'object' ||
-    !Array.isArray(dependency.projects) ||
-    dependency.projects.length !== 1 ||
-    dependency.projects[0] !== contract ||
-    dependency.target !== bundle ||
-    dependency.params !== 'ignore' ||
-    dependency.dependencies
+    (!allowPrerequisites && dependencies.length !== 1) ||
+    !dependsOnBundle(dependencies, contract, bundle)
   ) {
     throw new Error(
-      `${label} must retain the Protobuf drift executor, remain uncached and non-continuous, declare no outputs, and depend directly on the contract bundle only.`,
+      `${label} must retain the Protobuf drift executor, remain uncached and non-continuous, declare no outputs, and depend directly on the contract bundle${allowPrerequisites ? '' : ' only'}.`,
     );
   }
 }
@@ -139,16 +134,7 @@ export function assertCodegenTarget(
       target.inputs?.some((input) => isDeepStrictEqual(input, required)),
     ) ||
     hasInputExclusion(target.inputs) ||
-    !target.dependsOn?.some(
-      (item) =>
-        typeof item === 'object' &&
-        Array.isArray(item.projects) &&
-        item.projects.length === 1 &&
-        item.projects[0] === settings.contract &&
-        item.target === bundle &&
-        item.params === 'ignore' &&
-        !item.dependencies,
-    )
+    !dependsOnBundle(target.dependsOn ?? [], settings.contract, bundle)
   ) {
     throw new Error(
       `${label} must retain the inferred non-continuous Protobuf codegen target, output, inputs and bundle dependency. Check target overrides and plugin registration.`,
@@ -156,24 +142,42 @@ export function assertCodegenTarget(
   }
 }
 
-export function validateCodegenTarget(
+function dependsOnBundle(
+  dependencies: NonNullable<TargetConfiguration['dependsOn']>,
+  contract: string,
+  bundle: string,
+): boolean {
+  return dependencies.some(
+    (item) =>
+      typeof item === 'object' &&
+      Array.isArray(item.projects) &&
+      item.projects.length === 1 &&
+      item.projects[0] === contract &&
+      item.target === bundle &&
+      item.params === 'ignore' &&
+      !item.dependencies,
+  );
+}
+
+export function loadGraphCodegen(
   workspaceRoot: string,
-  name: string,
-  projects: Record<string, ProjectConfiguration>,
+  root: string,
   nx: NxJsonConfiguration,
 ) {
-  const project = projects[name];
-  const settings = loadCodegen(
+  return loadCodegen(
     workspaceRoot,
-    project.root,
+    root,
     undefined,
-    workspaceCodegenRuntime(
-      nx,
-      project.root,
-      codegenProjectFiles(workspaceRoot, project.root),
-    ),
+    workspaceCodegenRuntime(nx, root, codegenProjectFiles(workspaceRoot, root)),
   );
+}
 
+export function validateCodegenTarget(
+  name: string,
+  projects: Record<string, ProjectConfiguration>,
+  settings: ReturnType<typeof loadGraphCodegen>,
+) {
+  const project = projects[name];
   const target = Object.values(project.targets ?? {}).filter(
     (item) => item.executor === codegenExecutor,
   );
@@ -197,6 +201,7 @@ export function validateCodegenTarget(
       drift ? project.targets?.[drift] : undefined,
       settings.contract,
       bundle,
+      settings.runtime.type === 'docker' && settings.runtime.mode === 'build',
     );
   }
   for (const [otherName, other] of Object.entries(projects)) {
@@ -211,5 +216,4 @@ export function validateCodegenTarget(
       );
     }
   }
-  return settings;
 }

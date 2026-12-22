@@ -1,9 +1,13 @@
 import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   createBundleDependency,
   createBundleInput,
   readOpenApiPluginOptions,
+  readOpenApiContractSources,
   resolveOpenApiBundle,
   resolveOpenApiContract,
 } from './index';
@@ -176,4 +180,50 @@ describe('OpenAPI devkit', () => {
       output: 'dist/contracts/shipping-api/openapi.yaml',
     });
   });
+});
+
+it('uses a one-character contract dependency root before the workspace root in either order', () => {
+  const root = mkdtempSync(join(tmpdir(), 'openapi-source-owner-'));
+  try {
+    mkdirSync(join(root, 'api'));
+    mkdirSync(join(root, 's'));
+    writeFileSync(join(root, 'api/openapi.yaml'), '$ref: ../s/schema.yaml');
+    writeFileSync(join(root, 's/schema.yaml'), 'type: string');
+    const api = {
+      name: 'api',
+      type: 'lib' as const,
+      data: { root: 'api', implicitDependencies: ['shared'] },
+    };
+    const workspace = {
+      name: 'workspace',
+      type: 'lib' as const,
+      data: { root: '.' },
+    };
+    const shared = {
+      name: 'shared',
+      type: 'lib' as const,
+      data: { root: 's' },
+    };
+    const contract = {
+      name: 'api',
+      root: 'api',
+      entry: 'api/openapi.yaml',
+      bundle: { target: 'bundle', output: 'dist/api.yaml' },
+    };
+    for (const nodes of [
+      { workspace, shared, api },
+      { shared, workspace, api },
+    ]) {
+      expect(
+        readOpenApiContractSources(root, { nodes, dependencies: {} }, contract),
+      ).toEqual({
+        files: ['api/openapi.yaml', 's/schema.yaml'],
+        references: [
+          { source: 'api/openapi.yaml', reference: '../s/schema.yaml' },
+        ],
+      });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -47,8 +47,12 @@ export default async function serverGenerator(
   options: ServerGeneratorSchema,
 ): Promise<void> {
   const framework = options.framework ?? 'chi';
-  if (framework !== 'chi' && framework !== 'std-http') {
-    throw new Error('framework must be chi or std-http.');
+  if (
+    framework !== 'chi' &&
+    framework !== 'std-http' &&
+    framework !== 'echo5'
+  ) {
+    throw new Error('framework must be chi, std-http, or echo5.');
   }
   const strict = options.strict ?? true;
   const models = options.models ?? true;
@@ -62,7 +66,7 @@ export default async function serverGenerator(
     {
       generate: {
         models,
-        [framework === 'std-http' ? 'std-http-server' : 'chi-server']: true,
+        [`${framework}-server`]: true,
         'strict-server': strict,
       },
     },

@@ -11,7 +11,8 @@ export function assertBundleIsolation(
 ) {
   const conflict =
     [...outputs].find(
-      ([other, path]) => other !== label && overlaps(output, path),
+      ([other, path]) =>
+        (other !== label || path !== output) && overlaps(output, path),
     )?.[0] ??
     [...sources].find((path) => overlaps(output, path)) ??
     [...roots].find((root) => root !== '.' && overlaps(output, root));

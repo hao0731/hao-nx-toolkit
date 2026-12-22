@@ -1,4 +1,4 @@
-import type { ProjectConfiguration } from '@nx/devkit';
+import { readJsonFile, type ProjectConfiguration } from '@nx/devkit';
 import { overlaps } from '../config/codegen';
 import { escapeOutputPath } from '../config/nx-output';
 import { relativePath } from '../generators/locations';
@@ -11,9 +11,10 @@ import {
 import { posix } from 'node:path';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import { safePath } from '../executors/contract';
+import { codegenExecutor } from './validate-generated';
 
 const outputExecutors = new Set([
-  '@hao-nx-toolkit/protobuf:codegen',
+  codegenExecutor,
   '@hao-nx-toolkit/asyncapi:bundle',
   '@hao-nx-toolkit/asyncapi:codegen',
   '@hao-nx-toolkit/openapi:bundle',
@@ -27,14 +28,24 @@ const directoryOutputExecutors = new Set([
 
 export type ContractOutput = { path: string; owner: string; project: string };
 
-function declaredOutputs(
+type OutputOwner = Omit<ContractOutput, 'path'> & { executor: string };
+type DeclaredOutput = OutputOwner & { path: string };
+
+export function declaredOutputs(
   projects: Record<string, ProjectConfiguration>,
+  onInvalid?: (output: OutputOwner, cause: unknown) => void,
   executors = outputExecutors,
 ) {
-  const outputs: ContractOutput[] = [];
+  const outputs: DeclaredOutput[] = [];
   for (const [name, project] of Object.entries(projects)) {
     for (const [target, config] of Object.entries(project.targets ?? {})) {
       if (!config.executor || !executors.has(config.executor)) continue;
+      const owner = {
+        project: name,
+        owner: `${name}:${target}`,
+        executor: config.executor,
+      };
+      const paths = new Set<string>();
       for (const output of config.outputs ?? []) {
         const match = /^\{(workspaceRoot|projectRoot)\}\/(.+)$/.exec(output);
         if (!match) continue;
@@ -54,15 +65,25 @@ function declaredOutputs(
           (base !== 'projectRoot' || escaped.replace(/^\.\//, '') !== pattern)
         )
           continue;
-        outputs.push({
-          path: relativePath(
-            base === 'workspaceRoot' ? decoded : project.root + '/' + decoded,
-            `${name}:${target} output`,
-          ),
-          owner: `${name}:${target}`,
-          project: name,
-        });
+        const path =
+          base === 'workspaceRoot' ? decoded : project.root + '/' + decoded;
+        const label = `${owner.owner} output`;
+        try {
+          paths.add(relativePath(path, label));
+        } catch (cause) {
+          if (!onInvalid) throw cause;
+          onInvalid(owner, cause);
+          // Nx can resolve a parent segment inside the workspace. Keep that
+          // path reserved even when its owner cannot safely use the target.
+          const normalized = posix.normalize(path);
+          try {
+            paths.add(relativePath(normalized, label));
+          } catch {
+            // There is no supported workspace-relative path to reserve.
+          }
+        }
       }
+      for (const path of paths) outputs.push({ ...owner, path });
     }
   }
   return outputs;
@@ -71,7 +92,41 @@ function declaredOutputs(
 export function otherCodegenOutputs(
   projects: Record<string, ProjectConfiguration>,
 ) {
-  return declaredOutputs(projects, directoryOutputExecutors);
+  return declaredOutputs(projects, undefined, directoryOutputExecutors);
+}
+
+export function shadowedAsyncApiOutput(
+  workspaceRoot: string,
+  name: string,
+  project: ProjectConfiguration,
+): ContractOutput | undefined {
+  if (
+    project.metadata?.asyncapiCodegen !== true ||
+    Object.values(project.targets ?? {}).some(
+      ({ executor }) => executor === '@hao-nx-toolkit/asyncapi:codegen',
+    )
+  )
+    return;
+
+  const manifest = posix.join(project.root, 'asyncapi.codegen.json');
+  const config = readJsonFile<{ outputDirectory?: unknown }>(
+    safePath(workspaceRoot, manifest),
+  );
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`Repair the AsyncAPI codegen manifest "${manifest}".`);
+  }
+  const { outputDirectory = 'generated' } = config;
+  const directory = relativePath(
+    outputDirectory,
+    manifest + ' outputDirectory',
+  );
+  const path = posix.join(project.root, directory);
+  safePath(workspaceRoot, path);
+  return { path, project: name, owner: manifest };
+}
+
+export function isPeerCodegenOutput({ executor }: DeclaredOutput) {
+  return directoryOutputExecutors.has(executor);
 }
 
 function assertNoOutputOverlap(
@@ -82,7 +137,10 @@ function assertNoOutputOverlap(
 ) {
   if (path === '.') return;
   for (const output of outputs) {
-    if (output.project !== name && overlaps(path, output.path)) {
+    if (
+      output.project !== name &&
+      (output.path === '.' || overlaps(path, output.path))
+    ) {
       throw new Error(
         `${label} "${path}" overlaps output "${output.path}" from "${output.owner}".`,
       );
@@ -106,12 +164,13 @@ export function validateBundles(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
   treeOutputs: ContractOutput[] = [],
+  declared = declaredOutputs(projects),
 ) {
   const roots = Object.values(projects).map(({ root }) =>
     posix.normalize(root).replace(/\/$/, ''),
   );
   const images = new Map<string, string>();
-  const outputs = [...declaredOutputs(projects), ...treeOutputs];
+  const outputs = [...declared, ...treeOutputs];
   for (const [name, project] of Object.entries(projects)) {
     if (
       project.metadata?.protobuf?.config === 'buf.yaml' ||

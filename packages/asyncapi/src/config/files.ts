@@ -37,9 +37,13 @@ export function discoverInputs(
   workspace: string,
   root: string,
   metadata: AsyncApiContractMetadata,
+  reportIncomplete = false,
 ) {
-  return discoverContractFiles(root, metadata, (file) =>
-    readWorkspaceFile(workspace, file),
+  return discoverContractFiles(
+    root,
+    metadata,
+    (file) => readWorkspaceFile(workspace, file),
+    reportIncomplete,
   );
 }
 
@@ -47,6 +51,7 @@ export function discoverContractFiles(
   root: string,
   metadata: AsyncApiContractMetadata,
   read: (file: string) => string | null,
+  reportIncomplete = false,
 ) {
   const entry = posix.join(root, metadata.entry);
   const ruleset =
@@ -54,23 +59,44 @@ export function discoverContractFiles(
       ? undefined
       : posix.join(root, metadata.ruleset);
   const files = new Set([entry, ...(ruleset ? [ruleset] : [])]);
+  const inputErrors: Array<{ file: string; cause: unknown }> = [];
+  const collectRead = reportIncomplete
+    ? (file: string) => {
+        files.add(file);
+        return read(file);
+      }
+    : read;
   let referencesComplete = false;
   try {
-    for (const file of collectLocalDocuments(entry, read).keys())
-      files.add(file);
-    referencesComplete = true;
-  } catch {
+    const documents = collectLocalDocuments(
+      entry,
+      collectRead,
+      reportIncomplete
+        ? (cause) => inputErrors.push({ file: entry, cause })
+        : undefined,
+    );
+    for (const file of documents.keys()) files.add(file);
+    referencesComplete = inputErrors.length === 0;
+  } catch (cause) {
+    if (reportIncomplete) inputErrors.push({ file: entry, cause });
     // Validation reports the document error. An incomplete input set cannot be cached.
   }
   let rulesComplete = !ruleset;
   if (ruleset) {
     try {
-      const { documents, complete } = collectRulesets(ruleset, read);
+      const { documents, complete } = collectRulesets(
+        ruleset,
+        collectRead,
+        reportIncomplete
+          ? (cause) => inputErrors.push({ file: ruleset, cause })
+          : undefined,
+      );
       for (const file of documents.keys()) files.add(file);
       rulesComplete = complete;
-    } catch {
+    } catch (cause) {
+      if (reportIncomplete) inputErrors.push({ file: ruleset, cause });
       // The lint executor reports missing or malformed rulesets.
     }
   }
-  return { files, referencesComplete, rulesComplete, ruleset };
+  return { files, referencesComplete, rulesComplete, ruleset, inputErrors };
 }

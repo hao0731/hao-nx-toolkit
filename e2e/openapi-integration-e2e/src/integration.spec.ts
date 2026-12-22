@@ -993,6 +993,507 @@ it(
 );
 
 it(
+  'protects both writers after warming the cache for a bundle and a Go project',
+  async () => {
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxJson = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    const goTask = `${client}:generate-go`;
+    const bundleTask = 'audit-api:assemble';
+    const generatedFile = `${generated}/${client}/generated/client.gen.go`;
+    const collision = `${generated}/${client}/generated/openapi.yaml`;
+    const auditOutput = 'compiled specs/audit-api/openapi.yaml';
+    const run = (task: string) => nx('run', task, '--output-style=static');
+    try {
+      const config = JSON.parse(nxJson);
+      for (const plugin of config.plugins) {
+        if (plugin.plugin === core || plugin.plugin === adapter)
+          plugin.options.onGraphError = 'report';
+      }
+      json('nx.json', config);
+      await run(goTask);
+      await run(bundleTask);
+      expect(taskLine(await run(goTask), goTask)).toContain('cache');
+      expect(taskLine(await run(bundleTask), bundleTask)).toContain('cache');
+      const bundle = readFileSync(join(workspace, auditOutput), 'utf8');
+      write(
+        generatedFile,
+        '// Existing Go output must survive a blocked restore.\n',
+      );
+      write(collision, 'Existing bundle sentinel.\n');
+      const expected = {
+        'client.gen.go':
+          '// Existing Go output must survive a blocked restore.\n',
+        'openapi.yaml': 'Existing bundle sentinel.\n',
+      };
+      const readGenerated = () =>
+        Object.fromEntries(
+          Object.keys(outputHashes(client)).map((file) => [
+            file,
+            readFileSync(join(workspace, dirname(collision), file), 'utf8'),
+          ]),
+        );
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${collision}`] } },
+      });
+      await expect(run(bundleTask)).rejects.toThrow(
+        /overlaps.*shipping-client:generate-go/,
+      );
+      expect(readGenerated()).toEqual(expected);
+      await expect(run(goTask)).rejects.toThrow(/overlaps.*audit-api:assemble/);
+      expect(readGenerated()).toEqual(expected);
+      expect(readFileSync(join(workspace, auditOutput), 'utf8')).toBe(bundle);
+      expect(
+        taskLine(await run('shipping-api:assemble'), 'shipping-api:assemble'),
+      ).toContain('cache');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxJson);
+      rmSync(join(workspace, dirname(collision)), {
+        recursive: true,
+        force: true,
+      });
+    }
+  },
+  timeout,
+);
+
+it(
+  'protects the Go output when a malformed native config suppresses inference',
+  async () => {
+    const sdk = 'broken-sdk';
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const output = `${sdk}/generated/openapi.yaml`;
+    const sentinel = 'Existing generated output.\n';
+    const task = 'audit-api:assemble';
+    const run = (...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxConfig = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    try {
+      const config = JSON.parse(nxConfig);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      json(`${sdk}/project.json`, { name: sdk });
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${output}`] } },
+      });
+      await run();
+      expect(taskLine(await run(), task)).toContain('cache');
+      write(output, sentinel);
+      json(`${sdk}/openapi-go.json`, {
+        contract: 'shipping-api',
+        config: 'oapi-codegen.yaml',
+        generatedMode: 'ephemeral',
+        outputDirectory: 'generated',
+      });
+      write(`${sdk}/oapi-codegen.yaml`, 'package: [\n');
+      const project = JSON.parse(await nx('show', 'project', sdk, '--json'));
+      expect(project.targets?.['generate-go']).toBeUndefined();
+      expect(
+        project.metadata.contractDiagnostics['openapi-go'][0],
+      ).toMatchObject({
+        file: `${sdk}/openapi-go.json`,
+        code: 'OPENAPI_GO_GRAPH_MANIFEST',
+      });
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /overlaps.*broken-sdk.*generated/,
+        );
+        expect(readFileSync(join(workspace, output), 'utf8')).toBe(sentinel);
+      }
+      await expect(
+        nx('run', 'shipping-api:assemble', '--output-style=static'),
+      ).resolves.toContain('Successfully ran');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxConfig);
+      rmSync(join(workspace, sdk), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'reports broken sibling references beyond affected selection and blocks an uncertain bundle restore',
+  async () => {
+    const auditEntry = 'contracts/openapi/audit-api/openapi.yaml';
+    const governance = 'openapi-governance/project.json';
+    const bundle = 'compiled specs/shipping-api/openapi.yaml';
+    const originals = Object.fromEntries(
+      [auditEntry, governance, 'nx.json'].map((path) => [
+        path,
+        readFileSync(join(workspace, path), 'utf8'),
+      ]),
+    );
+    const run = (task: string) => nx('run', task, '--output-style=static');
+    try {
+      const config = JSON.parse(originals['nx.json']);
+      config.plugins.find(
+        ({ plugin }: { plugin: string }) => plugin === core,
+      ).options.onGraphError = 'report';
+      json('nx.json', config);
+      const check = JSON.parse(originals[governance]);
+      check.targets['check-graph'] = {
+        executor: `${core}:check-graph`,
+        cache: false,
+      };
+      json(governance, check);
+      await run('shipping-api:assemble');
+      expect(
+        taskLine(await run('shipping-api:assemble'), 'shipping-api:assemble'),
+      ).toContain('cache');
+      write(bundle, 'Protected previous bundle.\n');
+      json(auditEntry, {
+        allOf: [
+          { $ref: './missing-carrier.yaml' },
+          { $ref: '../../../shared/quote-request.yaml' },
+          { $ref: './missing-destination.yaml' },
+        ],
+      });
+      const { graph } = JSON.parse(await nx('graph', '--print'));
+      expect(graph.dependencies['audit-api']).toContainEqual(
+        expect.objectContaining({ target: 'shared' }),
+      );
+      const diagnostics =
+        graph.nodes['audit-api'].data.metadata.contractDiagnostics.openapi;
+      expect(diagnostics).toHaveLength(2);
+      for (const missing of [
+        'missing-carrier.yaml',
+        'missing-destination.yaml',
+      ]) {
+        expect(diagnostics).toContainEqual({
+          plugin: core,
+          project: 'audit-api',
+          file: auditEntry,
+          code: 'OPENAPI_GRAPH_INPUT',
+          message: expect.stringContaining(`reference "./${missing}"`),
+        });
+      }
+      expect(
+        await affectedProjects('apps/unrelated/project.json'),
+      ).not.toContain('audit-api');
+      await expect(run('openapi-governance:check-graph')).rejects.toThrow(
+        /(?=.*OPENAPI_GRAPH_INPUT.*missing-carrier\.yaml)(?=.*OPENAPI_GRAPH_INPUT.*missing-destination\.yaml)/s,
+      );
+      expect(
+        taskLine(
+          await run('shipping-api:verify-api'),
+          'shipping-api:verify-api',
+        ),
+      ).toContain('cache');
+      await expect(run('shipping-api:assemble')).rejects.toThrow(
+        /missing-carrier\.yaml/,
+      );
+      expect(readFileSync(join(workspace, bundle), 'utf8')).toBe(
+        'Protected previous bundle.\n',
+      );
+      write(auditEntry, originals[auditEntry]);
+      await expect(run('openapi-governance:check-graph')).resolves.toContain(
+        'Successfully ran',
+      );
+    } finally {
+      for (const [file, contents] of Object.entries(originals))
+        write(file, contents);
+      rmSync(join(workspace, bundle), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'protects the actual Go output when authored Nx outputs mask it',
+  async () => {
+    const sdk = 'override-sdk';
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const output = `${sdk}/generated/openapi.yaml`;
+    const task = 'audit-api:assemble';
+    const run = (...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxConfig = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    try {
+      const config = JSON.parse(nxConfig);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      json(`${sdk}/project.json`, { name: sdk });
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${output}`] } },
+      });
+      await run();
+      expect(taskLine(await run(), task)).toContain('cache');
+      const sentinel = 'Existing Go output.\n';
+      write(output, sentinel);
+      json(`${sdk}/project.json`, {
+        name: sdk,
+        targets: { 'generate-go': { outputs: ['{projectRoot}/other'] } },
+      });
+      json(`${sdk}/openapi-go.json`, {
+        contract: 'shipping-api',
+        config: 'oapi-codegen.yaml',
+        generatedMode: 'ephemeral',
+        outputDirectory: 'generated',
+      });
+      write(
+        `${sdk}/oapi-codegen.yaml`,
+        'package: client\noutput: generated/client.gen.go\n',
+      );
+      const project = JSON.parse(await nx('show', 'project', sdk, '--json'));
+      expect(project.targets['generate-go'].outputs).toEqual([
+        '{projectRoot}/other',
+      ]);
+      expect(project.metadata.contractDiagnostics['openapi-go']).toEqual([
+        expect.objectContaining({
+          file: `${sdk}/openapi-go.json`,
+          code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+        }),
+      ]);
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*overlaps reserved output "override-sdk\/generated".*"override-sdk\/openapi-go.json"/,
+        );
+        expect(readFileSync(join(workspace, output), 'utf8')).toBe(sentinel);
+      }
+      const effectiveOutput = `${sdk}/other/openapi.yaml`;
+      write(effectiveOutput, sentinel);
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: {
+          assemble: { outputs: [`{workspaceRoot}/${effectiveOutput}`] },
+        },
+      });
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*overlaps Nx output "override-sdk\/other".*"override-sdk:generate-go"/,
+        );
+        expect(readFileSync(join(workspace, effectiveOutput), 'utf8')).toBe(
+          sentinel,
+        );
+      }
+      await expect(
+        nx('run', 'shipping-api:assemble', '--output-style=static'),
+      ).resolves.toContain('Successfully ran');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxConfig);
+      rmSync(join(workspace, sdk), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'reports invalid peer bundle outputs without losing independent source diagnostics or healthy lint',
+  async () => {
+    const peer = 'contracts/openapi/audit-api/project.json';
+    const peerEntry = 'contracts/openapi/audit-api/openapi.yaml';
+    const governance = 'openapi-governance/project.json';
+    const output = 'compiled specs/shipping-api/openapi.yaml';
+    const originals = Object.fromEntries(
+      [peer, peerEntry, governance, 'nx.json'].map((file) => [
+        file,
+        readFileSync(join(workspace, file), 'utf8'),
+      ]),
+    );
+    const run = (task: string, ...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const bundle = 'shipping-api:assemble';
+    const checkTask = 'openapi-governance:check-graph';
+    const sentinel = 'Keep the existing shipping bundle.\n';
+    try {
+      const config = JSON.parse(originals['nx.json']);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      const check = JSON.parse(originals[governance]);
+      check.targets['check-graph'] = {
+        executor: `${core}:check-graph`,
+        cache: false,
+      };
+      json(governance, check);
+      await run(bundle);
+      expect(taskLine(await run(bundle), bundle)).toContain('cache');
+
+      for (const outputs of [
+        [],
+        ['{projectRoot}/alternate.yaml', `{workspaceRoot}/${output}`],
+      ]) {
+        json(peer, {
+          ...JSON.parse(originals[peer]),
+          targets: { assemble: { outputs } },
+        });
+        json(peerEntry, { $ref: './missing-peer.yaml' });
+        const { graph } = JSON.parse(await nx('graph', '--print'));
+        expect(graph.dependencies['audit-api']).toContainEqual(
+          expect.objectContaining({ target: 'shared' }),
+        );
+        expect(
+          graph.nodes['audit-api'].data.metadata.contractDiagnostics.openapi,
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              plugin: core,
+              project: 'audit-api',
+              file: peer,
+              code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+              message: expect.stringContaining('exactly one bundle file'),
+            }),
+            expect.objectContaining({
+              project: 'audit-api',
+              code: 'OPENAPI_GRAPH_INPUT',
+              message: expect.stringContaining('missing-peer.yaml'),
+            }),
+          ]),
+        );
+        await expect(run('shipping-api:verify-api')).resolves.toContain(
+          'Successfully ran',
+        );
+        await expect(run(checkTask)).rejects.toThrow(
+          /OPENAPI_GRAPH_BUNDLE_OUTPUT.*exactly one bundle file/,
+        );
+
+        write(peerEntry, originals[peerEntry]);
+        if (outputs.length) {
+          write(output, sentinel);
+          for (const args of [[], ['--skip-nx-cache']]) {
+            await expect(run(bundle, ...args)).rejects.toThrow(
+              /overlaps.*audit-api:assemble/,
+            );
+            expect(readFileSync(join(workspace, output), 'utf8')).toBe(
+              sentinel,
+            );
+          }
+        } else {
+          await expect(run(bundle, '--skip-nx-cache')).resolves.toContain(
+            'Successfully ran',
+          );
+        }
+      }
+
+      write(peer, originals[peer]);
+      await expect(run(checkTask)).resolves.toContain('Successfully ran');
+      const repaired = JSON.parse(
+        await nx('show', 'project', 'audit-api', '--json'),
+      );
+      expect(repaired.metadata.contractDiagnostics?.openapi).toBeUndefined();
+    } finally {
+      for (const [file, contents] of Object.entries(originals))
+        write(file, contents);
+      rmSync(join(workspace, output), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
+  'runs healthy Go generation with an invalid peer bundle whose outputs are disjoint',
+  async () => {
+    const peer = 'contracts/openapi/audit-api/project.json';
+    const governance = 'openapi-governance/project.json';
+    const output = `${generated}/${client}/generated/client.gen.go`;
+    const originals = Object.fromEntries(
+      [peer, governance, 'nx.json'].map((file) => [
+        file,
+        readFileSync(join(workspace, file), 'utf8'),
+      ]),
+    );
+    const run = (task: string, ...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const goTask = `${client}:generate-go`;
+    const checkTask = 'openapi-governance:check-graph';
+    const setPeerOutputs = (outputs: string[]) =>
+      json(peer, {
+        ...JSON.parse(originals[peer]),
+        targets: { assemble: { outputs } },
+      });
+    const assertHealthyGeneration = async () => {
+      const { graph } = JSON.parse(await nx('graph', '--print'));
+      expect(graph.dependencies[client]).toContainEqual(
+        expect.objectContaining({ target: 'shipping-api' }),
+      );
+      expect(
+        graph.nodes[client].data.metadata.contractDiagnostics?.['openapi-go'],
+      ).toBeUndefined();
+      expect(
+        graph.nodes['audit-api'].data.metadata.contractDiagnostics.openapi,
+      ).toContainEqual(
+        expect.objectContaining({
+          plugin: core,
+          project: 'audit-api',
+          file: peer,
+          code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+          message: expect.stringContaining('exactly one bundle file'),
+        }),
+      );
+      await expect(run(checkTask)).rejects.toThrow(
+        /OPENAPI_GRAPH_BUNDLE_OUTPUT.*exactly one bundle file/,
+      );
+      await expect(run(goTask, '--skip-nx-cache')).resolves.toContain(
+        'Successfully ran',
+      );
+      expect(readFileSync(join(workspace, output), 'utf8')).toMatch(
+        /^package shipping_client$/m,
+      );
+    };
+    try {
+      const config = JSON.parse(originals['nx.json']);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      const check = JSON.parse(originals[governance]);
+      check.targets['check-graph'] = {
+        executor: `${adapter}:check-graph`,
+        cache: false,
+      };
+      json(governance, check);
+
+      setPeerOutputs(['{projectRoot}/one.yaml', '{projectRoot}/two.yaml']);
+      await assertHealthyGeneration();
+      setPeerOutputs([]);
+      await assertHealthyGeneration();
+
+      await run(goTask);
+      expect(taskLine(await run(goTask), goTask)).toContain('cache');
+      const sentinel =
+        readFileSync(join(workspace, output), 'utf8') +
+        '\n// Keep the previous Go output.\n';
+      write(output, sentinel);
+      for (const claim of [
+        `{workspaceRoot}/${output}`,
+        '{workspaceRoot}/**/client.gen.go',
+      ]) {
+        setPeerOutputs(['{projectRoot}/one.yaml', claim]);
+        for (const args of [[], ['--skip-nx-cache']]) {
+          await expect(run(goTask, ...args)).rejects.toThrow(
+            /audit-api:assemble/,
+          );
+          expect(readFileSync(join(workspace, output), 'utf8')).toBe(sentinel);
+        }
+      }
+
+      write(peer, originals[peer]);
+      await expect(run(checkTask)).resolves.toContain('Successfully ran');
+      await expect(run(goTask, '--skip-nx-cache')).resolves.toContain(
+        'Successfully ran',
+      );
+    } finally {
+      for (const [file, contents] of Object.entries(originals))
+        write(file, contents);
+      rmSync(join(workspace, dirname(output)), {
+        recursive: true,
+        force: true,
+      });
+    }
+  },
+  timeout,
+);
+
+it(
   'reports removal even after the generated projects and Consumer connections are removed',
   async () => {
     const target = 'openapi-governance:check-deletions';

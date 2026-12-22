@@ -1,11 +1,18 @@
 import { logger, workspaceRoot, type CustomHasher } from '@nx/devkit';
+import {
+  readOpenApiContractSources,
+  resolveOpenApiContract,
+} from '@hao-nx-toolkit/openapi/devkit';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import {
+  assertNoBundleOutputOverlap,
   assertNoOutputSymlinks,
+  assertOutputOwnership,
   readGeneratedProject,
 } from '../../config/project';
+import { readOpenApiGoPluginOptions } from '../../config/plugin';
 import { assertCacheableOutput } from './publish';
 import { resolveOapiCodegen } from '../../tools/oapi-codegen';
 import type { CodegenExecutorSchema } from './schema';
@@ -24,10 +31,41 @@ const hashCodegen: CustomHasher = async (task, context) => {
   const env =
     (context as typeof context & { env?: NodeJS.ProcessEnv }).env ??
     process.env;
-  const { config, outputDirectory, templateFiles } = readGeneratedProject(
+  const { config, manifest, outputDirectory, templateFiles } =
+    readGeneratedProject(workspaceRoot, node.data.root);
+  assertOutputOwnership(
     workspaceRoot,
-    node.data.root,
+    project,
+    outputDirectory,
+    Object.entries(context.projectGraph.nodes).map(([name, { data }]) => ({
+      ...data,
+      name,
+    })),
+    true,
   );
+  const { onGraphError } = readOpenApiGoPluginOptions(
+    context.nxJsonConfiguration,
+    { allowUnregistered: true },
+  );
+  if (onGraphError === 'report') {
+    resolveOpenApiContract(context.projectGraph, manifest.contract);
+    assertNoBundleOutputOverlap(
+      workspaceRoot,
+      outputDirectory,
+      context.projectGraph,
+      {
+        reportForContract: manifest.contract,
+      },
+    );
+  }
+  const entryFiles =
+    manifest.source === 'entry'
+      ? readOpenApiContractSources(
+          workspaceRoot,
+          context.projectGraph,
+          resolveOpenApiContract(context.projectGraph, manifest.contract),
+        ).files
+      : [];
   // This guard runs before Nx can restore the whole directory from cache.
   if (
     (task.cache ?? definition?.cache) &&
@@ -43,6 +81,7 @@ const hashCodegen: CustomHasher = async (task, context) => {
     posix.join(node.data.root, 'openapi-go.json'),
     config,
     ...templateFiles,
+    ...entryFiles,
   ]);
   const sourceHash = createHash('sha256');
   for (const path of [...sources].sort()) {

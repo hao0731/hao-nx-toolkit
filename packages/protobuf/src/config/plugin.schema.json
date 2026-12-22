@@ -4,6 +4,11 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "onGraphError": {
+      "enum": ["throw", "report"],
+      "default": "throw",
+      "description": "Choose whether graph configuration errors stop Nx or are reported as diagnostics."
+    },
     "runtime": {
       "type": "object",
       "oneOf": [
@@ -18,9 +23,30 @@
             "type": { "const": "docker" },
             "image": { "type": "string" },
             "platform": { "enum": ["linux/amd64", "linux/arm64"] },
-            "bufPath": { "type": "string" }
+            "bufPath": { "type": "string" },
+            "mode": { "enum": ["mount", "build"], "default": "mount" },
+            "dockerfile": { "type": "string" },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "source": { "type": "string" },
+                  "target": { "type": "string" }
+                },
+                "required": ["source", "target"]
+              }
+            }
           },
-          "required": ["type", "image"]
+          "required": ["type", "image"],
+          "if": {
+            "anyOf": [{ "required": ["files"] }, { "required": ["dockerfile"] }]
+          },
+          "then": {
+            "required": ["mode"],
+            "properties": { "mode": { "const": "build" } }
+          }
         }
       ],
       "description": "Select the environment that runs Buf generate."

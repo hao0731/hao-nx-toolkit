@@ -61,6 +61,31 @@ describe('OpenAPI Go server generator', () => {
     });
   });
 
+  it('selects Chi when requested explicitly', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, { contract: 'shipping-api', framework: 'chi' });
+
+    expect(config(tree).generate).toEqual({
+      models: true,
+      'chi-server': true,
+      'strict-server': true,
+    });
+  });
+
+  it('scaffolds Echo v5 with models and a strict wrapper by default', async () => {
+    const tree = workspace();
+    await serverGenerator(tree, {
+      contract: 'shipping-api',
+      framework: 'echo5',
+    });
+
+    expect(config(tree).generate).toEqual({
+      models: true,
+      'echo5-server': true,
+      'strict-server': true,
+    });
+  });
+
   it('scaffolds std-http without a strict wrapper and normalizes project options', async () => {
     const tree = workspace();
     await serverGenerator(tree, {
@@ -170,6 +195,59 @@ describe('OpenAPI Go server generator', () => {
     expect(withParameters.listChanges()).toEqual(previous);
   });
 
+  it('rejects disabling models for a strict Echo v5 server before writing', async () => {
+    const tree = workspace();
+    const before = tree.listChanges();
+
+    await expect(
+      serverGenerator(tree, {
+        contract: 'shipping-api',
+        framework: 'echo5',
+        models: false,
+      }),
+    ).rejects.toThrow(/Strict Server.*--models=true/);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each([
+    {
+      condition: 'parameters',
+      beforeResponses:
+        '      parameters: [{ in: query, name: page, schema: { type: integer } }]\n',
+      response: "'204': { description: OK }",
+    },
+    {
+      condition: 'references',
+      beforeResponses: '',
+      response: "'204': { $ref: './responses.yaml#/NoContent' }",
+    },
+  ])(
+    'rejects disabling models for a non-strict Echo v5 server with $condition before writing',
+    async ({ beforeResponses, response }) => {
+      const tree = workspace();
+      const entry = 'contracts/shipping/openapi.yaml';
+      const spec = tree.read(entry, 'utf8') ?? '';
+      tree.write(
+        entry,
+        spec.replace(
+          "      responses:\n        '204': { description: OK }",
+          `${beforeResponses}      responses:\n        ${response}`,
+        ),
+      );
+      const before = tree.listChanges();
+
+      await expect(
+        serverGenerator(tree, {
+          contract: 'shipping-api',
+          framework: 'echo5',
+          strict: false,
+          models: false,
+        }),
+      ).rejects.toThrow(/--models=false.*--models=true/);
+      expect(tree.listChanges()).toEqual(before);
+    },
+  );
+
   it('preserves an identical scaffold and reports changes to its native configuration', async () => {
     const tree = workspace();
     const options = { contract: 'shipping-api' };
@@ -241,7 +319,7 @@ describe('OpenAPI Go server generator', () => {
         contract: 'shipping-api',
         framework: 'gin' as 'chi',
       }),
-    ).rejects.toThrow(/framework.*chi.*std-http/);
+    ).rejects.toThrow(/framework.*chi.*std-http.*echo5/);
     await expect(
       serverGenerator(tree, {
         contract: 'shipping-api',

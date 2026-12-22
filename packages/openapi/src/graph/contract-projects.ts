@@ -49,6 +49,13 @@ export function readOpenApiProjects(
   files: readonly string[],
   options: ResolvedOpenApiPluginOptions,
   readConfig: <T extends object>(file: string) => T,
+  onError?: (
+    root: string,
+    source: string,
+    name: string,
+    cause: unknown,
+    needsName: boolean,
+  ) => void,
 ) {
   const roots = new Map<string, ProjectFiles>();
   for (const file of new Set(files)) {
@@ -77,42 +84,48 @@ export function readOpenApiProjects(
             : undefined;
       const explicit = metadata !== undefined;
       if (!explicit && !entries.length) return [];
-      if (!explicit && entries.length > 1) {
-        throw new Error(
-          `Multiple OpenAPI entrypoints in "${root}": ${entries.sort().join(', ')}. Set metadata.openapi.entry in project.json to select one.`,
-        );
-      }
-
       const source = metadata?.file ?? entries[0];
       const name =
         project.name ??
         manifest.nx?.name ??
         manifest.name ??
         posix.basename(root).toLowerCase();
-      const openapi = parseOpenApiContractMetadata(
-        explicit ? metadata.value : { entry: posix.basename(entries[0]) },
-        source,
-      );
-      const other = names.get(name);
-      if (other) {
-        throw new Error(
-          `${source}: OpenAPI project name "${name}" is also used by ${other}. Choose a unique name in project.json.`,
-        );
-      }
-      names.set(name, source);
-      return [
-        {
-          root,
-          name,
+      try {
+        if (!explicit && entries.length > 1) {
+          throw new Error(
+            `Multiple OpenAPI entrypoints in "${root}": ${entries.sort().join(', ')}. Set metadata.openapi.entry in project.json to select one.`,
+          );
+        }
+
+        const openapi = parseOpenApiContractMetadata(
+          explicit ? metadata.value : { entry: posix.basename(entries[0]) },
           source,
-          openapi,
-          projectFile,
-          packageFile,
-          project,
-          manifest,
-          explicit,
-        },
-      ];
+        );
+        const other = names.get(name);
+        if (other) {
+          throw new Error(
+            `${source}: OpenAPI project name "${name}" is also used by ${other}. Choose a unique name in project.json.`,
+          );
+        }
+        names.set(name, source);
+        return [
+          {
+            root,
+            name,
+            source,
+            openapi,
+            projectFile,
+            packageFile,
+            project,
+            manifest,
+            explicit,
+          },
+        ];
+      } catch (cause) {
+        if (!onError) throw cause;
+        onError(root, source, name, cause, !projectFile && !packageFile);
+        return [];
+      }
     },
   );
 }

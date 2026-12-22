@@ -3,6 +3,7 @@ import {
   validateDependency,
   type CreateDependencies,
   type ProjectGraph,
+  type RawProjectGraphDependency,
   type TargetConfiguration,
   type TargetDependencyConfig,
 } from '@nx/devkit';
@@ -22,9 +23,28 @@ export const createDependencies: CreateDependencies = async (
   context,
 ) => {
   const { projects, workspaceRoot, fileMap, filesToProcess } = context;
-  const dependencies = [];
+  const { onOpenApiGoError } = context as typeof context & {
+    onOpenApiGoError?: (source: string, marker: string, error: unknown) => void;
+  };
+  const dependencies: RawProjectGraphDependency[] = [];
+  const scopedReport =
+    onOpenApiGoError &&
+    context.nxJsonConfiguration.plugins?.some(
+      (entry) =>
+        typeof entry !== 'string' &&
+        entry.plugin === '@hao-nx-toolkit/openapi-go' &&
+        (entry.include || entry.exclude),
+    );
   const generated = Object.entries(projects).flatMap(([source, project]) => {
     const marker = posix.join(project.root, 'openapi-go.json');
+    if (
+      scopedReport &&
+      project.metadata?.openApiGoCodegen !== true &&
+      !project.metadata?.contractDiagnostics?.['openapi-go']?.some(
+        ({ file }: { file: string }) => file === marker,
+      )
+    )
+      return [];
     return existsSync(posix.join(workspaceRoot, marker))
       ? [{ source, project, marker }]
       : [];
@@ -32,17 +52,21 @@ export const createDependencies: CreateDependencies = async (
   if (!generated.length) return [];
   const { codegenTargetName, checkGeneratedTargetName } =
     readOpenApiGoPluginOptions(context.nxJsonConfiguration);
-  const { resolveOpenApiContract, createBundleDependency, createBundleInput } =
-    getCoreDevkit();
+  const {
+    resolveOpenApiContract,
+    parseOpenApiContractMetadata,
+    createBundleDependency,
+    createBundleInput,
+  } = getCoreDevkit();
   const {
     assertNoBundleOutputOverlap,
     assertOutputOwnership,
     assertNoOutputSymlinks,
     readGeneratedProject,
   } = await getGeneratedProjectConfig();
-  const projectRoots = Object.entries(projects).map(([name, { root }]) => ({
+  const projectRoots = Object.entries(projects).map(([name, project]) => ({
+    ...project,
     name,
-    root,
   }));
 
   const fileOwners = new Map<string, string>();
@@ -59,7 +83,21 @@ export const createDependencies: CreateDependencies = async (
     ),
     dependencies: {},
   };
-  for (const { source, project, marker } of generated) {
+  for (const item of generated) {
+    try {
+      validateGeneratedProject(item);
+    } catch (error) {
+      if (!onOpenApiGoError) throw error;
+      onOpenApiGoError(item.source, item.marker, error);
+    }
+  }
+  return dependencies;
+
+  function validateGeneratedProject({
+    source,
+    project,
+    marker,
+  }: (typeof generated)[number]) {
     const settings = readGeneratedProject(workspaceRoot, project.root);
     for (const file of [marker, settings.config]) {
       if (fileOwners.get(file) !== source) {
@@ -85,6 +123,20 @@ export const createDependencies: CreateDependencies = async (
       }
     }
     const target = settings.manifest.contract;
+    const contractMetadata = Object.hasOwn(projects, target)
+      ? projects[target].metadata
+      : undefined;
+    // Core records validated participants even if the effective bundle target
+    // gets replaced. Keep that relationship independent of task wiring.
+    const knownContract =
+      onOpenApiGoError &&
+      typeof contractMetadata?.openapiContractSource === 'string';
+    if (knownContract) {
+      assertSeparateContract();
+      parseOpenApiContractMetadata(contractMetadata.openapi, target);
+      linkContract();
+    }
+
     let contract;
     try {
       contract = resolveOpenApiContract(graph, target);
@@ -94,19 +146,10 @@ export const createDependencies: CreateDependencies = async (
         { cause },
       );
     }
-    if (source === target) {
-      throw new Error(`"${marker}" must point to a separate contract project.`);
-    }
-    assertOutputOwnership(
-      workspaceRoot,
-      source,
-      settings.outputDirectory,
-      projectRoots,
-    );
-    assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
-    assertNoBundleOutputOverlap(workspaceRoot, settings.outputDirectory, graph);
-
+    assertSeparateContract();
+    if (!onOpenApiGoError) assertSafeOutput();
     const bundleDependency = createBundleDependency(contract);
+    if (onOpenApiGoError && !knownContract) linkContract();
     const codegen = requireBundleTarget(
       project.targets?.[codegenTargetName],
       codegenExecutor,
@@ -164,22 +207,58 @@ export const createDependencies: CreateDependencies = async (
       }
     }
 
-    if (
-      (filesToProcess.projectFileMap[source] ?? []).some(
-        ({ file }) => file === marker,
-      )
-    ) {
-      const dependency = {
+    if (onOpenApiGoError) assertSafeOutput();
+    else linkContract();
+
+    function assertSeparateContract() {
+      if (source === target) {
+        throw new Error(
+          `"${marker}" must point to a separate contract project.`,
+        );
+      }
+    }
+
+    function linkContract() {
+      if (
+        onOpenApiGoError ||
+        (filesToProcess.projectFileMap[source] ?? []).some(
+          ({ file }) => file === marker,
+        )
+      ) {
+        const dependency = {
+          source,
+          target,
+          type: DependencyType.static as const,
+          sourceFile: marker,
+        };
+        validateDependency(dependency, context);
+        // Report-mode validation depends on the native config and templates,
+        // which can change even if Nx reuses the unchanged marker's file data.
+        dependencies.push(
+          onOpenApiGoError
+            ? { source, target, type: DependencyType.implicit }
+            : dependency,
+        );
+      }
+    }
+
+    function assertSafeOutput() {
+      assertOutputOwnership(
+        workspaceRoot,
         source,
-        target,
-        type: DependencyType.static as const,
-        sourceFile: marker,
-      };
-      validateDependency(dependency, context);
-      dependencies.push(dependency);
+        settings.outputDirectory,
+        projectRoots,
+        !!onOpenApiGoError,
+      );
+      assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
+      assertNoBundleOutputOverlap(
+        workspaceRoot,
+        settings.outputDirectory,
+        graph,
+        { reportForContract: onOpenApiGoError ? target : undefined },
+      );
     }
   }
-  return dependencies;
 };
 
 function requireBundleTarget(

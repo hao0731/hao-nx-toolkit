@@ -1,9 +1,15 @@
 import type { CreateDependenciesContext } from '@nx/devkit';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDependencies } from '../index';
+import { createDependencies, createMetadata } from '../index';
 
 let context: CreateDependenciesContext;
 
@@ -42,6 +48,230 @@ function write(project: string | undefined, file: string, text: string): void {
     (context.fileMap.projectFileMap[project] ??= []).push({ file, hash: text });
   }
 }
+
+function addSuppressedCodegen(
+  protocol: string,
+  manifest: string,
+  code: string,
+  manifestContents: string,
+  bundleOutput: string,
+) {
+  const root = 'generated-client';
+  const file = `${root}/${manifest}`;
+  write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+  write(root, file, manifestContents);
+  context.projects[root] = {
+    root,
+    metadata: {
+      contractDiagnostics: {
+        [protocol]: [
+          {
+            plugin: `@hao-nx-toolkit/${protocol}`,
+            file,
+            code,
+            message: 'Fix the invalid generation inputs.',
+          },
+        ],
+      },
+    },
+  };
+  const bundle = {
+    executor: '@hao-nx-toolkit/openapi:bundle',
+    outputs: [`{workspaceRoot}/${bundleOutput}`],
+  };
+  context.projects.shipping.targets = { bundle };
+  return bundle;
+}
+
+describe('Bundle output reservations', () => {
+  it.each([undefined, 'throw', 'report'] as const)(
+    'protects the declared Go output with Core policy %s when Nx outputs differ',
+    async (policy) => {
+      const options = policy ? { onGraphError: policy } : undefined;
+      context.nxJsonConfiguration.plugins = [
+        { plugin: '@hao-nx-toolkit/openapi', options },
+        {
+          plugin: '@hao-nx-toolkit/openapi-go',
+          options: { onGraphError: 'report' },
+        },
+      ];
+      write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+      write(
+        'client',
+        'client/openapi-go.json',
+        JSON.stringify({
+          contract: 'shipping',
+          config: 'oapi-codegen.yaml',
+          generatedMode: 'ephemeral',
+          outputDirectory: 'generated',
+        }),
+      );
+      context.projects.client = {
+        root: 'client',
+        targets: {
+          codegen: {
+            executor: '@hao-nx-toolkit/openapi-go:codegen',
+            outputs: ['{projectRoot}/other'],
+          },
+        },
+      };
+      context.projects.shipping.targets = {
+        lint: { executor: '@hao-nx-toolkit/openapi:lint' },
+        breaking: {
+          executor: '@hao-nx-toolkit/openapi:breaking',
+          dependsOn: ['bundle'],
+        },
+        bundle: {
+          executor: '@hao-nx-toolkit/openapi:bundle',
+          dependsOn: ['lint'],
+          outputs: ['{workspaceRoot}/client/generated/openapi.yaml'],
+        },
+      };
+      const graph = { nodes: {}, dependencies: {} };
+      const conflict = 'overlaps reserved output "client/generated"';
+      if (policy !== 'report') {
+        await expect(async () =>
+          createDependencies(options, context),
+        ).rejects.toThrow(conflict);
+        return;
+      }
+      await createDependencies(options, context);
+      expect(createMetadata(graph, options, context)).toMatchObject({
+        shipping: {
+          metadata: {
+            contractDiagnostics: {
+              openapi: [
+                {
+                  code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+                  message: expect.stringContaining(conflict),
+                },
+              ],
+            },
+          },
+        },
+      });
+    },
+  );
+
+  it('protects the default AsyncAPI output when its template cannot be loaded', async () => {
+    const bundle = addSuppressedCodegen(
+      'asyncapi',
+      'asyncapi.codegen.json',
+      'ASYNCAPI_GRAPH_MANIFEST',
+      '{"contract":"events","mode":"template","template":"missing-template"}',
+      'generated-client/generated/openapi.yaml',
+    );
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow(/overlaps reserved output "generated-client\/generated"/);
+
+    bundle.outputs = ['{workspaceRoot}/generated-client/bundle/openapi.yaml'];
+    expect(await createDependencies(undefined, context)).toEqual([]);
+  });
+
+  it('protects a participating AsyncAPI output when Nx replaces its codegen target', async () => {
+    const options = { onGraphError: 'report' };
+    context.nxJsonConfiguration.plugins = [
+      { plugin: '@hao-nx-toolkit/asyncapi', options },
+    ];
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    write(
+      'client',
+      'client/asyncapi.codegen.json',
+      '{"contract":"events","mode":"models","language":"go","package":"events"}',
+    );
+    context.projects.client = {
+      root: 'client',
+      metadata: { asyncapiCodegen: true },
+      targets: {
+        codegen: {
+          executor: 'nx:run-commands',
+          outputs: ['{projectRoot}/other'],
+        },
+      },
+    };
+    const bundle = {
+      executor: '@hao-nx-toolkit/openapi:bundle',
+      outputs: ['{workspaceRoot}/client/generated/openapi.yaml'],
+    };
+    context.projects.shipping.targets = { bundle };
+    const graph = { nodes: {}, dependencies: {} };
+    await createDependencies(options, context);
+    expect(createMetadata(graph, options, context)).toMatchObject({
+      shipping: {
+        metadata: {
+          contractDiagnostics: {
+            openapi: [
+              {
+                code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+                message: expect.stringContaining(
+                  'overlaps reserved output "client/generated"',
+                ),
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    // An existing but excluded manifest does not acquire output ownership.
+    delete context.projects.client.metadata;
+    await createDependencies(options, context);
+    expect(createMetadata(graph, options, context)).toEqual({});
+  });
+
+  it('detects an alias of the Protobuf output when its Buf template cannot load', async () => {
+    addSuppressedCodegen(
+      'protobuf',
+      'protobuf.codegen.json',
+      'PROTOBUF_GRAPH_MANIFEST',
+      '{"contract":"inventory","config":"buf.gen.yaml","outputDirectory":"compiled/go"}',
+      'alias/openapi.yaml',
+    );
+    const directory = join(
+      context.workspaceRoot,
+      'generated-client',
+      'compiled',
+      'go',
+    );
+    mkdirSync(directory, { recursive: true });
+    symlinkSync(directory, join(context.workspaceRoot, 'alias'), 'junction');
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow(
+      'overlaps reserved output "generated-client/compiled/go"',
+    );
+  });
+
+  it('reserves the generated project when AsyncAPI explicitly declares a null output', async () => {
+    addSuppressedCodegen(
+      'asyncapi',
+      'asyncapi.codegen.json',
+      'ASYNCAPI_GRAPH_MANIFEST',
+      '{"contract":"events","mode":"models","language":"go","package":"events","outputDirectory":null}',
+      'generated-client/previous-output/openapi.yaml',
+    );
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow('overlaps reserved output "generated-client"');
+  });
+
+  it('reserves the generated project when a malformed manifest cannot identify its output', async () => {
+    addSuppressedCodegen(
+      'asyncapi',
+      'asyncapi.codegen.json',
+      'ASYNCAPI_GRAPH_MANIFEST',
+      '[]',
+      'generated-client/previous-output/openapi.yaml',
+    );
+
+    await expect(async () =>
+      createDependencies(undefined, context),
+    ).rejects.toThrow('overlaps reserved output "generated-client"');
+  });
+});
 
 describe('Contract source ownership', () => {
   it('rejects a bundle output that would overwrite a referenced contract fragment', async () => {

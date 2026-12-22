@@ -89,6 +89,16 @@ project configurations Nx passes to the plugin. Keep the inferred image
 output and bundle dependency when extending targets. The cached tasks
 track the Buf configuration, lockfile, and installed tool contents.
 
+For disjoint Protobuf registrations, each registration's `onGraphError` policy
+applies to its projects during discovery and dependency inference. Output
+checks still consider project roots and declared outputs across registrations.
+In report mode, Protobuf also reports overlapping output directories for
+Protobuf and OpenAPI Go or AsyncAPI generation targets on the same project.
+Set a separate `outputDirectory` in the Protobuf manifest and update the Buf
+template to match before running either generation target.
+See [contract graph diagnostics](../../docs/contract-diagnostics.md) for the
+workspace check and report format.
+
 Consumers can import `resolveProtobufContract`, `createBundleDependency`,
 and `createBundleInput` from `@hao-nx-toolkit/protobuf/devkit`. Pass the
 resolved Nx project graph to discover the active bundle target and its
@@ -219,7 +229,9 @@ contract image, and select a separate output base with `--output`.
 
 See [Node code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-node.md) for a Windows and POSIX example.
 See [Docker code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-runtime.md) for the container
-workflow.
+workflow. Docker uses local bind mounts by default. Set `runtime.mode` to
+`build` to use Buildx with a remote builder and a client-side exporter.
+Generation and drift checks run uncached in this mode.
 
 ## Connect a consumer build
 

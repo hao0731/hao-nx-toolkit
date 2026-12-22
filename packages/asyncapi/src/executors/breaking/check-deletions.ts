@@ -1,19 +1,37 @@
-import type { PromiseExecutor } from '@nx/devkit';
+import type { CustomHasher, PromiseExecutor } from '@nx/devkit';
 import { createHash } from 'node:crypto';
 import { buildComparisonBundle } from '../../baseline/bundle';
 import { compareBundles } from '../../baseline/compare';
 import { checkHistory } from '../../baseline/policy';
+import { assertGovernanceTarget } from '../../config/contract-targets';
 import { readWorkspaceFile } from '../../config/files';
 import { resolveAsyncApiTool } from '../../tools/resolve';
 import { emitReport, finishReport, recordFailure, startReport } from './report';
 import { resolveBreakingOptions, type BreakingOptions } from './options';
 import { asyncApiBreakingDefaults } from './settings';
 
+export const hashCheckDeletions: CustomHasher = (task, context) => {
+  const { project, target } = task.target;
+  const definition =
+    context.projectGraph.nodes[project]?.data.targets?.[target];
+  assertGovernanceTarget(project, target, {
+    cache: task.cache || definition?.cache,
+    continuous: task.continuous || definition?.continuous,
+  });
+  const { env } = context as typeof context & { env?: NodeJS.ProcessEnv };
+  return context.hasher.hashTask(task, context.taskGraph, env ?? process.env);
+};
+
 const checkDeletions: PromiseExecutor<BreakingOptions> = async (
   command,
   context,
 ) => {
   const project = context.projectName ?? 'asyncapi-governance';
+  const target = context.targetName ?? 'check-deletions';
+  const definition =
+    context.target ??
+    context.projectGraph?.nodes[project]?.data.targets?.[target];
+  if (definition) assertGovernanceTarget(project, target, definition);
   const report = startReport(project);
   let options = command;
   try {

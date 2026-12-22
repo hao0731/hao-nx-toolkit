@@ -1,4 +1,10 @@
-import type { ProjectGraph } from '@nx/devkit';
+import {
+  getOutputsForTargetAndConfiguration,
+  readJsonFile,
+  type ProjectConfiguration,
+  type ProjectGraph,
+  type TargetConfiguration,
+} from '@nx/devkit';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, sep } from 'node:path';
 import {
@@ -7,12 +13,42 @@ import {
   resolveWorkspacePath,
 } from '@hao-nx-toolkit/openapi/devkit';
 import { parse } from 'yaml';
+import { diagnostic } from '../diagnostics/graph';
+
+function parseNativeConfig(source: string, path: string): unknown {
+  // yaml throws plain ReferenceError for both invalid alias cases.
+  // Match these failures here so other ReferenceErrors still escape.
+  try {
+    return parse(source);
+  } catch (cause) {
+    if (cause instanceof ReferenceError) {
+      if (
+        cause.message.startsWith(
+          'Unresolved alias (the anchor must be set before the alias): ',
+        )
+      ) {
+        throw new Error(`${path}: ${cause.message}`, { cause });
+      }
+      if (
+        cause.message ===
+        'Excessive alias count indicates a resource exhaustion attack'
+      ) {
+        throw new Error(
+          `${path}: Excessive alias count. Reduce the number of YAML aliases.`,
+          { cause },
+        );
+      }
+    }
+    throw cause;
+  }
+}
 
 export interface GeneratedProjectManifest {
   contract: string;
   config: string;
   outputDirectory: string;
   generatedMode: 'committed' | 'ephemeral';
+  source: 'bundle' | 'entry';
 }
 
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -51,40 +87,155 @@ function assertNoSymlinks(
   }
 }
 
+function effectiveOutputDirectories(
+  name: string,
+  root: string,
+  target: string,
+  definition: TargetConfiguration,
+): string[] {
+  const node = {
+    name,
+    type: 'lib' as const,
+    data: { root, targets: { [target]: definition } },
+  };
+  return [undefined, ...Object.keys(definition.configurations ?? {})].flatMap(
+    (configuration) =>
+      getOutputsForTargetAndConfiguration(
+        { project: name, target, configuration },
+        {},
+        node,
+      )
+        .filter((pattern) => !pattern.startsWith('!'))
+        .map((pattern) => {
+          // Any wildcard can match files that have not been generated yet.
+          // Reserve the literal prefix, including a fully literal output.
+          const parts = pattern.split('/');
+          const literal: string[] = [];
+          for (const part of parts) {
+            const unescaped = part.replace(
+              /\[([[\]{}()*?])\]|[[\]{}*?]|[+@!]\(/g,
+              (token, escaped) => escaped ?? '\0' + token,
+            );
+            if (unescaped.includes('\0')) break;
+            literal.push(unescaped);
+          }
+          return posix.normalize(literal.join('/') || '.');
+        }),
+  );
+}
+
 export function assertOutputOwnership(
   workspaceRoot: string,
   projectName: string,
   outputDirectory: string,
-  projects: Iterable<{ name: string; root: string }>,
+  projects: Iterable<
+    Pick<ProjectConfiguration, 'root' | 'targets' | 'metadata'> & {
+      name: string;
+    }
+  >,
+  report = false,
 ): void {
-  for (const { name, root } of projects) {
-    if (name === projectName) continue;
+  for (const { name, root, metadata, targets } of projects) {
+    const isGeneratingProject = name === projectName;
     const overlaps = () =>
       new Error(
         `Go output "${outputDirectory}" overlaps project "${name}" at "${root}". Choose a separate output directory.`,
       );
-    if (isWithin(root, outputDirectory)) throw overlaps();
+    if (!isGeneratingProject && isWithin(root, outputDirectory))
+      throw overlaps();
     if (!isWithin(outputDirectory, root)) continue;
-    const marker = posix.join(root, 'openapi-go.json');
-    if (!lstatSync(join(workspaceRoot, marker), { throwIfNoEntry: false }))
-      continue;
-    const settings = object(
-      JSON.parse(
-        readFileSync(
-          resolveWorkspacePath(workspaceRoot, marker, marker),
-          'utf8',
-        ),
-      ),
-      marker,
-    );
-    const owned = posix.join(
-      root,
-      normalizeRelativePath(
-        settings.outputDirectory,
-        `${marker} outputDirectory`,
-      ),
-    );
-    if (isWithin(outputDirectory, owned)) throw overlaps();
+
+    for (const [protocol, file, code] of [
+      ['openapi-go', 'openapi-go.json', 'OPENAPI_GO_GRAPH_MANIFEST'],
+      ['asyncapi', 'asyncapi.codegen.json', 'ASYNCAPI_GRAPH_MANIFEST'],
+      ['protobuf', 'protobuf.codegen.json', 'PROTOBUF_GRAPH_MANIFEST'],
+    ]) {
+      if (protocol === 'openapi-go' ? isGeneratingProject : !report) continue;
+      const marker = posix.join(root, file);
+      const plugin = '@hao-nx-toolkit/' + protocol;
+      const reports: unknown = metadata?.contractDiagnostics?.[protocol];
+      const failedDiscovery =
+        Array.isArray(reports) &&
+        reports.some(
+          (entry) =>
+            entry?.plugin === plugin &&
+            entry.file === marker &&
+            entry.code === code,
+        );
+      if (protocol === 'openapi-go') {
+        if (!lstatSync(join(workspaceRoot, marker), { throwIfNoEntry: false }))
+          continue;
+      } else if (
+        !failedDiscovery &&
+        !(protocol === 'protobuf' && metadata?.protobufCodegen === true) &&
+        !(protocol === 'asyncapi' && metadata?.asyncapiCodegen === true) &&
+        !Object.values(targets ?? {}).some(
+          ({ executor }) => executor === plugin + ':codegen',
+        )
+      ) {
+        continue;
+      }
+
+      const directories: { path: string; target?: string }[] = [];
+      if (report) {
+        for (const [target, definition] of Object.entries(targets ?? {})) {
+          if (definition.executor !== plugin + ':codegen') continue;
+          for (const path of effectiveOutputDirectories(
+            name,
+            root,
+            target,
+            definition,
+          )) {
+            directories.push({ path, target });
+          }
+        }
+      }
+      let owned;
+      try {
+        const path = resolveWorkspacePath(workspaceRoot, marker, marker);
+        const settings = object(
+          protocol === 'asyncapi'
+            ? readJsonFile(path)
+            : JSON.parse(readFileSync(path, 'utf8')),
+          marker,
+        );
+        const output =
+          settings.outputDirectory === undefined && protocol === 'asyncapi'
+            ? 'generated'
+            : settings.outputDirectory;
+        owned = posix.join(
+          root,
+          normalizeRelativePath(output, `${marker} outputDirectory`),
+        );
+      } catch (error) {
+        if (!report && protocol === 'openapi-go') throw error;
+        const reason = diagnostic(error, marker, code, name, true);
+        throw new Error(
+          `Go output "${outputDirectory}" cannot establish ownership in project "${name}" at "${root}". Repair "${marker}". ${reason.message}`,
+          { cause: error },
+        );
+      }
+      if (!report) {
+        if (isWithin(outputDirectory, owned)) throw overlaps();
+        continue;
+      }
+
+      directories.unshift({ path: owned });
+      const candidate = canonicalLocation(join(workspaceRoot, outputDirectory))
+        .split(sep)
+        .join('/');
+      for (const { path, target } of directories) {
+        const directory = canonicalLocation(join(workspaceRoot, path))
+          .split(sep)
+          .join('/');
+        if (!isWithin(candidate, directory) && !isWithin(directory, candidate))
+          continue;
+        const declaration = target ? ` for "${name}:${target}"` : '';
+        throw new Error(
+          `Go output "${outputDirectory}" overlaps reserved output "${path}" from "${marker}"${declaration}. Fix the generation settings or choose a separate Go output directory.`,
+        );
+      }
+    }
   }
 }
 
@@ -100,11 +251,53 @@ function canonicalLocation(path: string): string {
   }
 }
 
+const bundleExecutor = '@hao-nx-toolkit/openapi:bundle';
+
+function peerBundleOutputs(
+  task: string,
+  root: string,
+  target: TargetConfiguration,
+): string[] {
+  const uncertain = () =>
+    new Error(
+      `Cannot establish bundle output ownership for "${task}". Declare concrete workspace-relative files in outputs.`,
+    );
+  if (!Array.isArray(target.outputs)) throw uncertain();
+
+  // Explicitly empty outputs reserve nothing. Unresolved tokens and wildcard
+  // patterns could overlap generated paths that do not yet exist.
+  return target.outputs.map((declaration) => {
+    const anchored = /^(\{workspaceRoot\}|\{projectRoot\})\/(.+)$/.exec(
+      declaration,
+    );
+    if (!anchored) throw uncertain();
+    const [, anchor, pattern] = anchored;
+    const projectRelative = anchor === '{projectRoot}';
+    const globSyntax = /[[\]{}()*?\\]/;
+    const escapedCharacter = /\[([[\]{}()*?])\]/g;
+    if (
+      (projectRelative && globSyntax.test(root)) ||
+      pattern.startsWith('!') ||
+      globSyntax.test(pattern.replace(escapedCharacter, ''))
+    ) {
+      throw uncertain();
+    }
+    const file = normalizeRelativePath(
+      pattern.replace(escapedCharacter, '$1'),
+      `${task} bundle output`,
+    );
+    return projectRelative ? posix.join(root, file) : file;
+  });
+}
+
 export function assertNoBundleOutputOverlap(
   workspaceRoot: string,
   outputDirectory: string,
   graph: ProjectGraph,
-  scaffoldFiles: readonly string[] = [],
+  {
+    scaffoldFiles = [],
+    reportForContract,
+  }: { scaffoldFiles?: readonly string[]; reportForContract?: string } = {},
 ): void {
   const locations = [
     {
@@ -124,17 +317,35 @@ export function assertNoBundleOutputOverlap(
     ).toLowerCase(),
   }));
   for (const [name, { data }] of Object.entries(graph.nodes)) {
-    if (
-      !Object.values(data.targets ?? {}).some(
-        ({ executor }) => executor === '@hao-nx-toolkit/openapi:bundle',
-      )
-    )
-      continue;
+    const targets = Object.entries(data.targets ?? {}).filter(
+      ([, { executor }]) => executor === bundleExecutor,
+    );
+    if (!targets.length) continue;
 
-    const {
-      bundle: { target, output },
-    } = resolveOpenApiContract(graph, name);
-    const task = `${name}:${target}`;
+    let bundle;
+    try {
+      ({ bundle } = resolveOpenApiContract(graph, name));
+    } catch (error) {
+      if (
+        reportForContract === undefined ||
+        name === reportForContract ||
+        !(error instanceof Error) ||
+        error.constructor !== Error
+      ) {
+        throw error;
+      }
+      for (const [target, config] of targets) {
+        const task = `${name}:${target}`;
+        for (const output of peerBundleOutputs(task, data.root, config))
+          assertDisjoint(task, output);
+      }
+      continue;
+    }
+
+    assertDisjoint(`${name}:${bundle.target}`, bundle.output);
+  }
+
+  function assertDisjoint(task: string, output: string) {
     const bundle = canonicalLocation(
       resolveWorkspacePath(workspaceRoot, output, `${task} bundle output`),
     ).toLowerCase();
@@ -211,7 +422,12 @@ export function readGeneratedProject(
       `${manifestLabel} generatedMode must be committed or ephemeral.`,
     );
   }
+  const source = raw.source === undefined ? 'bundle' : raw.source;
+  if (source !== 'bundle' && source !== 'entry') {
+    throw new Error(`${manifestLabel} source must be bundle or entry.`);
+  }
   const manifest: GeneratedProjectManifest = {
+    source,
     contract,
     generatedMode,
     config: normalizeRelativePath(raw.config, `${manifestLabel} config`),
@@ -238,14 +454,16 @@ export function readGeneratedProject(
       `"${manifestFile}" outputDirectory overlaps project configuration or a reserved directory. Choose a dedicated output path.`,
     );
   }
+  const configLabel = `"${config}"`;
   const nativeConfig = object(
-    parse(
+    parseNativeConfig(
       readFileSync(
-        resolveWorkspacePath(projectDirectory, manifest.config, `"${config}"`),
+        resolveWorkspacePath(projectDirectory, manifest.config, configLabel),
         'utf8',
       ),
+      configLabel,
     ),
-    `"${config}"`,
+    configLabel,
   );
   const output = normalizeRelativePath(
     nativeConfig.output,

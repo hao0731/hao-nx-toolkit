@@ -11,6 +11,8 @@ import {
 import { readRuntime } from './codegen';
 import { relativePath } from '../generators/locations';
 
+import { graphErrorPolicy } from '../diagnostics/graph';
+
 const defaults = {
   lintTargetName: 'lint',
   formatCheckTargetName: 'format-check',
@@ -58,7 +60,12 @@ export function parseProtobufPluginOptions(raw?: unknown) {
       'Choose a Protobuf bundleDirectory below the workspace outside reserved directories.',
     );
   }
-  return { ...targetNames, bundleDirectory, runtime };
+  return {
+    ...targetNames,
+    bundleDirectory,
+    runtime,
+    onGraphError: graphErrorPolicy(input.onGraphError),
+  };
 }
 
 export { protobufPlugin };

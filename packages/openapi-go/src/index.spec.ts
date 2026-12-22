@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
-import { createNodesV2, createDependencies } from './index';
+import { createNodesV2, createDependencies, createMetadata } from './index';
 
 describe('openapi-go', () => {
   it('does not infer a project without matching configuration', async () => {
@@ -203,6 +203,68 @@ it('attaches the manifest dependency to the generated project for affected selec
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  {
+    protocol: 'protobuf',
+    manifestFile: 'protobuf.codegen.json',
+    output: { outputDirectory: 'generated' },
+  },
+  {
+    protocol: 'asyncapi',
+    manifestFile: 'asyncapi.codegen.json',
+    output: {},
+  },
+])(
+  'reports a co-located $protocol output collision and retains the Go contract edge',
+  async ({ protocol, manifestFile, output }) => {
+    const root = fixture();
+    try {
+      const context = await dependencyContext(root);
+      const options = { onGraphError: 'report' };
+      const foreignManifest = 'libs/client/' + manifestFile;
+      writeFileSync(
+        join(root, foreignManifest),
+        JSON.stringify({ contract: 'inventory', ...output }),
+      );
+      context.projects.client.targets = {
+        ...context.projects.client.targets,
+        'gen-foreign': {
+          executor: '@hao-nx-toolkit/' + protocol + ':codegen',
+          outputs: ['{projectRoot}/other'],
+        },
+      };
+      await expect(createDependencies(options, context)).resolves.toEqual([
+        { source: 'client', target: 'shipping-api', type: 'implicit' },
+      ]);
+      expect(
+        createMetadata({ nodes: {}, dependencies: {} }, options, context),
+      ).toEqual({
+        client: {
+          metadata: {
+            contractDiagnostics: {
+              'openapi-go': [
+                {
+                  plugin: '@hao-nx-toolkit/openapi-go',
+                  code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+                  file: manifest,
+                  project: 'client',
+                  message: expect.stringContaining(
+                    'overlaps reserved output "libs/client/generated" from "' +
+                      foreignManifest +
+                      '"',
+                  ),
+                },
+              ],
+            },
+          },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each(['libs/client/generated/openapi.yaml', 'libs/client'])(
   'rejects another contract bundle overlapping Go output at %s',

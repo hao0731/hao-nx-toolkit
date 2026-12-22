@@ -248,3 +248,30 @@ it.each([
     expect(tree.listChanges()).toEqual(before);
   },
 );
+
+it('scaffolds a committed Docker build project with an additive Nx prerequisite', async () => {
+  const tree = workspace();
+  addProjectConfiguration(tree, 'tools', {
+    root: 'tools',
+    targets: { prepare: { command: 'node prepare.cjs' } },
+  });
+  const dependsOn = ['...', { projects: ['tools'], target: 'prepare' }];
+  updateNxJson(tree, {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/protobuf',
+        options: {
+          runtime: { type: 'docker', mode: 'build', image: 'fixture:1' },
+        },
+      },
+    ],
+    targetDefaults: {
+      codegen: { dependsOn },
+      'check-generated': { dependsOn },
+    },
+  });
+  await codegen(tree, { name: 'stubs', contract: 'status', preset: 'go-grpc' });
+  expect(
+    tree.exists('libs/generated/protobuf/stubs/protobuf.codegen.json'),
+  ).toBe(true);
+});

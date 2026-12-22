@@ -2,7 +2,10 @@ import { parseBreakingOptions, type BreakingOptions } from './breaking';
 import { defaultBundleDirectory, normalizeBundleDirectory } from './paths';
 import { readObject, readString, readStringList, validateKeys } from './values';
 
+import { graphErrorPolicy } from '../diagnostics/graph';
+
 export interface OpenApiPluginOptions {
+  onGraphError?: 'throw' | 'report';
   lintTargetName?: string;
   bundleTargetName?: string;
   breakingTargetName?: string;
@@ -46,11 +49,12 @@ export function parseOpenApiPluginOptions(
   const options = readObject(value, label);
   validateKeys(
     options,
-    [...targetKeys, 'bundleDirectory', 'breaking', 'include'],
+    [...targetKeys, 'bundleDirectory', 'breaking', 'include', 'onGraphError'],
     label,
   );
   const parsed: ResolvedOpenApiPluginOptions = {
     ...defaultTargets,
+    onGraphError: graphErrorPolicy(options.onGraphError),
     bundleDirectory:
       options.bundleDirectory === undefined
         ? defaultBundleDirectory

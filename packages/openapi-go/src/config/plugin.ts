@@ -1,6 +1,9 @@
 import type { NxJsonConfiguration } from '@nx/devkit';
 
+import { graphErrorPolicy } from '../diagnostics/graph';
+
 export interface OpenApiGoPluginOptions {
+  onGraphError?: 'throw' | 'report';
   codegenTargetName?: string;
   checkGeneratedTargetName?: string;
 }
@@ -19,7 +22,11 @@ export function parseOpenApiGoPluginOptions(
   }
   const raw = (options ?? {}) as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
-    if (key !== 'codegenTargetName' && key !== 'checkGeneratedTargetName') {
+    if (
+      key !== 'codegenTargetName' &&
+      key !== 'checkGeneratedTargetName' &&
+      key !== 'onGraphError'
+    ) {
       throw new Error(
         `Unknown ${optionName(key)}. Remove the option or correct its name.`,
       );
@@ -43,11 +50,16 @@ export function parseOpenApiGoPluginOptions(
       `nx.json ${plugin} requires distinct codegenTargetName and checkGeneratedTargetName values.`,
     );
   }
-  return { codegenTargetName, checkGeneratedTargetName };
+  return {
+    codegenTargetName,
+    checkGeneratedTargetName,
+    onGraphError: graphErrorPolicy(raw.onGraphError),
+  };
 }
 
 export function readOpenApiGoPluginOptions(
-  nxJson: Pick<NxJsonConfiguration, 'plugins'>,
+  nxJson: Pick<NxJsonConfiguration, 'plugins'> = {},
+  { allowUnregistered = false } = {},
 ): Required<OpenApiGoPluginOptions> {
   const registrations = nxJson.plugins?.filter(
     (registration) =>
@@ -56,6 +68,7 @@ export function readOpenApiGoPluginOptions(
         : registration.plugin) === plugin,
   );
   if (!registrations?.length) {
+    if (allowUnregistered) return parseOpenApiGoPluginOptions();
     throw new Error(
       `The ${plugin} plugin is missing from nx.json. Run its init generator.`,
     );

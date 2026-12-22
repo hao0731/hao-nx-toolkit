@@ -120,7 +120,12 @@ async function generate(context: ExecutorContext, checkOnly: boolean) {
         copyFileSync(image, imagePath);
         await runDockerGeneration(
           runtime,
-          { imagePath, templatePath: template, outputBase: work },
+          {
+            imagePath,
+            templatePath: template,
+            outputBase: work,
+            workspaceRoot: root,
+          },
           controller.signal,
         );
       } else {

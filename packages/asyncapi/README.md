@@ -113,8 +113,15 @@ task dependencies. Nx hashes the input documents, ruleset, project
 configuration, dependency lockfile, and workspace tool identities. Local
 YAML/JSON Spectral extensions also participate in inference and the lint hash.
 Lint runs without caching when Spectral dependencies cannot be enumerated, such
-as rulesets that load custom JavaScript functions or module-based extensions. Git
-compatibility and deletion checks request review if a local ruleset extension
+as rulesets that load custom JavaScript functions or module-based extensions.
+With `onGraphError: "report"`, the graph reports missing or malformed local
+rulesets and retains dependencies from the other extensions it can read.
+The graph also reports inferred AsyncAPI targets replaced by another plugin.
+Known contract dependencies remain visible when targets conflict. Set distinct
+target names in `nx.json` and give each generator a separate output directory.
+Spectral resolves extensions that cannot be enumerated when lint runs.
+
+Git compatibility and deletion checks request review if a local ruleset extension
 changes or its dependencies cannot be compared. Historical local extensions
 must be tracked in Git.
 
@@ -167,9 +174,17 @@ pnpm nx run order-ports:codegen
 The directory must contain `template.cjs` and `parameters.schema.json`.
 The CommonJS module exports a synchronous or async function that receives the
 parsed bundle and the parameters object. Return an object mapping relative
-`.go` or `.java` paths to source text. The template executes as trusted
-workspace code. Keep rendering deterministic and read only the supplied
-bundle, template directory, and declared package dependencies.
+`.go` or `.java` paths to source text. Separate nonempty filename segments with
+dots. Each segment and directory name may contain ASCII letters, digits,
+underscores, and hyphens. Valid paths include `events.go`,
+`orders/events.v1.gen.go`, and `events.gen.java`. Paths such as `.events.go`,
+`events..go`, `../events.gen.go`, `/events.gen.go`, and `events.gen.ts` are
+invalid. Two paths that differ only in case, such as `events.gen.go` and
+`Events.gen.go`, also cause generation to fail.
+
+The template executes as trusted workspace code. Keep rendering deterministic
+and read only the supplied bundle, template directory, and declared package
+dependencies.
 
 The parameter schema defines an object with `additionalProperties: false`
 and string properties. It supports `required`, string `enum`, and `pattern`.

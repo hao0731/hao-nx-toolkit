@@ -1,4 +1,7 @@
-export function* references(document: unknown): Generator<string> {
+export function* references(
+  document: unknown,
+  onInvalid?: (cause: Error) => void,
+): Generator<string> {
   const nodes = [document];
   const seen = new Set<object>();
   while (nodes.length > 0) {
@@ -15,9 +18,12 @@ export function* references(document: unknown): Generator<string> {
           child.length === 0 ||
           child !== child.trim()
         ) {
-          throw new Error(
+          const cause = new Error(
             'Invalid $ref. Use a local file or JSON pointer reference.',
           );
+          if (!onInvalid) throw cause;
+          onInvalid(cause);
+          continue;
         }
         yield child;
       } else {

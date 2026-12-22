@@ -4,6 +4,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "onGraphError": {
+      "type": "string",
+      "enum": ["throw", "report"],
+      "default": "throw",
+      "description": "Report recoverable contract graph errors as project metadata instead of aborting Nx project graph construction."
+    },
     "codegenTargetName": {
       "description": "Name of the inferred Go code generation target.",
       "type": "string",

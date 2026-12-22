@@ -1,4 +1,8 @@
-import type { ExecutorContext, ProjectConfiguration } from '@nx/devkit';
+import type {
+  ExecutorContext,
+  HasherContext,
+  ProjectConfiguration,
+} from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -14,7 +18,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import codegen from './codegen';
+import hashCodegen from './hasher';
 import checkGenerated from '../check-generated/check-generated';
+
+vi.mock('@nx/devkit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit')>()),
+  get workspaceRoot() {
+    return root;
+  },
+}));
 
 // Windows cannot execute the fake CLI with its Unix shebang. Use the same
 // Node fixture via an explicit interpreter there.
@@ -136,6 +148,144 @@ describe('Go codegen executor', () => {
       success: true,
     });
     expect(readFileSync(join(output, 'server.gen.go'), 'utf8')).toBe(generated);
+  });
+
+  function selectSource(source: 'entry' | 'bundle') {
+    const manifest = join(project, 'openapi-go.json');
+    write(
+      manifest,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(manifest, 'utf8')),
+        source,
+      }),
+    );
+  }
+
+  it('uses the original entry for generation and committed-output checks', async () => {
+    selectSource('entry');
+    const entry = join(root, 'contracts/shipping/source.yaml');
+    write(entry, 'openapi: 3.0.3\npaths: {}\n');
+    tool(`
+      if (fs.realpathSync(spec) !== fs.realpathSync(${JSON.stringify(entry)})) process.exit(9);
+      fs.writeFileSync(destination, ${JSON.stringify(generated)});
+    `);
+    await expect(codegen({ binary }, context)).resolves.toEqual({
+      success: true,
+    });
+    expect(readFileSync(join(output, 'server.gen.go'), 'utf8')).toBe(generated);
+    await expect(checkGenerated({ binary }, context)).resolves.toEqual({
+      success: true,
+    });
+  });
+
+  it.each([
+    ['https://example.invalid/staff.yaml#/route', 'Use a workspace-local file'],
+    ['/tmp/staff.yaml#/route', 'Use a workspace-local file'],
+    ['../../../staff.yaml#/route', 'Use a child path'],
+    ['./missing.yaml#/route', 'restore the file'],
+    ['../staff/schema.yaml#/route', 'Set implicitDependencies'],
+    [
+      './alias/schema.yaml#/route',
+      'regular file addressed by its tracked path',
+    ],
+  ])(
+    'rejects invalid entry reference %s before changing published output',
+    async (reference, correction) => {
+      selectSource('entry');
+      const entry = 'contracts/shipping/source.yaml';
+      write(
+        join(root, entry),
+        `openapi: 3.0.3\npaths: { /staff: { $ref: "${reference}" } }\n`,
+      );
+      const staff = join(root, 'contracts/staff');
+      write(join(staff, 'schema.yaml'), 'route: {}\n');
+      context.projectGraph.nodes['staff-api'] = {
+        name: 'staff-api',
+        type: 'lib',
+        data: { root: 'contracts/staff' },
+      };
+      symlinkSync(staff, join(root, 'contracts/shipping/alias'), 'junction');
+      const published = join(output, 'server.gen.go');
+      write(published, previous);
+      tool(`fs.writeFileSync(destination, ${JSON.stringify(generated)});`);
+      const failure = codegen({ binary }, context);
+      await expect(failure).rejects.toThrow(`${entry}`);
+      await expect(failure).rejects.toThrow(reference);
+      await expect(failure).rejects.toThrow(correction);
+      expect(readFileSync(published, 'utf8')).toBe(previous);
+    },
+  );
+
+  it('explains the exact missing native mapping and preserves published Go output', async () => {
+    selectSource('entry');
+    write(
+      join(root, 'contracts/shipping/source.yaml'),
+      'openapi: 3.0.3\ncomponents: { schemas: { Aliased: { $ref: "./common.yaml#/components/schemas/Problem" } } }\n',
+    );
+    write(
+      join(root, 'contracts/shipping/common.yaml'),
+      'openapi: 3.0.3\ncomponents: { schemas: { Problem: { type: string } } }\n',
+    );
+    const published = join(output, 'server.gen.go');
+    write(published, previous);
+    tool(`
+      console.error("error generating code: unrecognized external reference './common.yaml'; please provide the known import for this reference using option --import-mapping");
+      process.exit(1);
+    `);
+    await expect(codegen({ binary }, context)).rejects.toThrow(
+      /contracts\/shipping\/source.yaml.*".\/common.yaml#\/components\/schemas\/Problem".*import-mapping.*key ".\/common.yaml"/,
+    );
+    expect(readFileSync(published, 'utf8')).toBe(previous);
+  });
+
+  it('changes the generation task hash when a second-level entry document changes', async () => {
+    selectSource('entry');
+    write(
+      join(root, 'contracts/shipping/source.yaml'),
+      'openapi: 3.0.3\npaths: { /staff: { $ref: "./routes.yaml#/staff" } }\n',
+    );
+    write(
+      join(root, 'contracts/shipping/routes.yaml'),
+      'staff: { get: { responses: { "200": { $ref: "./responses.yaml#/staff" } } } }\n',
+    );
+    const response = join(root, 'contracts/shipping/responses.yaml');
+    write(response, 'staff: { description: Original }\n');
+    tool('');
+    const task = {
+      id: 'shipping-server:generate-go',
+      target: { project: 'shipping-server', target: 'generate-go' },
+      projectRoot: generatedRoot,
+      overrides: { binary },
+      outputs: [],
+      cache: true,
+    };
+    const hasherContext: HasherContext = {
+      ...context,
+      taskGraph: {
+        roots: [task.id],
+        tasks: { [task.id]: task },
+        dependencies: {},
+        continuousDependencies: {},
+      },
+      hasher: {
+        // Simulate an unchanged Nx file snapshot and bundle hash.
+        hashTask: async () => ({
+          value: 'unchanged-nx-hash',
+          details: {
+            command: 'generate-go',
+            nodes: {},
+            implicitDeps: {},
+            runtime: {},
+          },
+        }),
+        hashTasks: vi.fn(),
+        hashTasksUpfront: vi.fn(),
+      },
+    };
+    const initial = (await hashCodegen(task, hasherContext)).value;
+    expect((await hashCodegen(task, hasherContext)).value).toBe(initial);
+    write(response, 'staff: { description: Revised }\n');
+    expect((await hashCodegen(task, hasherContext)).value).not.toBe(initial);
   });
 
   it('rejects a native output outside the project output directory before invoking the tool', async () => {
@@ -312,18 +462,22 @@ describe('Go codegen executor', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it('rejects a bundle with external references before invoking codegen', async () => {
-    const marker = join(project, 'called');
-    write(
-      join(root, bundle),
-      'openapi: 3.0.3\npaths: { /staff: { $ref: ../contracts/staff.yaml } }\n',
-    );
-    tool(`fs.writeFileSync(${JSON.stringify(marker)}, 'called');`);
-    await expect(codegen({ binary }, context)).rejects.toThrow(
-      /bundle.*external reference/i,
-    );
-    expect(existsSync(marker)).toBe(false);
-  });
+  it.each([undefined, 'bundle'] as const)(
+    'rejects a bundle with external references in source mode %s',
+    async (source) => {
+      if (source) selectSource(source);
+      const marker = join(project, 'called');
+      write(
+        join(root, bundle),
+        'openapi: 3.0.3\npaths: { /staff: { $ref: ../contracts/staff.yaml } }\n',
+      );
+      tool(`fs.writeFileSync(${JSON.stringify(marker)}, 'called');`);
+      await expect(codegen({ binary }, context)).rejects.toThrow(
+        /bundle.*external reference/i,
+      );
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
 
   it('preserves prior generated output and clears staging after the tool writes then fails', async () => {
     const published = join(output, 'server.gen.go');

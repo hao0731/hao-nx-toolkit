@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { posix, relative, sep } from 'node:path';
 import { parse } from 'yaml';
 import { references } from '../baseline/references';
@@ -44,9 +44,33 @@ function list(value: unknown): string[] {
   );
 }
 
-function readYaml(read: () => string, file: string): unknown {
+class UnexpectedSourceReadError extends Error {}
+
+function readForGraph(read: () => string): string {
   try {
-    return parse(read(), { merge: true });
+    return read();
+  } catch (cause) {
+    // Native file errors carry an errno code. Keep uncoded errors from the
+    // reader distinct from the plain Errors used for input validation.
+    if (
+      cause instanceof Error &&
+      cause.constructor === Error &&
+      !(cause as NodeJS.ErrnoException).code
+    ) {
+      throw new UnexpectedSourceReadError(cause.message, { cause });
+    }
+    throw cause;
+  }
+}
+
+function readYaml(
+  read: () => string,
+  file: string,
+  reportErrors: boolean,
+): unknown {
+  const contents = reportErrors ? readForGraph(read) : undefined;
+  try {
+    return parse(contents ?? read(), { merge: true });
   } catch (cause) {
     throw new Error(
       `${file}: Cannot read OpenAPI source. Fix the YAML or JSON syntax.`,
@@ -115,7 +139,7 @@ export function checkTrackedSourcePath(
   canonicalWorkspace: string,
 ): void {
   if (
-    !statSync(path).isFile() ||
+    !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
     relative(canonicalWorkspace, realpathSync(path)).split(sep).join('/') !==
       file
   ) {
@@ -123,6 +147,56 @@ export function checkTrackedSourcePath(
       `${source}: OpenAPI input "${file}" must be a regular file addressed by its tracked path.`,
     );
   }
+}
+
+function visitSource<T>(
+  file: string,
+  onError: ((cause: unknown, source: string) => void) | undefined,
+  visit: () => T,
+): T | undefined {
+  try {
+    return visit();
+  } catch (cause) {
+    if (!onError) throw cause;
+    onError(cause, file);
+    return undefined;
+  }
+}
+
+export interface OpenApiDocumentReference {
+  readonly source: string;
+  readonly reference: string;
+}
+
+export function visitContractDocuments(
+  entry: string,
+  checkFile: (file: string, source: string) => string,
+  read: (file: string, path: string) => string,
+  onReference?: (reference: OpenApiDocumentReference) => void,
+  onError?: (cause: unknown, source: string) => void,
+): (file: string, source?: string) => void {
+  const visited = new Set<string>();
+
+  function visit(file: string, source = file): void {
+    if (visited.has(file)) return;
+    const path = checkFile(file, source);
+    visited.add(file);
+    const document = readYaml(() => read(file, path), file, !!onError);
+    for (const reference of references(
+      document,
+      onError && ((cause) => onError(cause, file)),
+    )) {
+      if (reference.startsWith('#')) continue;
+      visitSource(file, onError, () => {
+        const target = referencePath(file, reference);
+        onReference?.({ source: file, reference });
+        visit(target, `${file} reference "${reference}"`);
+      });
+    }
+  }
+
+  visitSource(entry, onError, () => visit(entry));
+  return visit;
 }
 
 export function visitContractSources(
@@ -136,52 +210,61 @@ export function visitContractSources(
     exists: (file: string, source: string) =>
       existsSync(resolveWorkspacePath(workspaceRoot, file, source)),
   },
+  onError?: (cause: unknown, source: string) => void,
 ): void {
-  const specFiles = new Set<string>();
   const configFiles = new Set<string>();
-  checkSpec(posix.join(root, openapi.entry));
-  checkConfig(posix.join(root, openapi.redoclyConfig));
-
-  function checkSpec(file: string, source = file): void {
-    if (specFiles.has(file)) return;
-    const path = checkFile(file, source, 'entry or referenced specification');
-    specFiles.add(file);
-    const document = readYaml(() => fileSystem.read(file, path), file);
-    for (const reference of references(document)) {
-      if (!reference.startsWith('#')) {
-        checkSpec(referencePath(file, reference), file);
-      }
-    }
-  }
+  const checkSpec = visitContractDocuments(
+    posix.join(root, openapi.entry),
+    (file, source) =>
+      checkFile(file, source, 'entry or referenced specification'),
+    fileSystem.read,
+    undefined,
+    onError,
+  );
+  const configFile = posix.join(root, openapi.redoclyConfig);
+  visitSource(configFile, onError, () => checkConfig(configFile));
 
   function checkConfig(file: string, source = file): void {
     if (configFiles.has(file)) return;
     const path = checkFile(file, source, 'Redocly config');
     configFiles.add(file);
-    const config = object(readYaml(() => fileSystem.read(file, path), file));
-    const ignore = referencePath(file, '.redocly.lint-ignore.yaml');
-    if (fileSystem.exists(ignore, file)) {
-      checkFile(ignore, file, 'Redocly lint ignore');
-    }
-    for (const reference of references(config)) {
+    const config = object(
+      readYaml(() => fileSystem.read(file, path), file, !!onError),
+    );
+    visitSource(file, onError, () => {
+      const ignore = referencePath(file, '.redocly.lint-ignore.yaml');
+      if (fileSystem.exists(ignore, file)) {
+        checkFile(ignore, file, 'Redocly lint ignore');
+      }
+    });
+    for (const reference of references(
+      config,
+      onError && ((cause) => onError(cause, file)),
+    )) {
       if (!reference.startsWith('#')) {
-        checkConfig(referencePath(file, reference), file);
+        visitSource(file, onError, () =>
+          checkConfig(referencePath(file, reference), file),
+        );
       }
     }
     const plugins = list(config.plugins);
     const automatic = implicitPlugins.find((candidate) =>
-      fileSystem.exists(referencePath(file, candidate), file),
+      visitSource(file, onError, () =>
+        fileSystem.exists(referencePath(file, candidate), file),
+      ),
     );
     if (automatic) plugins.push(automatic);
     for (const plugin of plugins) {
-      const target = referencePath(file, plugin);
-      if (
-        !plugin.startsWith('.') &&
-        !fileSystem.exists(target, file) &&
-        isExternalPlugin(plugin)
-      )
-        continue;
-      checkFile(target, file, 'Redocly plugin');
+      visitSource(file, onError, () => {
+        const target = referencePath(file, plugin);
+        if (
+          !plugin.startsWith('.') &&
+          !fileSystem.exists(target, file) &&
+          isExternalPlugin(plugin)
+        )
+          return;
+        checkFile(target, file, 'Redocly plugin');
+      });
     }
     const configurations = [
       config,
@@ -196,12 +279,17 @@ export function visitContractSources(
         ) {
           continue;
         }
-        checkConfig(referencePath(file, preset), file);
+        visitSource(file, onError, () =>
+          checkConfig(referencePath(file, preset), file),
+        );
       }
     }
     for (const api of configurations.slice(1)) {
-      if (typeof api.root === 'string')
-        checkSpec(referencePath(file, api.root), file);
+      const root = api.root;
+      if (typeof root === 'string')
+        visitSource(file, onError, () =>
+          checkSpec(referencePath(file, root), file),
+        );
     }
   }
 }

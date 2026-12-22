@@ -271,6 +271,397 @@ it(
 );
 
 it(
+  'blocks warm and uncached codegen under a malformed Go ancestor until it is repaired',
+  async () => {
+    const originalNxJson = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(originalNxJson.toString());
+    const registration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === adapter,
+    );
+    registration.options.onGraphError = 'report';
+    const parent = 'libs/ancestor-ownership';
+    const child = parent + '/client';
+    const marker = parent + '/openapi-go.json';
+    const childArtifact = child + '/generated/client.gen.go';
+    const manifest = {
+      contract: 'shipping-api',
+      config: 'oapi-codegen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'ephemeral',
+    };
+    const parentManifest = JSON.stringify({
+      ...manifest,
+      outputDirectory: 'isolated',
+    });
+    const generation = [
+      'run',
+      'ancestor-client:generate-go',
+      '--output-style=static',
+    ];
+    const check = ['run', 'ancestor-contracts:check', '--output-style=static'];
+    try {
+      write('nx.json', JSON.stringify(configuration));
+      write(
+        'ancestor-contracts/project.json',
+        JSON.stringify({
+          name: 'ancestor-contracts',
+          targets: {
+            check: { executor: adapter + ':check-graph', cache: false },
+          },
+        }),
+      );
+      write(parent + '/project.json', '{"name":"ancestor-parent"}');
+      write(marker, parentManifest);
+      write(
+        parent + '/oapi-codegen.yaml',
+        'package: parent\ngenerate: {client: true}\noutput: isolated/client.gen.go\n',
+      );
+      write(child + '/project.json', '{"name":"ancestor-client"}');
+      write(child + '/openapi-go.json', JSON.stringify(manifest));
+      write(
+        child + '/oapi-codegen.yaml',
+        'package: client\ngenerate: {client: true}\noutput: generated/client.gen.go\n',
+      );
+
+      await runNx(check);
+      await runNx(generation);
+      const generated = readFileSync(join(workspace, childArtifact), 'utf8');
+      expect(generated).toContain('func NewClient(');
+      rmSync(join(workspace, childArtifact));
+      const restored = await runNx(generation);
+      expect(restored.all).toMatch(
+        /ancestor-client:generate-go.*\[local cache\]/,
+      );
+      expect(readFileSync(join(workspace, childArtifact), 'utf8')).toBe(
+        generated,
+      );
+
+      write(
+        childArtifact,
+        generated + '\n// Keep these bytes while ownership is unresolved.\n',
+      );
+      const before = snapshot(child + '/generated');
+      write(marker, '{');
+      const projects = await runNx(['show', 'projects', '--json']);
+      expect(JSON.parse(projects.stdout)).toEqual(
+        expect.arrayContaining([
+          'ancestor-client',
+          'ancestor-parent',
+          'shipping-api',
+        ]),
+      );
+      const failure = await runNx(check, 1);
+      expect(failure.all).toContain('OPENAPI_GO_GRAPH_MANIFEST');
+      expect(failure.all).toContain(marker);
+      expect(failure.all).toContain('Fix the JSON syntax');
+      for (const args of [generation, [...generation, '--skip-nx-cache']]) {
+        const blocked = await runNx(args, 1);
+        expect(blocked.all).toContain('cannot establish ownership');
+        expect(blocked.all).toContain(marker);
+        expect(blocked.all).not.toMatch(
+          /ancestor-client:generate-go.*\[local cache\]/,
+        );
+        expect(snapshot(child + '/generated')).toEqual(before);
+      }
+      await runNx(['run', project + ':generate-go', '--output-style=static']);
+
+      write(marker, parentManifest);
+      await runNx(check);
+      const repaired = await runNx([
+        'show',
+        'project',
+        'ancestor-client',
+        '--json',
+      ]);
+      expect(
+        JSON.parse(repaired.stdout).metadata?.contractDiagnostics,
+      ).toBeUndefined();
+      await runNx([...generation, '--skip-nx-cache']);
+      expect(readFileSync(join(workspace, childArtifact), 'utf8')).toBe(
+        generated,
+      );
+    } finally {
+      rmSync(join(workspace, parent), { recursive: true, force: true });
+      rmSync(join(workspace, 'ancestor-contracts'), {
+        recursive: true,
+        force: true,
+      });
+      write('nx.json', originalNxJson);
+    }
+  },
+  timeout,
+);
+
+it(
+  'blocks warm and uncached Go generation when a co-located Protobuf target reserves nested output',
+  async () => {
+    const originalNxJson = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(originalNxJson.toString());
+    const registration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === adapter,
+    );
+    const client = 'libs/multi-protocol-client';
+    const marker = client + '/protobuf.codegen.json';
+    const clientArtifact = client + '/generated/client.gen.go';
+    const generation = [
+      'run',
+      'multi-protocol-client:generate-go',
+      '--output-style=static',
+    ];
+    const check = [
+      'run',
+      'multi-protocol-check:check',
+      '--output-style=static',
+    ];
+    const configureForeignOutput = (output: string) =>
+      write(
+        client + '/project.json',
+        JSON.stringify({
+          name: 'multi-protocol-client',
+          targets: {
+            'gen-proto': {
+              executor: '@hao-nx-toolkit/protobuf:codegen',
+              outputs: ['{projectRoot}/' + output],
+            },
+          },
+        }),
+      );
+    const showClient = async () => {
+      const result = await runNx([
+        'show',
+        'project',
+        'multi-protocol-client',
+        '--json',
+      ]);
+      return JSON.parse(result.stdout);
+    };
+    try {
+      write(
+        'multi-protocol-check/project.json',
+        JSON.stringify({
+          name: 'multi-protocol-check',
+          targets: {
+            check: { executor: adapter + ':check-graph', cache: false },
+          },
+        }),
+      );
+      write(
+        client + '/openapi-go.json',
+        JSON.stringify({
+          contract: 'shipping-api',
+          config: 'oapi-codegen.yaml',
+          outputDirectory: 'generated',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      write(
+        client + '/oapi-codegen.yaml',
+        'package: client\ngenerate: {client: true}\noutput: generated/client.gen.go\n',
+      );
+      // Model the foreign target as seen by Go without installing another plugin.
+      write(
+        marker,
+        JSON.stringify({
+          contract: 'inventory',
+          config: 'buf.gen.yaml',
+          outputDirectory: 'protobuf',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      configureForeignOutput('protobuf');
+      await runNx(check);
+      await runNx(generation);
+      const generated = readFileSync(join(workspace, clientArtifact), 'utf8');
+      expect(generated).toContain('func NewClient(');
+      rmSync(join(workspace, clientArtifact));
+      const replay = await runNx(generation);
+      expect(replay.all).toMatch(
+        /multi-protocol-client:generate-go.*\[local cache\]/,
+      );
+      expect(readFileSync(join(workspace, clientArtifact), 'utf8')).toBe(
+        generated,
+      );
+
+      write(clientArtifact, generated + '\n// Keep this Go output.\n');
+      const before = snapshot(client + '/generated');
+      configureForeignOutput('generated/rpc');
+      const collision =
+        'overlaps reserved output "' +
+        client +
+        '/generated/rpc" from "' +
+        marker +
+        '" for "multi-protocol-client:gen-proto"';
+
+      const defaultBlocked = await runNx(generation, 1);
+      expect(defaultBlocked.all).toContain(collision);
+      expect(snapshot(client + '/generated')).toEqual(before);
+
+      registration.options.onGraphError = 'report';
+      write('nx.json', JSON.stringify(configuration));
+      expect((await showClient()).metadata?.contractDiagnostics).toEqual({
+        'openapi-go': [
+          {
+            plugin: adapter,
+            project: 'multi-protocol-client',
+            file: client + '/openapi-go.json',
+            code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+            message: expect.stringContaining(collision),
+          },
+        ],
+      });
+      const failedCheck = await runNx(check, 1);
+      expect(failedCheck.all).toContain('OPENAPI_GO_GRAPH_DEPENDENCY');
+      expect(failedCheck.all).toContain(collision);
+      for (const args of [generation, [...generation, '--skip-nx-cache']]) {
+        const blocked = await runNx(args, 1);
+        expect(blocked.all).toContain(collision);
+        expect(blocked.all).not.toMatch(
+          /multi-protocol-client:generate-go.*\[local cache\]/,
+        );
+        expect(snapshot(client + '/generated')).toEqual(before);
+      }
+
+      const graph = JSON.parse(
+        (await runNx(['graph', '--print'])).stdout,
+      ).graph;
+      expect(graph.dependencies['multi-protocol-client']).toContainEqual({
+        source: 'multi-protocol-client',
+        target: 'shipping-api',
+        type: 'implicit',
+      });
+      await runNx(['run', project + ':generate-go', '--output-style=static']);
+
+      configureForeignOutput('protobuf');
+      await runNx(check);
+      expect(
+        (await showClient()).metadata?.contractDiagnostics,
+      ).toBeUndefined();
+      await runNx([...generation, '--skip-nx-cache']);
+      expect(readFileSync(join(workspace, clientArtifact), 'utf8')).toBe(
+        generated,
+      );
+    } finally {
+      rmSync(join(workspace, client), { recursive: true, force: true });
+      rmSync(join(workspace, 'multi-protocol-check'), {
+        recursive: true,
+        force: true,
+      });
+      write('nx.json', originalNxJson);
+    }
+  },
+  timeout,
+);
+
+it(
+  'builds a committed strict Echo v5 server with a model and checks its generated output',
+  async () => {
+    await runNx([
+      'generate',
+      `${core}:contract`,
+      '--name=echo-api',
+      '--directory=contracts/echo-api',
+      '--layout=single',
+      '--no-interactive',
+    ]);
+    write(
+      'contracts/echo-api/openapi.yaml',
+      `openapi: 3.0.3
+info:
+  title: Echo API
+  version: 1.0.0
+  license: { name: MIT, url: 'https://opensource.org/license/mit' }
+servers: [{ url: 'https://api.example.org' }]
+security: []
+paths:
+  /status:
+    get:
+      operationId: getStatus
+      summary: Get API status
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Status' }
+        '400':
+          description: Invalid request
+components:
+  schemas:
+    Status:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+`,
+    );
+    await runNx([
+      'generate',
+      `${adapter}:server`,
+      '--contract=echo-api',
+      '--framework=echo5',
+      '--no-interactive',
+    ]);
+    await runNx([
+      'run',
+      'echo-api-server-go:generate-go',
+      '--output-style=static',
+    ]);
+    const directory = 'libs/generated/go/echo-api-server-go';
+    const file = `${directory}/generated/server.gen.go`;
+    const generated = readFileSync(join(workspace, file), 'utf8');
+    expect(generated).toContain('"github.com/labstack/echo/v5"');
+    expect(generated).toContain('type Status struct');
+    expect(generated).toContain('type StrictServerInterface interface');
+
+    const module = join(workspace, directory);
+    await command('go', ['mod', 'init', 'example.com/echo-api'], 0, module);
+    await command(
+      'go',
+      [
+        'get',
+        'github.com/labstack/echo/v5@v5.5.0',
+        'github.com/oapi-codegen/runtime@v1.10.0',
+      ],
+      0,
+      module,
+    );
+    await command('go', ['build', './generated'], 0, module);
+    await git('add', '--', file);
+    await runNx(['run', 'echo-api-server-go:verify-go']);
+  },
+  timeout,
+);
+
+it(
+  'generates Echo v5 handlers without a strict wrapper when strict is disabled',
+  async () => {
+    await runNx([
+      'generate',
+      `${adapter}:server`,
+      '--contract=shipping-api',
+      '--name=shipping-echo',
+      '--framework=echo5',
+      '--strict=false',
+      '--no-interactive',
+    ]);
+    await runNx(['run', 'shipping-echo:generate-go', '--output-style=static']);
+    const generated = readFileSync(
+      join(
+        workspace,
+        'libs/generated/go/shipping-echo/generated/server.gen.go',
+      ),
+      'utf8',
+    );
+    expect(generated).toContain('"github.com/labstack/echo/v5"');
+    expect(generated).toContain('func RegisterHandlers(');
+    expect(generated).toContain('GetStatus(ctx *echo.Context');
+    expect(generated).not.toContain('StrictServerInterface');
+    expect(generated).not.toContain('NewStrictHandler');
+  },
+  timeout,
+);
+
+it(
   'detects drift without rewriting output bytes or the Git index',
   async () => {
     const generated = readFileSync(join(workspace, artifact));
@@ -931,6 +1322,242 @@ it(
       if (originalIgnore) write('.nxignore', originalIgnore);
       else rmSync(ignore, { force: true });
       write('nx.json', original);
+    }
+  },
+  timeout,
+);
+
+it(
+  'builds a client with shared and same-package types and refreshes a cached entry after transitive edits',
+  async () => {
+    const originalWorkspace = workspace;
+    const originalNx = nx;
+    workspace = join(temp, 'entry-workspace');
+    try {
+      write(
+        'nx.json',
+        JSON.stringify({
+          analytics: false,
+          neverConnectToCloud: true,
+          plugins: [core, adapter],
+        }),
+      );
+      if (manager === 'pnpm') {
+        write(
+          'pnpm-workspace.yaml',
+          'packages: []\nallowBuilds:\n  nx: true\n',
+        );
+      }
+      write(
+        '.gitignore',
+        '/node_modules/\n/.nx/\n/dist/\n/shared-go/generated/\n',
+      );
+      await git('init', '-q');
+      await install(true);
+
+      write('go.mod', 'module example.com/entry\n\ngo 1.24.0\n');
+      await command('go', ['get', 'github.com/oapi-codegen/runtime@v1.10.0']);
+      const contract = (name: string, dependencies: string[] = []) => {
+        write(
+          `${name}/project.json`,
+          JSON.stringify({
+            name,
+            implicitDependencies: dependencies,
+            metadata: { openapi: { entry: 'openapi.yaml' } },
+          }),
+        );
+        write(`${name}/redocly.yaml`, 'extends: [minimal]\n');
+      };
+      const header = (name: string) =>
+        `openapi: 3.0.3\ninfo: { title: ${name}, version: 1.0.0 }\n`;
+      contract('shared-contract');
+      contract('status-contract', ['shared-contract']);
+      write(
+        'shared-contract/openapi.yaml',
+        header('Shared error contract') +
+          'paths: {}\n' +
+          'components:\n' +
+          '  schemas:\n' +
+          '    Problem:\n' +
+          '      type: object\n' +
+          '      required: [message]\n' +
+          '      properties: { message: { type: string } }\n',
+      );
+      write(
+        'status-contract/openapi.yaml',
+        header('Status client contract') +
+          'paths:\n' +
+          '  /status: { $ref: "./routes.yaml#/paths/~1status" }\n' +
+          'components:\n' +
+          '  schemas:\n' +
+          '    LocalTrace: { type: string }\n' +
+          '    TraceAlias: { $ref: "./trace.yaml#/components/schemas/LocalTrace" }\n',
+      );
+      write(
+        'status-contract/routes.yaml',
+        header('Status routes') +
+          'paths:\n' +
+          '  /status: { $ref: "./status.yaml#/paths/~1status" }\n',
+      );
+      write(
+        'status-contract/trace.yaml',
+        header('Local trace contract') +
+          'paths: {}\n' +
+          'components: { schemas: { LocalTrace: { type: string } } }\n',
+      );
+      const statusDocument = (type: string) =>
+        header('Status operation') +
+        `paths:
+  /status:
+    get:
+      operationId: getStatus
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { type: ${type} }
+        '400':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '../shared-contract/openapi.yaml#/components/schemas/Problem'
+`;
+      write('status-contract/status.yaml', statusDocument('string'));
+
+      const generatedProject = (
+        name: string,
+        contract: string,
+        generatedMode: string,
+        settings: string,
+        source?: string,
+      ) => {
+        write(`${name}/project.json`, JSON.stringify({ name }));
+        write(
+          `${name}/openapi-go.json`,
+          JSON.stringify({
+            contract,
+            generatedMode,
+            outputDirectory: 'generated',
+            config: 'oapi-codegen.yaml',
+            source,
+          }),
+        );
+        write(
+          `${name}/oapi-codegen.yaml`,
+          settings +
+            '\noutput: generated/api.gen.go\noutput-options: { skip-prune: true }\n',
+        );
+      };
+      generatedProject(
+        'shared-go',
+        'shared-contract',
+        'ephemeral',
+        'package: shared\ngenerate: { models: true }',
+      );
+      const clientConfig =
+        'package: status\ngenerate: { client: true, models: true }\n' +
+        'import-mapping:\n  ./trace.yaml: "-"\n' +
+        '  ../shared-contract/openapi.yaml: example.com/entry/shared-go/generated\n';
+      generatedProject(
+        'status-go',
+        'status-contract',
+        'committed',
+        clientConfig,
+        'entry',
+      );
+      write(
+        'app/project.json',
+        JSON.stringify({
+          name: 'entry-app',
+          targets: {
+            build: {
+              command: 'go build -o dist/entry-app ./app',
+              dependsOn: [
+                { projects: ['shared-go', 'status-go'], target: 'codegen' },
+              ],
+            },
+          },
+        }),
+      );
+      write(
+        'app/main.go',
+        `package main
+import (
+  shared "example.com/entry/shared-go/generated"
+  status "example.com/entry/status-go/generated"
+)
+var _ *shared.Problem = (status.GetStatusResponse{}).JSON400
+var _ status.TraceAlias = status.LocalTrace("trace")
+func main() {}
+`,
+      );
+      const generatedFile = 'status-go/generated/api.gen.go';
+      expect(existsSync(join(workspace, generatedFile))).toBe(false);
+      expect(existsSync(join(workspace, 'shared-go/generated'))).toBe(false);
+      const build = await runNx([
+        'run',
+        'entry-app:build',
+        '--output-style=static',
+      ]);
+      expect(build.all).toContain('status-contract:bundle');
+      expect(build.all).toContain('shared-go:codegen');
+      expect(existsSync(join(workspace, 'dist/entry-app'))).toBe(true);
+
+      const initial = readFileSync(join(workspace, generatedFile), 'utf8');
+      expect(initial).toContain('"example.com/entry/shared-go/generated"');
+      expect(initial).toContain('type TraceAlias = LocalTrace');
+      expect(initial).not.toContain('"example.com/entry/status-go/generated"');
+      expect(initial).toMatch(/JSON200\s+\*string/);
+      await git('add', '--', generatedFile);
+      const driftCheck = [
+        'run',
+        'status-go:check-generated',
+        '--output-style=static',
+      ];
+      await runNx(driftCheck);
+
+      const generation = ['run', 'status-go:codegen', '--output-style=static'];
+      const cached = await runNx(generation);
+      expect(cached.all).toMatch(/status-go:codegen\s+\[local cache\]/);
+      write('status-contract/status.yaml', statusDocument('integer'));
+      const drift = await runNx(driftCheck, 1);
+      expect(drift.all).toContain('Modified: "api.gen.go"');
+      expect(readFileSync(join(workspace, generatedFile), 'utf8')).toBe(
+        initial,
+      );
+
+      const regenerated = await runNx(generation);
+      expect(regenerated.all).not.toMatch(
+        /status-go:codegen\s+\[local cache\]/,
+      );
+      const updated = readFileSync(join(workspace, generatedFile), 'utf8');
+      expect(updated).toMatch(/JSON200\s+\*int/);
+      await runNx(driftCheck);
+
+      const configPath = 'status-go/oapi-codegen.yaml';
+      const config = readFileSync(join(workspace, configPath), 'utf8');
+      write(
+        configPath,
+        config.replace(
+          '  ../shared-contract/openapi.yaml: example.com/entry/shared-go/generated\n',
+          '',
+        ),
+      );
+      const unmapped = await runNx(generation, 1);
+      expect(unmapped.all).toContain(
+        'status-contract/status.yaml: reference "../shared-contract/openapi.yaml#/components/schemas/Problem"',
+      );
+      expect(unmapped.all).toContain(
+        'Add the key "../shared-contract/openapi.yaml"',
+      );
+      expect(readFileSync(join(workspace, generatedFile), 'utf8')).toBe(
+        updated,
+      );
+    } finally {
+      workspace = originalWorkspace;
+      nx = originalNx;
     }
   },
   timeout,

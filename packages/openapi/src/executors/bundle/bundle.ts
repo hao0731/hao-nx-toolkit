@@ -12,8 +12,12 @@ import {
   rejectDeclaredBundleInputOverlap,
 } from '../../config/bundle-output';
 import { visitContractSources } from '../../config/contract-sources';
-import { resolveOpenApiContract } from '../../devkit';
-import { openApiBundleExecutor } from '../../devkit/contract';
+import { readOpenApiPluginOptions, resolveOpenApiContract } from '../../devkit';
+import {
+  bundleOutputDiagnostic,
+  diagnostic,
+  participatesInBundleInputScan,
+} from '../../diagnostics/graph';
 import { runRedocly } from '../../tools/redocly';
 import type { BundleExecutorSchema } from './schema';
 
@@ -72,23 +76,36 @@ const bundle: PromiseExecutor<BundleExecutorSchema> = async (
     `${source} bundle output`,
   );
   const projects = Object.values(context.projectGraph.nodes);
-  const bundles = bundleLocations(
+  const coreRegistered = context.nxJsonConfiguration.plugins?.some(
+    (registration) =>
+      (typeof registration === 'string'
+        ? registration
+        : registration.plugin) === '@hao-nx-toolkit/openapi',
+  );
+  const report =
+    coreRegistered &&
+    readOpenApiPluginOptions(context.nxJsonConfiguration).onGraphError ===
+      'report';
+  const locations = bundleLocations(
     context.root,
     Object.fromEntries(projects.map(({ name, data }) => [name, data])),
+    report
+      ? (owner, cause) => {
+          if (owner === name) throw cause;
+          // Ignore recoverable peer output failures during this write. The
+          // locations still include any of the peer's concrete output claims.
+          diagnostic(cause, owner, bundleOutputDiagnostic);
+        }
+      : undefined,
   );
+  const bundles = report
+    ? locations.filter(({ owner }) => owner === name)
+    : locations;
   for (const project of projects) {
-    if (
-      !project.data.metadata?.openapi ||
-      !Object.values(project.data.targets ?? {}).some(
-        ({ executor }) =>
-          executor === openApiBundleExecutor ||
-          executor === '@hao-nx-toolkit/openapi:lint',
-      )
-    )
-      continue;
+    if (!participatesInBundleInputScan(project.data)) continue;
     const label = `Project "${project.name}"`;
     const metadata = parseOpenApiContractMetadata(
-      project.data.metadata.openapi,
+      project.data.metadata?.openapi,
       label,
     );
     rejectDeclaredBundleInputOverlap(

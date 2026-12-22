@@ -1,14 +1,36 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { safePath } from '../executors/contract';
+import { relativePath } from '../generators/locations';
 import { toolVersions } from '../tools/versions';
 
 export interface DockerRuntime {
   type: 'docker';
   image: string;
+  mode?: 'mount' | 'build';
   platform?: string;
   bufPath?: string;
+  files?: BuildFile[];
+  dockerfile?: string;
+}
+
+interface BuildFile {
+  source: string;
+  target: string;
 }
 
 export function readDockerRuntime(raw: unknown): DockerRuntime {
@@ -16,11 +38,22 @@ export function readDockerRuntime(raw: unknown): DockerRuntime {
     throw new Error('Docker runtime must be an object.');
   }
   for (const field of Object.keys(raw)) {
-    if (!['type', 'image', 'platform', 'bufPath'].includes(field)) {
+    if (
+      ![
+        'type',
+        'image',
+        'platform',
+        'bufPath',
+        'mode',
+        'files',
+        'dockerfile',
+      ].includes(field)
+    ) {
       throw new Error(`Unsupported Docker runtime field "${field}".`);
     }
   }
-  const { type, image, platform, bufPath } = raw as Record<string, unknown>;
+  const { type, image, platform, bufPath, mode, files, dockerfile } =
+    raw as Record<string, unknown>;
   if (
     type !== 'docker' ||
     typeof image !== 'string' ||
@@ -46,9 +79,25 @@ export function readDockerRuntime(raw: unknown): DockerRuntime {
       'Docker runtime bufPath must be an absolute executable path inside the image.',
     );
   }
+  if (mode !== undefined && mode !== 'mount' && mode !== 'build') {
+    throw new Error('Docker runtime mode must be mount or build.');
+  }
+  if ((files !== undefined || dockerfile !== undefined) && mode !== 'build') {
+    throw new Error('Docker runtime files and dockerfile require build mode.');
+  }
   return {
     type,
     image,
+    ...(mode === undefined ? {} : { mode }),
+    ...(files === undefined ? {} : { files: readBuildFiles(files) }),
+    ...(dockerfile === undefined
+      ? {}
+      : {
+          dockerfile: relativePath(
+            dockerfile as string,
+            'Docker runtime dockerfile',
+          ),
+        }),
     ...(platform === undefined ? {} : { platform }),
     ...(bufPath === undefined ? {} : { bufPath }),
   };
@@ -58,6 +107,48 @@ const imagePattern =
   /^(?=.{1,512}$)(?:[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?\/)*(?:[a-z0-9]+(?:[._-]+[a-z0-9]+)*)(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?(?:@sha256:[a-f0-9]{64})?$/;
 const platformPattern = /^linux\/(?:amd64|arm64)$/;
 const bufPathPattern = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.-]+)+$/;
+
+function readBuildFiles(files: unknown): BuildFile[] {
+  if (!Array.isArray(files))
+    throw new Error('Docker runtime files must be an array.');
+  const destinations = ['/input', '/work'];
+  return (files as unknown[]).map((file, index) => {
+    const label = `Docker runtime files[${index}]`;
+    if (
+      !file ||
+      typeof file !== 'object' ||
+      Array.isArray(file) ||
+      Object.keys(file).some((key) => key !== 'source' && key !== 'target')
+    ) {
+      throw new Error(`${label} must declare a source and target.`);
+    }
+    const { source, target } = file as Record<string, unknown>;
+    const path = relativePath(
+      source,
+      `${label}.source ${JSON.stringify(source)}`,
+    );
+    if (typeof target !== 'string' || !bufPathPattern.test(target)) {
+      throw new Error(
+        `${label}.target ${JSON.stringify(target)} must be an absolute container path.`,
+      );
+    }
+    const destination = target.toLowerCase();
+    if (
+      destinations.some(
+        (existing) =>
+          destination === existing ||
+          destination.startsWith(existing + '/') ||
+          existing.startsWith(destination + '/'),
+      )
+    ) {
+      throw new Error(
+        `Overlapping Docker runtime file destination ${JSON.stringify(target)} at ${label}.target.`,
+      );
+    }
+    destinations.push(destination);
+    return { source: path, target };
+  });
+}
 
 const commandTimeout = 30_000;
 const generateTimeout = 300_000;
@@ -96,7 +187,7 @@ async function docker(
     else if (failure.code === 'ENOENT')
       detail = 'Docker CLI is missing from PATH';
     throw new Error(
-      `Docker ${phase} failed: ${detail || 'check Docker and the local image'}.`,
+      `Docker ${phase} failed: ${detail || (phase.startsWith('Buildx') ? 'check the Docker builder and selected platform' : 'check Docker and the local image')}.`,
       { cause },
     );
   }
@@ -241,6 +332,7 @@ interface GenerationPaths {
   imagePath: string;
   templatePath: string;
   outputBase: string;
+  workspaceRoot?: string;
 }
 
 export async function runDockerGeneration(
@@ -249,6 +341,7 @@ export async function runDockerGeneration(
   signal?: AbortSignal,
 ): Promise<void> {
   const settings = readDockerRuntime(runtime);
+  if (settings.mode === 'build') return runBuild(settings, paths, signal);
   await assertLocalDaemon(signal);
   const mounts = await Promise.all([
     bind(paths.imagePath, '/input/schema.binpb', false),
@@ -274,6 +367,105 @@ export async function runDockerGeneration(
     generateTimeout,
     signal,
   );
+}
+
+const bundledDockerfile = (hasFiles: boolean) => `ARG BASE_IMAGE
+FROM \${BASE_IMAGE} AS generate
+ARG BUF_PATH
+ENV HOME=/tmp XDG_CACHE_HOME=/tmp
+COPY schema.binpb buf.gen.yaml /input/
+${hasFiles ? 'COPY files/ /\n' : ''}WORKDIR /work
+RUN test "$("$BUF_PATH" --version)" = "${toolVersions['@bufbuild/buf']}" || { echo "Expected Buf ${toolVersions['@bufbuild/buf']} in the Docker image" >&2; exit 1; }
+RUN "$BUF_PATH" generate /input/schema.binpb --template /input/buf.gen.yaml --output /work --disable-symlinks
+FROM scratch AS export
+COPY --from=generate /work/ /
+`;
+
+async function runBuild(
+  settings: DockerRuntime,
+  paths: GenerationPaths,
+  signal?: AbortSignal,
+): Promise<void> {
+  const context = await mkdtemp(
+    join(dirname(paths.outputBase), 'build-context-'),
+  );
+  try {
+    await copyFile(paths.imagePath, join(context, 'schema.binpb'));
+    await copyFile(paths.templatePath, join(context, 'buf.gen.yaml'));
+    for (const file of settings.files ?? []) {
+      const { source, mode } = buildInput(
+        paths.workspaceRoot,
+        file.source,
+        'file source',
+      );
+      const destination = join(context, 'files', file.target.slice(1));
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(source, destination);
+      await chmod(destination, mode & 0o777);
+    }
+    const dockerfile = join(context, 'Dockerfile');
+    if (settings.dockerfile !== undefined) {
+      const { source } = buildInput(
+        paths.workspaceRoot,
+        settings.dockerfile,
+        'dockerfile',
+      );
+      await copyFile(source, dockerfile);
+    } else {
+      await writeFile(
+        dockerfile,
+        bundledDockerfile(Boolean(settings.files?.length)),
+      );
+    }
+    const platform =
+      settings.platform ??
+      (process.arch === 'arm64' ? 'linux/arm64' : 'linux/amd64');
+    const destination = await realpath(paths.outputBase);
+    const dest = 'dest=' + destination;
+    const exporter =
+      'type=local,' +
+      (/[",\r\n]/.test(dest) ? '"' + dest.replaceAll('"', '""') + '"' : dest);
+    signal?.throwIfAborted();
+    await docker(
+      'Buildx generation',
+      [
+        'buildx',
+        'build',
+        '--platform',
+        platform,
+        '--build-arg',
+        'BASE_IMAGE=' + settings.image,
+        '--build-arg',
+        'BUF_PATH=' + (settings.bufPath ?? '/usr/local/bin/buf'),
+        '--target',
+        'export',
+        '--output',
+        exporter,
+        context,
+      ],
+      generateTimeout,
+      signal,
+    );
+  } finally {
+    await rm(context, { recursive: true, force: true });
+  }
+}
+
+function buildInput(
+  workspaceRoot: string | undefined,
+  file: string,
+  label: string,
+) {
+  if (!workspaceRoot)
+    throw new Error('Docker build inputs require the workspace root.');
+  const source = safePath(workspaceRoot, file);
+  const stat = lstatSync(source, { throwIfNoEntry: false });
+  if (!stat?.isFile()) {
+    throw new Error(
+      `Docker runtime ${label} "${file}" must be an existing ordinary file.`,
+    );
+  }
+  return { source, mode: stat.mode };
 }
 
 async function assertLocalDaemon(signal?: AbortSignal) {
