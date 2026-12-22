@@ -9,9 +9,7 @@ Start in the root of an existing Nx workspace running a stable version of Nx
 `^23.2.0 || ^24.0.0`. The commands use pnpm. With npm, replace `pnpm nx` with
 `npx nx`.
 
-> This plugin is awaiting its first public npm release. The commands below
-> require a registry that provides `@hao-nx-toolkit/protobuf`. To try it before
-> release, follow the [inventory RPC example](../../examples/protobuf-only/).
+For a complete walkthrough, see the [inventory RPC example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/protobuf-only/).
 
 With pnpm 11, if your workspace requires a build script decision, add
 `"@bufbuild/buf": false` under `allowBuilds` in `pnpm-workspace.yaml` before
@@ -219,8 +217,8 @@ files outside the output directory. If you need to compare the result with
 direct Buf generation, use the same template and working directory, pass the
 contract image, and select a separate output base with `--output`.
 
-See [Node code generation](../../docs/protobuf-node.md) for a Windows and POSIX example.
-See [Docker code generation](../../docs/protobuf-runtime.md) for the container
+See [Node code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-node.md) for a Windows and POSIX example.
+See [Docker code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-runtime.md) for the container
 workflow.
 
 ## Connect a consumer build

@@ -14,7 +14,7 @@ pnpm nx run shipping-api:lint
 pnpm nx run shipping-api:bundle
 ```
 
-Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdiff`. Use the [Core-only example](../../examples/openapi-only/) to try a local tarball before publishing. After manual or tarball installation, run `pnpm nx g @hao-nx-toolkit/openapi:init`. That generator registers Core, installs Redocly CLI 2.97.0 by default, and retains an existing compatible stable Redocly 2.x declaration. It accepts `--skipInstall`, `--skipFormat`, and `--governance`, each false by default.
+Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdiff`. Use the [Core-only example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/openapi-only/) to try a local tarball before publishing. After manual or tarball installation, run `pnpm nx g @hao-nx-toolkit/openapi:init`. That generator registers Core, installs Redocly CLI 2.97.0 by default, and retains an existing compatible stable Redocly 2.x declaration. It accepts `--skipInstall`, `--skipFormat`, and `--governance`, each false by default.
 
 `contract` requires `name` and accepts `directory` (default `contracts/openapi/<name>`), `title` (project name), `apiVersion` (`1.0.0`), `specVersion` (`3.0.3`), `format` (`yaml` or `json`), `layout` (`modular` or `single`), and comma-separated `tags`. The first listed format and layout are the defaults. The modular layout illustrates local references alongside the entry document. Use `adopt` for an existing document and its local Redocly configuration. The generator accepts optional `redoclyConfig` and otherwise reuses `redocly.yaml` or `redocly.yml` when present.
 
@@ -102,6 +102,6 @@ pnpm nx g @hao-nx-toolkit/openapi:init --governance=true
 pnpm nx run openapi-governance:check-deletions --against=origin/main
 ```
 
-Run the governance task independently of affected selection so it can detect projects absent from the current graph. It uses workspace `breaking.against` and `breaking.renames` by default and accepts overrides for both. See the [GitLab merge request example](../../examples/gitlab/).
+Run the governance task independently of affected selection so it can detect projects absent from the current graph. It uses workspace `breaking.against` and `breaking.renames` by default and accepts overrides for both. See the [GitLab merge request example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/gitlab/).
 
 Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project shipping-api --json` to inspect inferred targets and `pnpm nx run shipping-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation. The public `@hao-nx-toolkit/openapi/devkit` entry exposes the typed contract descriptor and bundle task helpers for other Nx plugins.

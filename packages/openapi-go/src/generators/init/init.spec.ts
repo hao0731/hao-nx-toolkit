@@ -65,10 +65,11 @@ describe('OpenAPI Go init', () => {
 
   it('rejects an incompatible Core version before writing settings', async () => {
     const tree = workspace();
+    const { version } = createRequire(__filename)('../../../package.json');
     installCore(tree.root, '0.2.0');
     const original = tree.listChanges();
     await expect(initGenerator(tree)).rejects.toThrow(
-      /Core 0\.2\.0.*\^0\.3\.1/,
+      `Core 0.2.0 and requires ^${version}`,
     );
     expect(tree.listChanges()).toEqual(original);
   });

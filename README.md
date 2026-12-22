@@ -15,7 +15,7 @@ A collection of practical Nx plugins for your workspace. Install the plugins you
 
 See each plugin's README for installation, configuration, and usage. Explore the [contract examples](./examples/README.md), including [checkout with generated gRPC stubs and event models](./examples/ecommerce-checkout/), and the [GitLab merge request example](./examples/gitlab/README.md).
 
-AsyncAPI and Protobuf are awaiting their first public npm release. You can
+You can
 [try them in an isolated workspace](./examples/README.md#asyncapi-and-protobuf)
 without changing your application.
 
@@ -35,22 +35,22 @@ Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx 
 
 | Hao Nx Toolkit version         | Declared Nx range      | Verified Nx versions                           |
 | ------------------------------ | ---------------------- | ---------------------------------------------- |
-| `0.3.1` (development)          | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
+| `0.4.0` (published 2026-12-22) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
+| `0.3.1` (pre-0.4.0 testing)    | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.3.0` (published 2026-10-23) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0`         |
 | `0.0.1` (development)          | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
 | `0.1.0` (published 2026-10-17) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
 | `0.2.0` (published 2026-10-18) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
 
-The table lists the versions tested for each release. For the development
-version, [CI](https://github.com/hao0731/hao-nx-toolkit/actions/runs/50798766086)
+The table lists the versions tested for each release. For the pre-release contract plugins, [CI](https://github.com/hao0731/hao-nx-toolkit/actions/runs/50798766086)
 also verified all four listed Nx versions on Linux and npm installation on
 Windows. Check the release notes for the plugins included in each version.
 
 ## Releases
 
-Version **0.3.0** was published to npm on **2026-10-23 (Asia/Taipei)**. Install [@hao-nx-toolkit/golang@0.3.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.3.0) and [@hao-nx-toolkit/project-boundary@0.3.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.3.0); both have `latest` set to `0.3.0`.
+Version **0.4.0** was published to npm on 2026-12-22 for all six plugins. It adds OpenAPI, AsyncAPI, and Protobuf contract checks, Go HTTP code generation, and Go and Java event models and gRPC stubs. See the [release notes](./docs/releases/0.4.0.md) for installation, prerequisites, and validation.
 
-Read the [0.3.0 release notes](./docs/releases/0.3.0.md) for Nx 24 support, retained Nx 23 compatibility, validation, and dependency-audit limitations. Registry tarballs match the inspected artifacts, and public-registry smoke tests passed on Nx 23.2.0 and 24.0.0.
+The previous npm release, **0.3.1**, fixed package resolution for `project-boundary` under `@org/source`.
 
 See the [release guide](./docs/releasing.md), [changelog](./CHANGELOG.md), and [first release notes](./docs/releases/0.1.0.md) for process and history.
 

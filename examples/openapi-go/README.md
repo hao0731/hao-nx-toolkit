@@ -4,8 +4,8 @@ Put Go 1.26.2 and oapi-codegen 2.9.0 on PATH and [pack both plugins](../README.m
 
 ```sh
 sh examples/openapi-go/run.sh \
-  /path/to/hao-nx-toolkit-openapi-0.3.1.tgz \
-  /path/to/hao-nx-toolkit-openapi-go-0.3.1.tgz
+  /path/to/hao-nx-toolkit-openapi-0.4.0.tgz \
+  /path/to/hao-nx-toolkit-openapi-go-0.4.0.tgz
 ```
 
 The storefront requests a shipping quote from `shipping-service` using `POST /shipping/quotes`. The demo adopts a single contract and generates a chi Strict Server and HTTP client in ephemeral mode.
