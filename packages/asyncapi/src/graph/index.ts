@@ -252,7 +252,11 @@ export const createNodesV2: CreateNodesV2 = [
             diagnostic(cause, file, 'ASYNCAPI_GRAPH_INPUT', name),
           );
           discovered?.contracts.add(root);
-          const { output } = resolveAsyncApiBundle(name, options);
+          const claim = resolveAsyncApiBundle(name, options);
+          // Nx combines claims from the manifests each registration selected.
+          // Keep the claim even if the target cannot be inferred.
+          inputs.bundleClaims = [claim];
+          const { output } = claim;
           workspacePath(context.workspaceRoot, 'bundle output', output);
           const outputPattern = `{workspaceRoot}/${output}`;
           const targets: Record<string, TargetConfiguration> = {};

@@ -52,12 +52,18 @@ export function diagnostic(
 // registrations use equal options with different include and exclude patterns.
 const registrations = new WeakMap<object, Map<string, RegistrationState>>();
 
+export interface AsyncApiBundleClaim {
+  target: string;
+  output: string;
+}
+
 export interface AsyncApiInputDiscovery {
   source: string;
   files: string[];
   referencesComplete: boolean;
   rulesComplete: boolean;
   safetyFiles: string[];
+  bundleClaims?: AsyncApiBundleClaim[];
 }
 
 type RegistrationState = {

@@ -81,11 +81,22 @@ export const createDependencies: CreateDependencies = (
   const contractInputs = new Set<string>();
   // Nx merges discovery results from every registration before dependencies.
   // Use those participating inputs for safety, even when a target was rejected.
-  for (const project of Object.values(projects)) {
+  const participatingOutputs: Array<readonly [string, string]> = [];
+  for (const [name, project] of Object.entries(projects)) {
     const discovered: AsyncApiInputDiscovery | undefined =
       project.metadata?.asyncapiInputDiscovery;
     if (Array.isArray(discovered?.safetyFiles))
       for (const file of discovered.safetyFiles) contractInputs.add(file);
+    if (Array.isArray(discovered?.bundleClaims)) {
+      for (const claim of discovered.bundleClaims) {
+        if (
+          typeof claim?.target === 'string' &&
+          typeof claim.output === 'string'
+        ) {
+          participatingOutputs.push([name + ':' + claim.target, claim.output]);
+        }
+      }
+    }
   }
   const foreignOutputs = foreignContractOutputs(Object.entries(projects));
   for (const [name, project] of Object.entries(projects)) {
@@ -172,12 +183,11 @@ export const createDependencies: CreateDependencies = (
           type: DependencyType.implicit as const,
         });
       }
-      const { target: bundleTargetName, output } =
+      const { target: bundleTarget, output } =
         bundle ?? resolveAsyncApiBundle(name, options);
-      if (report)
-        workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
-      bundleOutputs.set(name + ':' + bundleTargetName, { name, file, output });
+      bundleOutputs.set(name + ':' + bundleTarget, { name, file, output });
       if (report) {
+        workspacePath(workspaceRoot, 'AsyncAPI bundle output', output);
         // Referenced files still participate in affected selection even if
         // another plugin replaced all inferred targets.
         let replaced = false;
@@ -205,6 +215,7 @@ export const createDependencies: CreateDependencies = (
     }
   }
   const outputs = [
+    ...participatingOutputs,
     ...Array.from(
       bundleOutputs,
       ([label, { output }]) => [label, output] as const,

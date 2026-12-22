@@ -3854,3 +3854,142 @@ it(
     }),
   180_000,
 );
+
+it.each(['peer first', 'scoped peer first'])(
+  'blocks both bundle writers when scoped registrations resolve to the same output (%s)',
+  (order) =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const write = (file: string, value: string | object) =>
+        writeFile(
+          join(workspace, file),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const config = JSON.parse(
+        await readFile(join(workspace, 'nx.json'), 'utf8'),
+      );
+      const peer = {
+        plugin: pluginName,
+        options: {
+          onGraphError: 'report',
+          bundleDirectory: 'dist/contracts/asyncapi/@org',
+          bundleTargetName: 'archive',
+        },
+        include: ['peer/**', 'events/**'],
+        exclude: ['events/**'],
+      };
+      const scoped = {
+        plugin: pluginName,
+        options: { onGraphError: 'report' },
+        include: ['events/**'],
+      };
+      const registrations =
+        order === 'peer first' ? [peer, scoped] : [scoped, peer];
+      const output = 'dist/contracts/asyncapi/@org/peer/asyncapi.yaml';
+      const check = () => nx(['run', 'fixture:check', '--output-style=static']);
+      await write('fixture/project.json', {
+        name: 'fixture',
+        targets: {
+          check: { executor: pluginName + ':check-graph', cache: false },
+          healthy: { command: 'node --version' },
+        },
+      });
+      for (const [name, root] of [
+        ['peer', 'peer'],
+        ['@org/peer', 'events'],
+      ]) {
+        await mkdir(join(workspace, root));
+        await write(root + '/project.json', {
+          name,
+          metadata: { asyncapi: { entry: 'api.yaml' } },
+        });
+        await write(
+          root + '/api.yaml',
+          'asyncapi: 3.0.0\ninfo: { title: ' +
+            root +
+            ', version: 1.0.0 }\nchannels: {}\n',
+        );
+      }
+      const writers = [
+        { registration: peer, task: 'peer:archive' },
+        { registration: scoped, task: '@org/peer:bundle' },
+      ];
+      for (const { registration, task } of writers) {
+        await write('nx.json', { ...config, plugins: [registration] });
+        const bundle = ['run', task, '--output-style=static'];
+        await nx(bundle);
+        expect((await nx(bundle)).stdout).toMatch(
+          /\[(?:local cache|existing outputs match the cache)/,
+        );
+      }
+
+      await write('nx.json', { ...config, plugins: registrations });
+      const messages = writers.map(
+        ({ task }) => task + ' bundle output "' + output + '" overlaps',
+      );
+      const report = check();
+      for (const message of messages) {
+        await expect(report).rejects.toMatchObject({
+          exitCode: 1,
+          stdout: expect.stringContaining(message),
+        });
+      }
+      for (const [{ task }, message] of writers.map(
+        (writer, index) => [writer, messages[index]] as const,
+      )) {
+        for (const flags of [[], ['--skip-nx-cache']]) {
+          await write(output, 'preserve existing output');
+          const failure = await nx([
+            'run',
+            task,
+            '--output-style=static',
+            ...flags,
+          ]).catch(
+            (error: { exitCode: number; stdout: string; stderr: string }) =>
+              error,
+          );
+          expect(failure.exitCode).toBe(1);
+          expect(failure.stdout + failure.stderr).toContain(message);
+          expect(await readFile(join(workspace, output), 'utf8')).toBe(
+            'preserve existing output',
+          );
+        }
+      }
+      await expect(
+        nx(['run', 'fixture:healthy', '--output-style=static']),
+      ).resolves.toMatchObject({ exitCode: 0 });
+
+      const updateScopedDirectory = (bundleDirectory: string) =>
+        write('nx.json', {
+          ...config,
+          plugins: registrations.map((registration) =>
+            registration === scoped
+              ? { ...scoped, options: { ...scoped.options, bundleDirectory } }
+              : registration,
+          ),
+        });
+
+      // A nested claim still conflicts when its initial path check fails
+      // because the other writer already has a file at the parent path.
+      await updateScopedDirectory(output);
+      const nestedReport = check();
+      for (const message of [
+        messages[0],
+        '@org/peer:bundle bundle output "' +
+          output +
+          '/@org/peer/asyncapi.yaml" overlaps',
+      ]) {
+        await expect(nestedReport).rejects.toMatchObject({
+          exitCode: 1,
+          stdout: expect.stringContaining(message),
+        });
+      }
+
+      await updateScopedDirectory('dist/events');
+      await expect(check()).resolves.toMatchObject({ exitCode: 0 });
+      for (const { task } of writers)
+        await expect(
+          nx(['run', task, '--output-style=static']),
+        ).resolves.toMatchObject({ exitCode: 0 });
+    }),
+  180_000,
+);
