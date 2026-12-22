@@ -44,9 +44,9 @@ export const createDependencies: CreateDependencies = async (
     assertNoOutputSymlinks,
     readGeneratedProject,
   } = await getGeneratedProjectConfig();
-  const projectRoots = Object.entries(projects).map(([name, { root }]) => ({
+  const projectRoots = Object.entries(projects).map(([name, project]) => ({
+    ...project,
     name,
-    root,
   }));
 
   const fileOwners = new Map<string, string>();
@@ -115,15 +115,7 @@ export const createDependencies: CreateDependencies = async (
     if (source === target) {
       throw new Error(`"${marker}" must point to a separate contract project.`);
     }
-    assertOutputOwnership(
-      workspaceRoot,
-      source,
-      settings.outputDirectory,
-      projectRoots,
-    );
-    assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
-    assertNoBundleOutputOverlap(workspaceRoot, settings.outputDirectory, graph);
-
+    if (!onOpenApiGoError) assertSafeOutput();
     const bundleDependency = createBundleDependency(contract);
     const codegen = requireBundleTarget(
       project.targets?.[codegenTargetName],
@@ -201,6 +193,23 @@ export const createDependencies: CreateDependencies = async (
         onOpenApiGoError
           ? { source, target, type: DependencyType.implicit }
           : dependency,
+      );
+    }
+    if (onOpenApiGoError) assertSafeOutput();
+
+    function assertSafeOutput() {
+      assertOutputOwnership(
+        workspaceRoot,
+        source,
+        settings.outputDirectory,
+        projectRoots,
+        !!onOpenApiGoError,
+      );
+      assertNoOutputSymlinks(workspaceRoot, settings.outputFile);
+      assertNoBundleOutputOverlap(
+        workspaceRoot,
+        settings.outputDirectory,
+        graph,
       );
     }
   }

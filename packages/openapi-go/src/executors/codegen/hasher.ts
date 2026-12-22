@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import {
   assertNoOutputSymlinks,
+  assertOutputOwnership,
   readGeneratedProject,
 } from '../../config/project';
 import { assertCacheableOutput } from './publish';
@@ -30,6 +31,16 @@ const hashCodegen: CustomHasher = async (task, context) => {
     process.env;
   const { config, manifest, outputDirectory, templateFiles } =
     readGeneratedProject(workspaceRoot, node.data.root);
+  assertOutputOwnership(
+    workspaceRoot,
+    project,
+    outputDirectory,
+    Object.values(context.projectGraph.nodes).map(({ name, data }) => ({
+      ...data,
+      name,
+    })),
+    true,
+  );
   const entryFiles =
     manifest.source === 'entry'
       ? readOpenApiContractSources(

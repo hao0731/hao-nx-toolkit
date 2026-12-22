@@ -111,9 +111,10 @@ export async function withStagedGeneration<T>(
     name,
     settings.outputDirectory,
     Object.values(context.projectGraph.nodes).map((node) => ({
+      ...node.data,
       name: node.name,
-      root: node.data.root,
     })),
+    true,
   );
   assertNoOutputSymlinks(context.root, settings.outputFile);
   const contract = resolveOpenApiContract(

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { createDependencies, createNodesV2 } from '../index';
+import { createDependencies, createMetadata, createNodesV2 } from '../index';
 
 it.each([
   ['invalid JSON', '{', '', 'JSON'],
@@ -177,3 +177,145 @@ it('restores the report-mode contract edge after repairing only the Go YAML', as
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+it.each([
+  ['openapi-go', 'openapi-go.json', '{', 'OPENAPI_GO_GRAPH_MANIFEST'],
+  [
+    'asyncapi',
+    'asyncapi.codegen.json',
+    '{"mode":"template","template":"missing","outputDirectory":"client"}',
+    'ASYNCAPI_GRAPH_MANIFEST',
+  ],
+  [
+    'protobuf',
+    'protobuf.codegen.json',
+    '{"contract":"inventory","config":"buf.gen.yaml","outputDirectory":"separate","generatedMode":"ephemeral"}',
+    undefined,
+  ],
+])(
+  'diagnoses a conflicting %s ancestor while keeping the client contract edge',
+  async (protocol, file, manifest, code) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-ancestor-json-'));
+    try {
+      const root = 'parent/client';
+      mkdirSync(join(workspaceRoot, root), { recursive: true });
+      const parentMarker = 'parent/' + file;
+      const marker = root + '/openapi-go.json';
+      const yaml = root + '/oapi-codegen.yaml';
+      writeFileSync(join(workspaceRoot, parentMarker), manifest);
+      writeFileSync(
+        join(workspaceRoot, marker),
+        JSON.stringify({
+          contract: 'shipping',
+          config: 'oapi-codegen.yaml',
+          outputDirectory: 'generated',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      writeFileSync(
+        join(workspaceRoot, yaml),
+        'package: client\noutput: generated/client.gen.go\n',
+      );
+      const options = { onGraphError: 'report' };
+      const context = {
+        workspaceRoot,
+        nxJsonConfiguration: {
+          plugins: [
+            { plugin: '@hao-nx-toolkit/openapi-go', options },
+            '@hao-nx-toolkit/openapi',
+            { plugin: '@hao-nx-toolkit/asyncapi', options },
+          ],
+        },
+      };
+      const nodes = await createNodesV2[1](
+        protocol === 'openapi-go' ? [parentMarker, marker] : [marker],
+        options,
+        context,
+      );
+      const report = {
+        plugin: '@hao-nx-toolkit/' + protocol,
+        file: parentMarker,
+        code,
+        message: 'Repair the generation manifest.',
+      };
+      const parent =
+        protocol === 'openapi-go'
+          ? nodes[0][1].projects?.parent
+          : code
+            ? { metadata: { contractDiagnostics: { [protocol]: [report] } } }
+            : {
+                metadata: { protobufCodegen: true },
+                targets: {
+                  generate: {
+                    executor: '@hao-nx-toolkit/protobuf:codegen',
+                    outputs: ['{projectRoot}/client/**/*'],
+                  },
+                },
+              };
+      const client = nodes.at(-1)?.[1].projects?.[root];
+      if (code) {
+        expect(parent?.metadata?.contractDiagnostics?.[protocol]).toEqual([
+          expect.objectContaining({ file: parentMarker, code }),
+        ]);
+      }
+      const fileMap = {
+        projectFileMap: {
+          parent: [{ file: parentMarker, hash: 'malformed' }],
+          client: [
+            { file: marker, hash: 'manifest' },
+            { file: yaml, hash: 'native' },
+          ],
+        },
+        nonProjectFiles: [],
+      };
+      const projects = {
+        parent: { ...parent, root: 'parent' },
+        client: { ...client, root },
+        shipping: {
+          root: 'shipping',
+          metadata: { openapi: { entry: 'openapi.yaml' } },
+          targets: {
+            bundle: {
+              executor: '@hao-nx-toolkit/openapi:bundle',
+              outputs: ['{workspaceRoot}/dist/contracts/shipping/openapi.yaml'],
+            },
+          },
+        },
+      };
+      const links = await createDependencies(options, {
+        ...context,
+        projects,
+        fileMap,
+        filesToProcess: fileMap,
+        externalNodes: {},
+      });
+      expect(links).toEqual([
+        expect.objectContaining({ source: 'client', target: 'shipping' }),
+      ]);
+      const metadata = createMetadata(
+        {
+          nodes: Object.fromEntries(
+            Object.entries(projects).map(([name, data]) => [
+              name,
+              { name, data, type: 'lib' },
+            ]),
+          ),
+          dependencies: {},
+        },
+        options,
+        context,
+      );
+      expect(
+        metadata.client?.metadata.contractDiagnostics['openapi-go'],
+      ).toEqual([
+        expect.objectContaining({
+          file: marker,
+          code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+          message: expect.stringContaining(parentMarker),
+        }),
+      ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);

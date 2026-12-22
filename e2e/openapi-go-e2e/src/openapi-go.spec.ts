@@ -271,6 +271,128 @@ it(
 );
 
 it(
+  'blocks warm and uncached codegen under a malformed Go ancestor until it is repaired',
+  async () => {
+    const originalNxJson = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(originalNxJson.toString());
+    const registration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === adapter,
+    );
+    registration.options.onGraphError = 'report';
+    const parent = 'libs/ancestor-ownership';
+    const child = parent + '/client';
+    const marker = parent + '/openapi-go.json';
+    const childArtifact = child + '/generated/client.gen.go';
+    const manifest = {
+      contract: 'shipping-api',
+      config: 'oapi-codegen.yaml',
+      outputDirectory: 'generated',
+      generatedMode: 'ephemeral',
+    };
+    const parentManifest = JSON.stringify({
+      ...manifest,
+      outputDirectory: 'isolated',
+    });
+    const generation = [
+      'run',
+      'ancestor-client:generate-go',
+      '--output-style=static',
+    ];
+    const check = ['run', 'ancestor-contracts:check', '--output-style=static'];
+    try {
+      write('nx.json', JSON.stringify(configuration));
+      write(
+        'ancestor-contracts/project.json',
+        JSON.stringify({
+          name: 'ancestor-contracts',
+          targets: {
+            check: { executor: adapter + ':check-graph', cache: false },
+          },
+        }),
+      );
+      write(parent + '/project.json', '{"name":"ancestor-parent"}');
+      write(marker, parentManifest);
+      write(
+        parent + '/oapi-codegen.yaml',
+        'package: parent\ngenerate: {client: true}\noutput: isolated/client.gen.go\n',
+      );
+      write(child + '/project.json', '{"name":"ancestor-client"}');
+      write(child + '/openapi-go.json', JSON.stringify(manifest));
+      write(
+        child + '/oapi-codegen.yaml',
+        'package: client\ngenerate: {client: true}\noutput: generated/client.gen.go\n',
+      );
+
+      await runNx(check);
+      await runNx(generation);
+      const generated = readFileSync(join(workspace, childArtifact), 'utf8');
+      expect(generated).toContain('func NewClient(');
+      rmSync(join(workspace, childArtifact));
+      const restored = await runNx(generation);
+      expect(restored.all).toMatch(
+        /ancestor-client:generate-go.*\[local cache\]/,
+      );
+      expect(readFileSync(join(workspace, childArtifact), 'utf8')).toBe(
+        generated,
+      );
+
+      write(
+        childArtifact,
+        generated + '\n// Keep these bytes while ownership is unresolved.\n',
+      );
+      const before = snapshot(child + '/generated');
+      write(marker, '{');
+      const projects = await runNx(['show', 'projects', '--json']);
+      expect(JSON.parse(projects.stdout)).toEqual(
+        expect.arrayContaining([
+          'ancestor-client',
+          'ancestor-parent',
+          'shipping-api',
+        ]),
+      );
+      const failure = await runNx(check, 1);
+      expect(failure.all).toContain('OPENAPI_GO_GRAPH_MANIFEST');
+      expect(failure.all).toContain(marker);
+      expect(failure.all).toContain('Fix the JSON syntax');
+      for (const args of [generation, [...generation, '--skip-nx-cache']]) {
+        const blocked = await runNx(args, 1);
+        expect(blocked.all).toContain('cannot establish ownership');
+        expect(blocked.all).toContain(marker);
+        expect(blocked.all).not.toMatch(
+          /ancestor-client:generate-go.*\[local cache\]/,
+        );
+        expect(snapshot(child + '/generated')).toEqual(before);
+      }
+      await runNx(['run', project + ':generate-go', '--output-style=static']);
+
+      write(marker, parentManifest);
+      await runNx(check);
+      const repaired = await runNx([
+        'show',
+        'project',
+        'ancestor-client',
+        '--json',
+      ]);
+      expect(
+        JSON.parse(repaired.stdout).metadata?.contractDiagnostics,
+      ).toBeUndefined();
+      await runNx([...generation, '--skip-nx-cache']);
+      expect(readFileSync(join(workspace, childArtifact), 'utf8')).toBe(
+        generated,
+      );
+    } finally {
+      rmSync(join(workspace, parent), { recursive: true, force: true });
+      rmSync(join(workspace, 'ancestor-contracts'), {
+        recursive: true,
+        force: true,
+      });
+      write('nx.json', originalNxJson);
+    }
+  },
+  timeout,
+);
+
+it(
   'builds a committed strict Echo v5 server with a model and checks its generated output',
   async () => {
     await runNx([

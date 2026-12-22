@@ -36,8 +36,7 @@ export function diagnostic(
       plugin,
       file,
       code,
-      message:
-        'Fix the JSON syntax in the OpenAPI Go manifest. ' + cause.message,
+      message: 'Fix the JSON syntax in ' + file + '. ' + cause.message,
     };
   }
   if (cause instanceof YAMLParseError) {
