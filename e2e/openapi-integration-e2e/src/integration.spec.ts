@@ -1205,42 +1205,6 @@ it(
 );
 
 it(
-  'reports removal even after the generated projects and Consumer connections are removed',
-  async () => {
-    const target = 'openapi-governance:check-deletions';
-    const baseline = await git('rev-parse', 'HEAD');
-    const check = () =>
-      nx('run', target, `--against=${baseline}`, '--output-style=static');
-    expect(await check()).toContain('are accounted for');
-
-    for (const path of [
-      shipping,
-      `${generated}/${server}`,
-      `${generated}/${client}`,
-    ]) {
-      rmSync(join(workspace, path), { recursive: true });
-    }
-    for (const name of ['shipping-service', 'storefront']) {
-      json(`apps/${name}/project.json`, { name, projectType: 'application' });
-    }
-    const projects: string[] = JSON.parse(
-      await nx('show', 'projects', '--json'),
-    );
-    expect(projects).toEqual(
-      expect.arrayContaining(['audit-api', 'shipping-service', 'storefront']),
-    );
-    for (const removed of ['shipping-api', server, client]) {
-      expect(projects).not.toContain(removed);
-    }
-
-    await expect(check()).rejects.toThrow(
-      /removed or no longer managed.*"shipping-api"/,
-    );
-  },
-  timeout,
-);
-
-it(
   'protects the actual Go output when authored Nx outputs mask it',
   async () => {
     const sdk = 'override-sdk';
@@ -1319,6 +1283,42 @@ it(
       write('nx.json', nxConfig);
       rmSync(join(workspace, sdk), { recursive: true, force: true });
     }
+  },
+  timeout,
+);
+
+it(
+  'reports removal even after the generated projects and Consumer connections are removed',
+  async () => {
+    const target = 'openapi-governance:check-deletions';
+    const baseline = await git('rev-parse', 'HEAD');
+    const check = () =>
+      nx('run', target, `--against=${baseline}`, '--output-style=static');
+    expect(await check()).toContain('are accounted for');
+
+    for (const path of [
+      shipping,
+      `${generated}/${server}`,
+      `${generated}/${client}`,
+    ]) {
+      rmSync(join(workspace, path), { recursive: true });
+    }
+    for (const name of ['shipping-service', 'storefront']) {
+      json(`apps/${name}/project.json`, { name, projectType: 'application' });
+    }
+    const projects: string[] = JSON.parse(
+      await nx('show', 'projects', '--json'),
+    );
+    expect(projects).toEqual(
+      expect.arrayContaining(['audit-api', 'shipping-service', 'storefront']),
+    );
+    for (const removed of ['shipping-api', server, client]) {
+      expect(projects).not.toContain(removed);
+    }
+
+    await expect(check()).rejects.toThrow(
+      /removed or no longer managed.*"shipping-api"/,
+    );
   },
   timeout,
 );
