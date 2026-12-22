@@ -52,8 +52,20 @@ export function diagnostic(
 // registrations use equal options with different include and exclude patterns.
 const registrations = new WeakMap<object, Map<string, RegistrationState>>();
 
+export interface AsyncApiInputDiscovery {
+  source: string;
+  files: string[];
+  referencesComplete: boolean;
+  rulesComplete: boolean;
+  safetyFiles: string[];
+}
+
 type RegistrationState = {
-  discovery?: { contracts: Set<string>; generated: Set<string> };
+  discovery?: {
+    contracts: Set<string>;
+    generated: Set<string>;
+    governance: Set<string>;
+  };
   reports?: Map<string, ContractDiagnostic[]>;
 };
 
@@ -69,6 +81,7 @@ export function startDiscovery(workspace: string, options: object) {
   const discovery = {
     contracts: new Set<string>(),
     generated: new Set<string>(),
+    governance: new Set<string>(),
   };
   registrationState(workspace, options).discovery = discovery;
   return discovery;

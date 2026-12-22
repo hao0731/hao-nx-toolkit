@@ -490,3 +490,155 @@ it.each([
     }
   },
 );
+
+it.each([undefined, { onGraphError: 'throw' }])(
+  'keeps a strict registration scoped while protecting report-mode writers (%j)',
+  async (strictOptions) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-scoped-'));
+    try {
+      const reportOptions = {
+        onGraphError: 'report',
+        bundleTargetName: 'archive',
+        bundleDirectory: 'dist/event-bundles',
+      };
+      const output = 'dist/event-bundles/peer/asyncapi.yaml';
+      const files: Record<string, string> = {
+        'peer/api.yaml': 'asyncapi: 3.0.0',
+        [output]: 'asyncapi: 3.0.0',
+        'shared/payload.yaml': 'type: string',
+        'events/api.yaml': [
+          'asyncapi: 3.0.0',
+          'components:',
+          '  peer: { $ref: ../' + output + ' }',
+          '  shared: { $ref: ../shared/payload.yaml }',
+        ].join('\n'),
+      };
+      for (const name of ['events', 'peer']) {
+        files[name + '/project.json'] = JSON.stringify({
+          name,
+          metadata: { asyncapi: { entry: 'api.yaml' } },
+        });
+      }
+      for (const [path, value] of Object.entries(files)) {
+        mkdirSync(join(workspaceRoot, path, '..'), { recursive: true });
+        writeFileSync(join(workspaceRoot, path), value);
+      }
+      const plugin = '@hao-nx-toolkit/asyncapi';
+      const context = {
+        workspaceRoot,
+        nxJsonConfiguration: {
+          plugins: [
+            { plugin, include: ['events/**'], options: strictOptions },
+            { plugin, include: ['peer/**'], options: reportOptions },
+          ],
+        },
+      };
+      const infer = async (root: string, options: unknown) => {
+        const [[, { projects }]] = await createNodesV2[1](
+          [root + '/project.json'],
+          options,
+          context,
+        );
+        return { ...projects?.[root], root };
+      };
+      const projects = {
+        events: await infer('events', strictOptions),
+        peer: await infer('peer', reportOptions),
+        shared: { root: 'shared' },
+      };
+      const fileMap = {
+        projectFileMap: {
+          shared: [{ file: 'shared/payload.yaml', hash: 'shared' }],
+        },
+        nonProjectFiles: [],
+      };
+      const dependenciesContext = {
+        ...context,
+        projects,
+        fileMap,
+        filesToProcess: fileMap,
+        externalNodes: {},
+      };
+      expect(
+        await createDependencies(strictOptions, dependenciesContext),
+      ).toEqual([{ source: 'events', target: 'shared', type: 'implicit' }]);
+      expect(
+        await createDependencies(reportOptions, dependenciesContext),
+      ).toEqual([]);
+      const metadata = createMetadata(
+        { nodes: {}, dependencies: {} },
+        reportOptions,
+        context,
+      );
+      expect(metadata).toEqual({
+        peer: {
+          metadata: {
+            contractDiagnostics: {
+              asyncapi: [
+                expect.objectContaining({
+                  project: 'peer',
+                  file: 'peer/api.yaml',
+                  code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+                  message: expect.stringContaining(
+                    'peer:archive bundle output "' + output + '" overlaps',
+                  ),
+                }),
+              ],
+            },
+          },
+        },
+      });
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+it('checks caching on an authored AsyncAPI deletions target', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-governance-'));
+  try {
+    const file = 'project.json';
+    const project = {
+      name: 'governance',
+      root: '.',
+      targets: {
+        'check-deletions': {
+          executor: '@hao-nx-toolkit/asyncapi:check-deletions',
+          cache: true,
+        },
+      },
+    };
+    writeFileSync(join(workspaceRoot, file), JSON.stringify(project));
+    const options = { onGraphError: 'report' };
+    const context = {
+      workspaceRoot,
+      nxJsonConfiguration: {
+        plugins: [{ plugin: '@hao-nx-toolkit/asyncapi', options }],
+      },
+    };
+    await createNodesV2[1]([file], options, context);
+    const fileMap = { projectFileMap: {}, nonProjectFiles: [] };
+    await createDependencies(options, {
+      ...context,
+      projects: { governance: project },
+      fileMap,
+      filesToProcess: fileMap,
+      externalNodes: {},
+    });
+    const metadata = createMetadata(
+      { nodes: {}, dependencies: {} },
+      options,
+      context,
+    );
+    expect(metadata.governance?.metadata.contractDiagnostics.asyncapi).toEqual([
+      expect.objectContaining({
+        code: 'ASYNCAPI_GRAPH_DEPENDENCY',
+        file,
+        message:
+          'governance:check-deletions governance must remain uncached and run to completion.',
+      }),
+    ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});

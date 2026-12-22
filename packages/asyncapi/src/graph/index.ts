@@ -18,6 +18,7 @@ import { discoverInputs, workspacePath } from '../config/files';
 import {
   diagnostic,
   startDiscovery,
+  type AsyncApiInputDiscovery,
   type ContractDiagnostic,
 } from '../diagnostics/graph';
 import { codegenManifest } from '../config/generated';
@@ -68,6 +69,16 @@ export const createNodesV2: CreateNodesV2 = [
         let source = paths.generated ?? paths.project ?? paths.package ?? root;
         let contractMetadata: ProjectConfiguration['metadata'];
         let inputDiagnostics: ContractDiagnostic[] = [];
+        const deletionsTarget = options.checkDeletionsTargetName;
+        const deletionsExecutor = asyncapiPlugin + ':check-deletions';
+        if (
+          [project.targets, manifest.nx?.targets].some(
+            (targets) =>
+              targets?.[deletionsTarget]?.executor === deletionsExecutor,
+          )
+        ) {
+          discovered?.governance.add(root);
+        }
         try {
           const projectMetadata = project.metadata?.asyncapi;
           const packageMetadata = manifest.nx?.metadata?.asyncapi;
@@ -87,7 +98,7 @@ export const createNodesV2: CreateNodesV2 = [
                     paths.generated,
                   )
                 : undefined;
-            if (inputs) discovered?.generated.add(root);
+            discovered?.generated.add(root);
             const targetName = options.codegenTargetName;
             if (
               [
@@ -137,8 +148,9 @@ export const createNodesV2: CreateNodesV2 = [
             ];
           }
           if (project.metadata?.asyncapiGovernance === true && paths.project) {
-            const target = options.checkDeletionsTargetName;
-            const executor = asyncapiPlugin + ':check-deletions';
+            discovered?.governance.add(root);
+            const target = deletionsTarget;
+            const executor = deletionsExecutor;
             if (
               [project.targets?.[target], manifest.nx?.targets?.[target]].some(
                 (config) =>
@@ -208,8 +220,27 @@ export const createNodesV2: CreateNodesV2 = [
           // Nx's package plugin constructs its own metadata. Pass through the
           // AsyncAPI declarations used by executors and graph consumers.
           const packageBreaking = manifest.nx?.metadata?.asyncapiBreaking;
+          const inputs: AsyncApiInputDiscovery = {
+            source,
+            files: [...inputFiles],
+            referencesComplete,
+            rulesComplete,
+            safetyFiles:
+              options.onGraphError === 'report' ||
+              (referencesComplete && rulesComplete)
+                ? [...inputFiles]
+                : [
+                    ...discoverInputs(
+                      context.workspaceRoot,
+                      root,
+                      metadata,
+                      true,
+                    ).files,
+                  ],
+          };
           contractMetadata = {
             asyncapi: metadata,
+            asyncapiInputDiscovery: inputs,
             ...(options.onGraphError === 'report' && {
               asyncapiContract: true,
             }),

@@ -15,6 +15,7 @@ import {
 import {
   discoveredProjects,
   startDependencyDiagnostics,
+  type AsyncApiInputDiscovery,
 } from '../diagnostics/graph';
 import { posix } from 'node:path';
 import {
@@ -30,7 +31,11 @@ import {
 } from './generated';
 import { discoverInputs, workspacePath } from '../config/files';
 import { parseAsyncApiContractMetadata } from '../config/metadata';
-import { asyncapiPlugin, parseAsyncApiPluginOptions } from '../config/plugin';
+import {
+  asyncapiPlugin,
+  matchesPluginManifest,
+  parseAsyncApiPluginOptions,
+} from '../config/plugin';
 import {
   assertBundleIsolation,
   foreignContractOutputs,
@@ -39,14 +44,27 @@ import { resolveAsyncApiBundle } from '../devkit';
 
 export const createDependencies: CreateDependencies = (
   rawOptions,
-  { fileMap, filesToProcess, projects, workspaceRoot },
+  { fileMap, filesToProcess, nxJsonConfiguration, projects, workspaceRoot },
 ) => {
   const options = parseAsyncApiPluginOptions(rawOptions);
   const report =
     options.onGraphError === 'report'
       ? startDependencyDiagnostics(workspaceRoot, rawOptions)
       : undefined;
-  const discovery = report && discoveredProjects(workspaceRoot, rawOptions);
+  const discovery = discoveredProjects(workspaceRoot, rawOptions);
+  const registrations =
+    nxJsonConfiguration.plugins?.filter(
+      (entry) =>
+        (typeof entry === 'string' ? entry : entry.plugin) === asyncapiPlugin,
+    ) ?? [];
+  // Nx supplies no options identity for registrations with omitted options.
+  // Those registrations all use the same settings and policy.
+  const defaultRegistrations = registrations.filter(
+    (entry) => typeof entry === 'string' || entry.options === undefined,
+  );
+  const selectedByDefaultRegistration = (file: string) =>
+    registrations.length <= 1 ||
+    defaultRegistrations.some((entry) => matchesPluginManifest(file, entry));
   const recover = (project: string, file: string, cause: unknown) => {
     if (!report) throw cause;
     report(project, file, 'ASYNCAPI_GRAPH_DEPENDENCY', cause);
@@ -61,12 +79,26 @@ export const createDependencies: CreateDependencies = (
     { name: string; file: string; output: string }
   >();
   const contractInputs = new Set<string>();
+  // Nx merges discovery results from every registration before dependencies.
+  // Use those participating inputs for safety, even when a target was rejected.
+  for (const project of Object.values(projects)) {
+    const discovered: AsyncApiInputDiscovery | undefined =
+      project.metadata?.asyncapiInputDiscovery;
+    if (Array.isArray(discovered?.safetyFiles))
+      for (const file of discovered.safetyFiles) contractInputs.add(file);
+  }
   const foreignOutputs = foreignContractOutputs(Object.entries(projects));
   for (const [name, project] of Object.entries(projects)) {
     let file = posix.join(project.root, 'project.json');
     try {
       const governance = project.targets?.[options.checkDeletionsTargetName];
-      if (governance?.executor === asyncapiPlugin + ':check-deletions') {
+      if (
+        governance?.executor === asyncapiPlugin + ':check-deletions' &&
+        (registrations.length <= 1 ||
+          (discovery
+            ? discovery.governance.has(project.root)
+            : selectedByDefaultRegistration(file)))
+      ) {
         try {
           assertGovernanceTarget(
             name,
@@ -78,11 +110,15 @@ export const createDependencies: CreateDependencies = (
         }
       }
       const metadata = project.metadata?.asyncapi;
+      const discovered: AsyncApiInputDiscovery | undefined =
+        project.metadata?.asyncapiInputDiscovery;
       if (
         metadata === undefined ||
-        (report
-          ? !discovery?.contracts.has(project.root)
-          : !Object.values(project.targets ?? {}).some(({ executor }) =>
+        (discovery
+          ? !discovery.contracts.has(project.root)
+          : report ||
+            !selectedByDefaultRegistration(discovered?.source ?? file) ||
+            !Object.values(project.targets ?? {}).some(({ executor }) =>
               ['validate', 'lint', 'bundle'].some(
                 (kind) => executor === asyncapiPlugin + ':' + kind,
               ),
@@ -96,12 +132,9 @@ export const createDependencies: CreateDependencies = (
 
       const contract = parseAsyncApiContractMetadata(metadata, name);
       file = posix.join(project.root, contract.entry);
-      const { files, referencesComplete, rulesComplete } = discoverInputs(
-        workspaceRoot,
-        project.root,
-        contract,
-        options.onGraphError === 'report',
-      );
+      const { files, referencesComplete, rulesComplete } =
+        discovered ??
+        discoverInputs(workspaceRoot, project.root, contract, !!report);
       const assertInputs = () => {
         for (const [target, kind, tools] of contractTargets(options)) {
           const actual = project.targets?.[target];
@@ -193,15 +226,17 @@ export const createDependencies: CreateDependencies = (
   }
   const generated = new Set<string>();
   for (const [name, project] of Object.entries(projects)) {
+    const sourceFile = posix.join(project.root, codegenManifest);
     if (
-      report
-        ? !discovery?.generated.has(project.root)
-        : !Object.values(project.targets ?? {}).some(
+      discovery
+        ? !discovery.generated.has(project.root)
+        : report ||
+          !selectedByDefaultRegistration(sourceFile) ||
+          !Object.values(project.targets ?? {}).some(
             ({ executor }) => executor === asyncapiPlugin + ':codegen',
           )
     )
       continue;
-    const sourceFile = posix.join(project.root, codegenManifest);
     try {
       if (report && owners.get(sourceFile) !== name) {
         throw new Error(
@@ -336,6 +371,18 @@ export const createDependencies: CreateDependencies = (
             output +
             '" overlaps another project or output.',
         );
+      }
+      // Keep the legacy single-registration throw policy while applying
+      // participating-input protection in report and multi-registration graphs.
+      if (report || registrations.length > 1) {
+        const source = [...contractInputs].find((file) =>
+          overlaps(output, file),
+        );
+        if (source) {
+          throw new Error(
+            `${name}:${options.codegenTargetName} generated output "${output}" overlaps "${source}". Set a separate outputDirectory in ${sourceFile}.`,
+          );
+        }
       }
       generated.add(output);
       if (!report) addTemplateDependencies();
