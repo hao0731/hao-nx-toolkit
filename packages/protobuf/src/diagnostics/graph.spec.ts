@@ -6,77 +6,94 @@ import { expect, it, vi } from 'vitest';
 import checkGraph from '../executors/check-graph/check-graph';
 import { createDependencies, createNodesV2 } from '../index';
 
-it('reports a broken generation template without losing the Protobuf bundle target', async () => {
-  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-diagnostics-'));
-  try {
-    for (const root of ['api', 'stubs']) mkdirSync(join(workspaceRoot, root));
-    writeFileSync(
-      join(workspaceRoot, 'api/project.json'),
-      JSON.stringify({
-        name: 'api',
-        metadata: { protobuf: { config: 'buf.yaml' } },
-      }),
-    );
-    writeFileSync(join(workspaceRoot, 'api/buf.yaml'), 'version: v2');
-    writeFileSync(
-      join(workspaceRoot, 'stubs/project.json'),
-      '{"name":"stubs"}',
-    );
-    writeFileSync(
-      join(workspaceRoot, 'stubs/protobuf.codegen.json'),
-      JSON.stringify({
-        contract: 'api',
-        config: 'buf.gen.yaml',
-        outputDirectory: 'generated',
-        generatedMode: 'ephemeral',
-      }),
-    );
-    writeFileSync(join(workspaceRoot, 'stubs/buf.gen.yaml'), 'version: v1');
-    const nodes = await createNodesV2[1](
-      ['stubs/project.json', 'api/project.json'],
-      { onGraphError: 'report' },
-      { workspaceRoot, nxJsonConfiguration: {} },
-    );
-    expect(nodes).toMatchObject([
-      [
-        'stubs/project.json',
-        {
-          projects: {
-            stubs: {
-              metadata: {
-                contractDiagnostics: {
-                  protobuf: [
-                    {
-                      plugin: '@hao-nx-toolkit/protobuf',
-                      project: 'stubs',
-                      file: 'stubs/protobuf.codegen.json',
-                      code: 'PROTOBUF_GRAPH_MANIFEST',
-                      message: expect.stringMatching(/buf\.gen\.yaml.*v2/),
-                    },
-                  ],
+it.each([
+  ['unsupported template version', 'version: v1', /buf\.gen\.yaml.*v2/],
+  [
+    'unresolved alias',
+    'version: v2\nplugins: *missing',
+    /buf\.gen\.yaml.*Unresolved alias/,
+  ],
+  [
+    'excessive alias use',
+    'version: v2\nvalue: &item test\nplugins: [' +
+      Array(105).fill('*item').join(', ') +
+      ']',
+    /buf\.gen\.yaml.*Reduce the number of YAML aliases/,
+  ],
+])(
+  'reports %s without losing the Protobuf bundle target',
+  async (_, source, message) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-diagnostics-'));
+    try {
+      for (const root of ['api', 'stubs']) mkdirSync(join(workspaceRoot, root));
+      writeFileSync(
+        join(workspaceRoot, 'api/project.json'),
+        JSON.stringify({
+          name: 'api',
+          metadata: { protobuf: { config: 'buf.yaml' } },
+        }),
+      );
+      writeFileSync(join(workspaceRoot, 'api/buf.yaml'), 'version: v2');
+      writeFileSync(
+        join(workspaceRoot, 'stubs/project.json'),
+        '{"name":"stubs"}',
+      );
+      writeFileSync(
+        join(workspaceRoot, 'stubs/protobuf.codegen.json'),
+        JSON.stringify({
+          contract: 'api',
+          config: 'buf.gen.yaml',
+          outputDirectory: 'generated',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      writeFileSync(join(workspaceRoot, 'stubs/buf.gen.yaml'), source);
+      const nodes = await createNodesV2[1](
+        ['stubs/project.json', 'api/project.json'],
+        { onGraphError: 'report' },
+        { workspaceRoot, nxJsonConfiguration: {} },
+      );
+      expect(nodes).toMatchObject([
+        [
+          'stubs/project.json',
+          {
+            projects: {
+              stubs: {
+                metadata: {
+                  contractDiagnostics: {
+                    protobuf: [
+                      {
+                        plugin: '@hao-nx-toolkit/protobuf',
+                        project: 'stubs',
+                        file: 'stubs/protobuf.codegen.json',
+                        code: 'PROTOBUF_GRAPH_MANIFEST',
+                        message: expect.stringMatching(message),
+                      },
+                    ],
+                  },
                 },
               },
             },
           },
-        },
-      ],
-      [
-        'api/project.json',
-        {
-          projects: {
-            api: {
-              targets: {
-                bundle: { executor: '@hao-nx-toolkit/protobuf:bundle' },
+        ],
+        [
+          'api/project.json',
+          {
+            projects: {
+              api: {
+                targets: {
+                  bundle: { executor: '@hao-nx-toolkit/protobuf:bundle' },
+                },
               },
             },
           },
-        },
-      ],
-    ]);
-  } finally {
-    rmSync(workspaceRoot, { recursive: true, force: true });
-  }
-});
+        ],
+      ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 it('preserves a known Protobuf edge when another generated project has a missing contract', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-report-edges-'));

@@ -2,16 +2,23 @@ import type { Tree } from '@nx/devkit';
 import { lstatSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 
-export function projectName(name: string): string {
-  if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(name ?? '')) {
-    throw new Error('Provide an Nx project name such as "shipping-events".');
+export function projectName(name: unknown, label?: string): string {
+  if (
+    typeof name !== 'string' ||
+    !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(name)
+  ) {
+    throw new Error(
+      (label ? label + ': ' : '') +
+        'Provide an Nx project name such as "shipping-events".',
+    );
   }
   return name;
 }
 
-export function relativePath(value: string, label: string): string {
+export function relativePath(value: unknown, label: string): string {
   if (
-    !value?.trim() ||
+    typeof value !== 'string' ||
+    !value.trim() ||
     posix.isAbsolute(value) ||
     win32.isAbsolute(value) ||
     /[\\:]/.test(value) ||

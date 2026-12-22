@@ -3268,3 +3268,126 @@ async function verifyCompatibility(
     );
   }
 }
+
+it(
+  'reports malformed AsyncAPI graph inputs and clears the workspace check after repair',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const write = (file: string, value: string | object) =>
+        writeFile(
+          join(workspace, file),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const nxJson = JSON.parse(
+        await readFile(join(workspace, 'nx.json'), 'utf8'),
+      );
+      const configure = (report: boolean) =>
+        write('nx.json', {
+          ...nxJson,
+          plugins: [
+            ...nxJson.plugins.filter(
+              (entry: string | { plugin: string }) =>
+                (typeof entry === 'string' ? entry : entry.plugin) !==
+                pluginName,
+            ),
+            report
+              ? { plugin: pluginName, options: { onGraphError: 'report' } }
+              : pluginName,
+          ],
+        });
+      for (const project of ['events', 'models', 'healthy'])
+        await mkdir(join(workspace, project));
+      for (const project of ['events', 'healthy']) {
+        await write(project + '/project.json', {
+          name: project,
+          metadata: { asyncapi: { entry: 'api.yaml' } },
+        });
+      }
+      const validEntry =
+        'asyncapi: 3.0.0\ninfo: { title: Events, version: 1.0.0 }\nchannels: {}';
+      await write('healthy/api.yaml', validEntry);
+      await write('events/api.yaml', 'asyncapi: 3.0.0\nchannels: *missing');
+      await write('fixture/project.json', {
+        name: 'fixture',
+        targets: {
+          check: { executor: pluginName + ':check-graph', cache: false },
+        },
+      });
+      await write('models/project.json', { name: 'models' });
+      const manifest = {
+        mode: 'models',
+        contract: 'events',
+        language: 'go',
+        package: 'models',
+        outputDirectory: 'generated',
+        generatedMode: 'ephemeral',
+      };
+      const writeManifest = (outputDirectory: string | number) =>
+        write('models/asyncapi.codegen.json', { ...manifest, outputDirectory });
+      await writeManifest(123);
+
+      const list = () => nx(['show', 'projects', '--json']);
+      const show = async (project: string) =>
+        JSON.parse((await nx(['show', 'project', project, '--json'])).stdout);
+      const check = () => nx(['run', 'fixture:check', '--output-style=static']);
+      await configure(false);
+      await expect(list()).rejects.toThrow(/outputDirectory/);
+      await writeManifest('generated');
+      const defaultEvents = await show('events');
+      expect(defaultEvents.targets.bundle.cache).toBe(false);
+      expect(defaultEvents.metadata?.contractDiagnostics).toBeUndefined();
+      await writeManifest(123);
+
+      await configure(true);
+      expect(JSON.parse((await list()).stdout)).toEqual(
+        expect.arrayContaining(['events', 'models', 'healthy']),
+      );
+      expect((await show('healthy')).targets.bundle.executor).toBe(
+        pluginName + ':bundle',
+      );
+      const events = await show('events');
+      expect(events.metadata.contractDiagnostics.asyncapi).toEqual([
+        {
+          plugin: pluginName,
+          project: 'events',
+          file: 'events/api.yaml',
+          code: 'ASYNCAPI_GRAPH_INPUT',
+          message: expect.stringContaining('Unresolved alias'),
+        },
+      ]);
+      expect(
+        (await show('models')).metadata.contractDiagnostics.asyncapi,
+      ).toContainEqual({
+        plugin: pluginName,
+        project: 'models',
+        file: 'models/asyncapi.codegen.json',
+        code: 'ASYNCAPI_GRAPH_MANIFEST',
+        message: expect.stringContaining('outputDirectory'),
+      });
+      const failedCheck = check();
+      await expect(failedCheck).rejects.toMatchObject({
+        exitCode: 1,
+        stdout: expect.stringContaining(
+          '[' +
+            pluginName +
+            ' ASYNCAPI_GRAPH_INPUT] events/api.yaml (events): ',
+        ),
+      });
+      await expect(failedCheck).rejects.toMatchObject({
+        stdout: expect.stringContaining(
+          '[' +
+            pluginName +
+            ' ASYNCAPI_GRAPH_MANIFEST] models/asyncapi.codegen.json (models): ',
+        ),
+      });
+
+      await write('events/api.yaml', validEntry);
+      await writeManifest('generated');
+      await expect(check()).resolves.toMatchObject({ exitCode: 0 });
+      for (const project of ['events', 'models'])
+        expect(
+          (await show(project)).metadata?.contractDiagnostics,
+        ).toBeUndefined();
+    }),
+  180_000,
+);

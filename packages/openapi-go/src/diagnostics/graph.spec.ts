@@ -4,72 +4,91 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createDependencies, createNodesV2 } from '../index';
 
-it('reports an invalid Go manifest and still infers a sibling codegen target', async () => {
-  const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-diagnostics-'));
-  try {
-    for (const root of ['broken', 'client'])
-      mkdirSync(join(workspaceRoot, root));
-    writeFileSync(join(workspaceRoot, 'broken/openapi-go.json'), '{');
-    writeFileSync(
-      join(workspaceRoot, 'client/openapi-go.json'),
-      JSON.stringify({
+it.each([
+  ['invalid JSON', '{', '', 'JSON'],
+  ['unresolved alias', null, 'package: *missing', 'Unresolved alias'],
+  [
+    'excessive alias use',
+    null,
+    'package: &item client\nunknown: [' +
+      Array(105).fill('*item').join(', ') +
+      ']',
+    'Reduce the number of YAML aliases',
+  ],
+])(
+  'reports %s and still infers a sibling Go codegen target',
+  async (_, manifest, yaml, message) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-diagnostics-'));
+    try {
+      for (const root of ['broken', 'client'])
+        mkdirSync(join(workspaceRoot, root));
+      const clientManifest = JSON.stringify({
         contract: 'shipping',
         config: 'oapi-codegen.yaml',
         outputDirectory: 'generated',
         generatedMode: 'ephemeral',
-      }),
-    );
-    writeFileSync(
-      join(workspaceRoot, 'client/oapi-codegen.yaml'),
-      'package: client\noutput: generated/client.gen.go\n',
-    );
-    const nodes = await createNodesV2[1](
-      ['broken/openapi-go.json', 'client/openapi-go.json'],
-      { onGraphError: 'report' },
-      {
-        workspaceRoot,
-        nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi'] },
-      },
-    );
-    expect(nodes).toMatchObject([
-      [
-        'broken/openapi-go.json',
+      });
+      writeFileSync(
+        join(workspaceRoot, 'broken/openapi-go.json'),
+        manifest ?? clientManifest,
+      );
+      writeFileSync(join(workspaceRoot, 'broken/oapi-codegen.yaml'), yaml);
+      writeFileSync(
+        join(workspaceRoot, 'client/openapi-go.json'),
+        clientManifest,
+      );
+      writeFileSync(
+        join(workspaceRoot, 'client/oapi-codegen.yaml'),
+        'package: client\noutput: generated/client.gen.go\n',
+      );
+      const nodes = await createNodesV2[1](
+        ['broken/openapi-go.json', 'client/openapi-go.json'],
+        { onGraphError: 'report' },
         {
-          projects: {
-            broken: {
-              metadata: {
-                contractDiagnostics: {
-                  'openapi-go': [
-                    {
-                      plugin: '@hao-nx-toolkit/openapi-go',
-                      file: 'broken/openapi-go.json',
-                      code: 'OPENAPI_GO_GRAPH_MANIFEST',
-                      message: expect.stringContaining('JSON'),
-                    },
-                  ],
+          workspaceRoot,
+          nxJsonConfiguration: { plugins: ['@hao-nx-toolkit/openapi'] },
+        },
+      );
+      expect(nodes).toMatchObject([
+        [
+          'broken/openapi-go.json',
+          {
+            projects: {
+              broken: {
+                metadata: {
+                  contractDiagnostics: {
+                    'openapi-go': [
+                      {
+                        plugin: '@hao-nx-toolkit/openapi-go',
+                        file: 'broken/openapi-go.json',
+                        code: 'OPENAPI_GO_GRAPH_MANIFEST',
+                        message: expect.stringContaining(message),
+                      },
+                    ],
+                  },
                 },
               },
             },
           },
-        },
-      ],
-      [
-        'client/openapi-go.json',
-        {
-          projects: {
-            client: {
-              targets: {
-                codegen: { executor: '@hao-nx-toolkit/openapi-go:codegen' },
+        ],
+        [
+          'client/openapi-go.json',
+          {
+            projects: {
+              client: {
+                targets: {
+                  codegen: { executor: '@hao-nx-toolkit/openapi-go:codegen' },
+                },
               },
             },
           },
-        },
-      ],
-    ]);
-  } finally {
-    rmSync(workspaceRoot, { recursive: true, force: true });
-  }
-});
+        ],
+      ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 it('restores the report-mode contract edge after repairing only the Go YAML', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'go-repaired-edge-'));

@@ -58,7 +58,7 @@ export function parseGeneratedConfiguration(
     template,
     parameters,
     ...(value.modelProject !== undefined && {
-      modelProject: projectName(value.modelProject),
+      modelProject: projectName(value.modelProject, 'modelProject'),
     }),
   };
 }
@@ -98,14 +98,12 @@ export function parseModelConfiguration(input: unknown): ModelConfiguration {
 }
 
 function parseOutput(value: Partial<GeneratedOutput>): GeneratedOutput {
-  const { generatedMode = 'committed' } = value;
+  const { generatedMode = 'committed', outputDirectory: output = 'generated' } =
+    value;
   if (generatedMode !== 'committed' && generatedMode !== 'ephemeral') {
     throw new Error('generatedMode must be committed or ephemeral.');
   }
-  const outputDirectory = relativePath(
-    value.outputDirectory ?? 'generated',
-    'outputDirectory',
-  );
+  const outputDirectory = relativePath(output, 'outputDirectory');
   if (
     /[[\]{}()*?!]/.test(outputDirectory) ||
     outputDirectory
@@ -121,7 +119,7 @@ function parseOutput(value: Partial<GeneratedOutput>): GeneratedOutput {
     );
   }
   return {
-    contract: projectName(value.contract ?? ''),
+    contract: projectName(value.contract, 'contract'),
     outputDirectory,
     generatedMode,
   };

@@ -5,57 +5,69 @@ import { expect, it } from 'vitest';
 import type { ContractDiagnostic } from './graph';
 import { createDependencies, createNodesV2 } from '../index';
 
-it('keeps AsyncAPI validation and disables caching for an invalid report-mode entry', async () => {
-  const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-diagnostics-'));
-  try {
-    mkdirSync(join(workspaceRoot, 'events'));
-    writeFileSync(
-      join(workspaceRoot, 'events/project.json'),
-      JSON.stringify({
-        name: 'events',
-        metadata: { asyncapi: { entry: 'api.yaml' } },
-      }),
-    );
-    writeFileSync(join(workspaceRoot, 'events/api.yaml'), 'asyncapi: 2.6.0');
-    const nodes = await createNodesV2[1](
-      ['events/project.json'],
-      { onGraphError: 'report' },
-      { workspaceRoot, nxJsonConfiguration: {} },
-    );
-    expect(nodes).toMatchObject([
-      [
-        'events/project.json',
-        {
-          projects: {
-            events: {
-              targets: {
-                validate: {
-                  executor: '@hao-nx-toolkit/asyncapi:validate',
-                  cache: false,
+it.each([
+  ['asyncapi: 2.6.0', 'asyncapi: 3.0.0'],
+  ['asyncapi: 3.0.0\ncomponents: *missing', 'Unresolved alias'],
+  [
+    'asyncapi: 3.0.0\nx-value: &item test\nx-list: [' +
+      Array(105).fill('*item').join(', ') +
+      ']',
+    'Reduce the number of YAML aliases',
+  ],
+])(
+  'keeps AsyncAPI validation and disables caching for an invalid report-mode entry (%s)',
+  async (source, message) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-diagnostics-'));
+    try {
+      mkdirSync(join(workspaceRoot, 'events'));
+      writeFileSync(
+        join(workspaceRoot, 'events/project.json'),
+        JSON.stringify({
+          name: 'events',
+          metadata: { asyncapi: { entry: 'api.yaml' } },
+        }),
+      );
+      writeFileSync(join(workspaceRoot, 'events/api.yaml'), source);
+      const nodes = await createNodesV2[1](
+        ['events/project.json'],
+        { onGraphError: 'report' },
+        { workspaceRoot, nxJsonConfiguration: {} },
+      );
+      expect(nodes).toMatchObject([
+        [
+          'events/project.json',
+          {
+            projects: {
+              events: {
+                targets: {
+                  validate: {
+                    executor: '@hao-nx-toolkit/asyncapi:validate',
+                    cache: false,
+                  },
                 },
-              },
-              metadata: {
-                contractDiagnostics: {
-                  asyncapi: [
-                    {
-                      plugin: '@hao-nx-toolkit/asyncapi',
-                      project: 'events',
-                      file: 'events/api.yaml',
-                      code: 'ASYNCAPI_GRAPH_INPUT',
-                      message: expect.stringContaining('asyncapi: 3.0.0'),
-                    },
-                  ],
+                metadata: {
+                  contractDiagnostics: {
+                    asyncapi: [
+                      {
+                        plugin: '@hao-nx-toolkit/asyncapi',
+                        project: 'events',
+                        file: 'events/api.yaml',
+                        code: 'ASYNCAPI_GRAPH_INPUT',
+                        message: expect.stringContaining(message),
+                      },
+                    ],
+                  },
                 },
               },
             },
           },
-        },
-      ],
-    ]);
-  } finally {
-    rmSync(workspaceRoot, { recursive: true, force: true });
-  }
-});
+        ],
+      ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 it('retains a healthy reference edge while another AsyncAPI target violates output isolation', async () => {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-report-edges-'));
@@ -185,6 +197,84 @@ it.each([true, false])(
         'Missing AsyncAPI document "events/absent.yaml".',
         'Missing AsyncAPI document "events/missing.yaml".',
       ]);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([
+  ['outputDirectory', 123],
+  ['outputDirectory', null],
+  ['modelProject', ['models']],
+  ['contract', ['events']],
+])(
+  'reports an invalid AsyncAPI %s while preserving a valid generated project',
+  async (field, value) => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'asyncapi-field-types-'));
+    try {
+      const template = 'templates/generator';
+      mkdirSync(join(workspaceRoot, template), { recursive: true });
+      writeFileSync(
+        join(workspaceRoot, template, 'template.cjs'),
+        'module.exports = () => ({})',
+      );
+      writeFileSync(
+        join(workspaceRoot, template, 'parameters.schema.json'),
+        '{"type":"object","properties":{},"additionalProperties":false}',
+      );
+      const manifest = {
+        mode: 'template',
+        template,
+        contract: 'events',
+        modelProject: 'models',
+        outputDirectory: 'generated',
+      };
+      for (const [project, settings] of [
+        ['broken', { ...manifest, [field]: value }],
+        [
+          'models',
+          { ...manifest, mode: 'models', language: 'go', package: 'models' },
+        ],
+      ] as const) {
+        mkdirSync(join(workspaceRoot, project));
+        writeFileSync(
+          join(workspaceRoot, project, 'project.json'),
+          JSON.stringify({ name: project }),
+        );
+        writeFileSync(
+          join(workspaceRoot, project, 'asyncapi.codegen.json'),
+          JSON.stringify(settings),
+        );
+      }
+      const files = [
+        'broken/project.json',
+        'broken/asyncapi.codegen.json',
+        'models/project.json',
+        'models/asyncapi.codegen.json',
+      ];
+      const context = { workspaceRoot, nxJsonConfiguration: {} };
+      const results = await createNodesV2[1](
+        files,
+        { onGraphError: 'report' },
+        context,
+      );
+      const projects = Object.assign(
+        {},
+        ...results.map(([, result]) => result.projects),
+      );
+      expect(projects.broken?.metadata?.contractDiagnostics?.asyncapi).toEqual([
+        {
+          plugin: '@hao-nx-toolkit/asyncapi',
+          project: 'broken',
+          file: 'broken/asyncapi.codegen.json',
+          code: 'ASYNCAPI_GRAPH_MANIFEST',
+          message: expect.stringContaining(field),
+        },
+      ]);
+      expect(projects.models.targets.codegen).toMatchObject({
+        executor: '@hao-nx-toolkit/asyncapi:codegen',
+      });
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
