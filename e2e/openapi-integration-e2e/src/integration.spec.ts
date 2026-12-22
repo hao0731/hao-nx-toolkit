@@ -1060,6 +1060,64 @@ it(
 );
 
 it(
+  'protects the Go output when a malformed native config suppresses inference',
+  async () => {
+    const sdk = 'broken-sdk';
+    const audit = 'contracts/openapi/audit-api/project.json';
+    const output = `${sdk}/generated/openapi.yaml`;
+    const sentinel = 'Existing generated output.\n';
+    const task = 'audit-api:assemble';
+    const run = (...args: string[]) =>
+      nx('run', task, '--output-style=static', ...args);
+    const auditProject = readFileSync(join(workspace, audit), 'utf8');
+    const nxConfig = readFileSync(join(workspace, 'nx.json'), 'utf8');
+    try {
+      const config = JSON.parse(nxConfig);
+      for (const plugin of config.plugins)
+        plugin.options.onGraphError = 'report';
+      json('nx.json', config);
+      json(`${sdk}/project.json`, { name: sdk });
+      json(audit, {
+        ...JSON.parse(auditProject),
+        targets: { assemble: { outputs: [`{workspaceRoot}/${output}`] } },
+      });
+      await run();
+      expect(taskLine(await run(), task)).toContain('cache');
+      write(output, sentinel);
+      json(`${sdk}/openapi-go.json`, {
+        contract: 'shipping-api',
+        config: 'oapi-codegen.yaml',
+        generatedMode: 'ephemeral',
+        outputDirectory: 'generated',
+      });
+      write(`${sdk}/oapi-codegen.yaml`, 'package: [\n');
+      const project = JSON.parse(await nx('show', 'project', sdk, '--json'));
+      expect(project.targets?.['generate-go']).toBeUndefined();
+      expect(
+        project.metadata.contractDiagnostics['openapi-go'][0],
+      ).toMatchObject({
+        file: `${sdk}/openapi-go.json`,
+        code: 'OPENAPI_GO_GRAPH_MANIFEST',
+      });
+      for (const args of [[], ['--skip-nx-cache']]) {
+        await expect(run(...args)).rejects.toThrow(
+          /overlaps.*broken-sdk.*generated/,
+        );
+        expect(readFileSync(join(workspace, output), 'utf8')).toBe(sentinel);
+      }
+      await expect(
+        nx('run', 'shipping-api:assemble', '--output-style=static'),
+      ).resolves.toContain('Successfully ran');
+    } finally {
+      write(audit, auditProject);
+      write('nx.json', nxConfig);
+      rmSync(join(workspace, sdk), { recursive: true, force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'reports broken sibling references beyond affected selection and blocks an uncertain bundle restore',
   async () => {
     const auditEntry = 'contracts/openapi/audit-api/openapi.yaml';

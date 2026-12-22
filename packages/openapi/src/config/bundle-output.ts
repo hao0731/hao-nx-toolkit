@@ -1,11 +1,19 @@
-import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
+import {
+  readJsonFile,
+  type ProjectConfiguration,
+  type ProjectGraph,
+} from '@nx/devkit';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { minimatch } from 'minimatch';
 import { resolveOpenApiContract } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import { additionalInputFilesets } from './contract-sources';
-import { assertBundleOutputPath, resolveWorkspacePath } from './paths';
+import {
+  assertBundleOutputPath,
+  normalizeRelativePath,
+  resolveWorkspacePath,
+} from './paths';
 import { declaredOutputLocation } from './nx-output';
 
 function canonicalLocation(path: string): string {
@@ -114,6 +122,99 @@ export function rejectDeclaredBundleInputOverlap(
         );
       }
     }
+  }
+}
+
+interface OutputReservation {
+  manifest: string;
+  directory: string;
+  path: string;
+}
+
+const codegenManifests = [
+  ['openapi-go', 'openapi-go.json', 'OPENAPI_GO_GRAPH_MANIFEST'],
+  ['asyncapi', 'asyncapi.codegen.json', 'ASYNCAPI_GRAPH_MANIFEST'],
+  ['protobuf', 'protobuf.codegen.json', 'PROTOBUF_GRAPH_MANIFEST'],
+] as const;
+
+export function suppressedCodegenOutputs(
+  workspaceRoot: string,
+  projects: Record<string, ProjectConfiguration>,
+): OutputReservation[] {
+  const reservations: OutputReservation[] = [];
+  for (const { root, metadata } of Object.values(projects)) {
+    for (const [plugin, filename, code] of codegenManifests) {
+      const manifest = posix.join(root, filename);
+      const diagnostics: unknown = metadata?.contractDiagnostics?.[plugin];
+      if (
+        !Array.isArray(diagnostics) ||
+        !diagnostics.some(
+          (entry) =>
+            entry?.plugin === '@hao-nx-toolkit/' + plugin &&
+            entry.file === manifest &&
+            entry.code === code,
+        )
+      )
+        continue;
+
+      // A discovery error hides the target's Nx outputs. The declaration
+      // still owns its directory even when generation inputs cannot be read.
+      let reservation: OutputReservation | undefined;
+      try {
+        const file = resolveWorkspacePath(
+          join(workspaceRoot, root),
+          filename,
+          'Codegen manifest',
+        );
+        const declaration = readJsonFile<{ outputDirectory?: unknown }>(file);
+        if (
+          !declaration ||
+          typeof declaration !== 'object' ||
+          Array.isArray(declaration)
+        )
+          throw new Error('Expected a codegen manifest object.');
+        const output = declaration.outputDirectory;
+        const directory = posix.join(
+          root,
+          normalizeRelativePath(
+            plugin === 'asyncapi' ? (output ?? 'generated') : output,
+            'outputDirectory',
+          ),
+        );
+        reservation = {
+          manifest,
+          directory,
+          path: canonicalLocation(join(workspaceRoot, directory)),
+        };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code && !['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP'].includes(code))
+          throw error;
+        // An unreadable or ambiguous declaration reserves the project root.
+      }
+      reservations.push(
+        reservation ?? {
+          manifest,
+          directory: root,
+          path: canonicalLocation(join(workspaceRoot, root)),
+        },
+      );
+    }
+  }
+  return reservations;
+}
+
+export function rejectReservedOutputOverlap(
+  bundle: BundleLocation,
+  reservations: OutputReservation[],
+): void {
+  const claim = reservations.find(({ path }) =>
+    pathsOverlap(bundle.path, path),
+  );
+  if (claim) {
+    throw new Error(
+      `${bundle.task} bundle output "${bundle.output}" overlaps reserved output "${claim.directory}" from "${claim.manifest}". Fix this manifest or its generation inputs, or choose a separate bundle output.`,
+    );
   }
 }
 
