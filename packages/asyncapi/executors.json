@@ -38,6 +38,7 @@
     },
     "check-deletions": {
       "implementation": "./dist/executors/breaking/check-deletions",
+      "hasher": "./dist/executors/breaking/check-deletions#hashCheckDeletions",
       "schema": "./dist/executors/breaking/governance.schema.json",
       "description": "Check managed AsyncAPI contracts for deletions and explicitly mapped renames."
     },

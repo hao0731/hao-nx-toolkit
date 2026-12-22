@@ -112,23 +112,27 @@ function readBuildFiles(files: unknown): BuildFile[] {
   if (!Array.isArray(files))
     throw new Error('Docker runtime files must be an array.');
   const destinations = ['/input', '/work'];
-  return (files as unknown[]).map((file) => {
+  return (files as unknown[]).map((file, index) => {
+    const label = `Docker runtime files[${index}]`;
     if (
       !file ||
       typeof file !== 'object' ||
       Array.isArray(file) ||
-      Object.keys(file).length !== 2 ||
-      !('source' in file) ||
-      !('target' in file) ||
-      typeof file.source !== 'string' ||
-      typeof file.target !== 'string' ||
-      !bufPathPattern.test(file.target)
+      Object.keys(file).some((key) => key !== 'source' && key !== 'target')
     ) {
+      throw new Error(`${label} must declare a source and target.`);
+    }
+    const { source, target } = file as Record<string, unknown>;
+    const path = relativePath(
+      source,
+      `${label}.source ${JSON.stringify(source)}`,
+    );
+    if (typeof target !== 'string' || !bufPathPattern.test(target)) {
       throw new Error(
-        'Each Docker runtime file needs a workspace-relative source and an absolute container destination.',
+        `${label}.target ${JSON.stringify(target)} must be an absolute container path.`,
       );
     }
-    const destination = file.target.toLowerCase();
+    const destination = target.toLowerCase();
     if (
       destinations.some(
         (existing) =>
@@ -138,14 +142,11 @@ function readBuildFiles(files: unknown): BuildFile[] {
       )
     ) {
       throw new Error(
-        `Overlapping Docker runtime file destination "${destination}".`,
+        `Overlapping Docker runtime file destination ${JSON.stringify(target)} at ${label}.target.`,
       );
     }
     destinations.push(destination);
-    return {
-      source: relativePath(file.source, 'Docker runtime file source'),
-      target: file.target,
-    };
+    return { source: path, target };
   });
 }
 

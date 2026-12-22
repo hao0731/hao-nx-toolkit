@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { CustomHasher, ExecutorContext } from '@nx/devkit';
 import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveGitSnapshot, tryGitRevision } from '../baseline/git';
@@ -21,16 +21,36 @@ import {
   type Report,
 } from './compatibility';
 import { contractContext, safePath } from './contract';
+import { assertGovernanceTarget } from '../config/contract-inputs';
 
 type GovernanceOptions = Pick<
   CompatibilityOptions,
   'against' | 'renames' | 'format' | 'reportFile'
 >;
 
+export const hashCheckDeletions: CustomHasher = (task, context) => {
+  const { project, target } = task.target;
+  const definition =
+    context.projectGraph.nodes[project]?.data.targets?.[target];
+  assertGovernanceTarget(`${project}:${target}`, {
+    ...definition,
+    cache: task.cache || definition?.cache,
+    continuous: task.continuous || definition?.continuous,
+  });
+  const { env } = context as typeof context & { env?: NodeJS.ProcessEnv };
+  return context.hasher.hashTask(task, context.taskGraph, env ?? process.env);
+};
+
 export default async function checkDeletions(
   options: GovernanceOptions,
   context: ExecutorContext,
 ) {
+  const project = context.projectName ?? 'protobuf-governance';
+  const target = context.targetName ?? 'check-deletions';
+  const definition =
+    context.target ??
+    context.projectGraph?.nodes[project]?.data.targets?.[target];
+  if (definition) assertGovernanceTarget(`${project}:${target}`, definition);
   const report = reportFor(context);
   report.revision = tryGitRevision(context.root);
   report.baseline = options.against ?? 'origin/main';

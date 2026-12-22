@@ -38,6 +38,7 @@
     },
     "check-deletions": {
       "implementation": "./dist/executors/check-deletions",
+      "hasher": "./dist/executors/check-deletions#hashCheckDeletions",
       "schema": "./dist/executors/check-deletions.schema.json",
       "description": "Reject disappearing Protobuf contracts and compare explicitly renamed contracts."
     },

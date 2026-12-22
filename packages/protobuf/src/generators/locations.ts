@@ -11,7 +11,7 @@ export function checkProjectName(name: string): void {
   }
 }
 
-export function relativePath(input: string, label: string): string {
+export function relativePath(input: unknown, label: string): string {
   if (
     typeof input !== 'string' ||
     !input ||

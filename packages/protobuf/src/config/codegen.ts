@@ -7,6 +7,9 @@ export function readCodegenManifest(
   label: string,
   root: string,
 ) {
+  const manifest = JSON.parse(source);
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+    throw new Error(`${label} must be a JSON object.`);
   const {
     contract,
     config,
@@ -15,7 +18,7 @@ export function readCodegenManifest(
     workingDirectory: cwd,
     additionalInputs: inputs,
     runtime,
-  } = JSON.parse(source);
+  } = manifest;
   const executionRuntime = readRuntime(runtime, label);
   const workingDirectory =
     cwd === undefined

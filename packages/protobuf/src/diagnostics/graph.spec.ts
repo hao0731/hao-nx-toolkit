@@ -1,7 +1,9 @@
+import { logger, type ProjectGraph } from '@nx/devkit';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import checkGraph from '../executors/check-graph/check-graph';
 import { createDependencies, createNodesV2 } from '../index';
 
 it('reports a broken generation template without losing the Protobuf bundle target', async () => {
@@ -143,6 +145,71 @@ it('preserves a known Protobuf edge when another generated project has a missing
       expect.objectContaining({ source: 'orphan' }),
     );
   } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('keeps a project with a null manifest visible and fails the workspace graph check', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'protobuf-null-manifest-'));
+  const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  try {
+    mkdirSync(join(workspaceRoot, 'stubs'));
+    writeFileSync(
+      join(workspaceRoot, 'stubs/project.json'),
+      '{"name":"stubs"}',
+    );
+    writeFileSync(join(workspaceRoot, 'stubs/protobuf.codegen.json'), 'null');
+    const context = { workspaceRoot, nxJsonConfiguration: {} };
+    const projects = Object.assign(
+      {},
+      ...(
+        await createNodesV2[1](
+          ['stubs/project.json', 'stubs/protobuf.codegen.json'],
+          { onGraphError: 'report' },
+          context,
+        )
+      ).map(([, result]) => result.projects),
+    );
+    const message = 'stubs/protobuf.codegen.json must be a JSON object.';
+    expect(projects.stubs?.metadata?.contractDiagnostics?.protobuf).toEqual([
+      {
+        plugin: '@hao-nx-toolkit/protobuf',
+        project: 'stubs',
+        file: 'stubs/protobuf.codegen.json',
+        code: 'PROTOBUF_GRAPH_MANIFEST',
+        message,
+      },
+    ]);
+    expect(projects.stubs.targets?.codegen).toBeUndefined();
+    const projectGraph: ProjectGraph = {
+      nodes: {
+        stubs: {
+          name: 'stubs',
+          type: 'lib',
+          data: { root: 'stubs', ...projects.stubs },
+        },
+      },
+      dependencies: { stubs: [] },
+    };
+    await expect(
+      checkGraph(
+        {},
+        {
+          root: workspaceRoot,
+          cwd: workspaceRoot,
+          isVerbose: false,
+          nxJsonConfiguration: {},
+          projectsConfigurations: { version: 2, projects: {} },
+          projectGraph,
+        },
+      ),
+    ).resolves.toEqual({ success: false });
+    expect(error).toHaveBeenCalledWith(
+      '[@hao-nx-toolkit/protobuf PROTOBUF_GRAPH_MANIFEST] stubs/protobuf.codegen.json (stubs): ' +
+        message,
+    );
+  } finally {
+    error.mockRestore();
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });

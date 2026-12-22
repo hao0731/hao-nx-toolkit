@@ -403,6 +403,58 @@ it.skipIf(process.platform === 'win32').each([
 
 it.skipIf(process.platform === 'win32').each([
   [
+    { source: '../other/plugin', target: '/tools/second' },
+    /files\[1\]\.source.*"\.\.\/other\/plugin".*relative path/,
+  ],
+  [
+    { source: 'first', target: 'tools/second' },
+    /files\[1\]\.target.*"tools\/second".*absolute container path/,
+  ],
+  [
+    { source: null, target: '/tools/second' },
+    /files\[1\]\.source null.*relative path/,
+  ],
+  [
+    { source: 'first' },
+    /files\[1\]\.target undefined.*absolute container path/,
+  ],
+])(
+  'identifies a malformed Buildx file declaration %j without building or publishing',
+  async (file, expected) => {
+    const context = fixture();
+    const { root } = context;
+    const output = join(root, 'gen/generated');
+    const generated = join(output, 'existing.pb.go');
+    const ownership = join(output, '.protobuf-generated.json');
+    try {
+      const previous = readFileSync(generated, 'utf8');
+      const previousOwnership = readFileSync(ownership, 'utf8');
+      writeFileSync(join(root, 'first'), 'first tool');
+      configureBuild(root, {
+        files: [{ source: 'first', target: '/tools/first' }, file],
+      });
+      const started = join(root, 'docker-started');
+      writeFileSync(
+        join(root, 'docker'),
+        '#!/bin/sh\ntouch "$DOCKER_STARTED"\nexit 4\n',
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', root + ':' + process.env['PATH']);
+      vi.stubEnv('DOCKER_STARTED', started);
+
+      await expect(codegen({}, context)).rejects.toThrow(expected);
+      expect(existsSync(started)).toBe(false);
+      expect(readFileSync(generated, 'utf8')).toBe(previous);
+      expect(readFileSync(ownership, 'utf8')).toBe(previousOwnership);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32').each([
+  [
     'unavailable builder',
     ['echo "no such builder" >&2', 'exit 1'],
     /Buildx generation failed: no such builder/,
