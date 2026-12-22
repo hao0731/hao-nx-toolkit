@@ -136,12 +136,13 @@ export function assertOutputOwnership(
   report = false,
 ): void {
   for (const { name, root, metadata, targets } of projects) {
-    if (name === projectName) continue;
+    const isGeneratingProject = name === projectName;
     const overlaps = () =>
       new Error(
         `Go output "${outputDirectory}" overlaps project "${name}" at "${root}". Choose a separate output directory.`,
       );
-    if (isWithin(root, outputDirectory)) throw overlaps();
+    if (!isGeneratingProject && isWithin(root, outputDirectory))
+      throw overlaps();
     if (!isWithin(outputDirectory, root)) continue;
 
     for (const [protocol, file, code] of [
@@ -149,7 +150,7 @@ export function assertOutputOwnership(
       ['asyncapi', 'asyncapi.codegen.json', 'ASYNCAPI_GRAPH_MANIFEST'],
       ['protobuf', 'protobuf.codegen.json', 'PROTOBUF_GRAPH_MANIFEST'],
     ]) {
-      if (!report && protocol !== 'openapi-go') continue;
+      if (protocol === 'openapi-go' ? isGeneratingProject : !report) continue;
       const marker = posix.join(root, file);
       const plugin = '@hao-nx-toolkit/' + protocol;
       const reports: unknown = metadata?.contractDiagnostics?.[protocol];

@@ -393,6 +393,166 @@ it(
 );
 
 it(
+  'blocks warm and uncached Go generation when a co-located Protobuf target reserves nested output',
+  async () => {
+    const originalNxJson = readFileSync(join(workspace, 'nx.json'));
+    const configuration = JSON.parse(originalNxJson.toString());
+    const registration = configuration.plugins.find(
+      ({ plugin }: { plugin: string }) => plugin === adapter,
+    );
+    const client = 'libs/multi-protocol-client';
+    const marker = client + '/protobuf.codegen.json';
+    const clientArtifact = client + '/generated/client.gen.go';
+    const generation = [
+      'run',
+      'multi-protocol-client:generate-go',
+      '--output-style=static',
+    ];
+    const check = [
+      'run',
+      'multi-protocol-check:check',
+      '--output-style=static',
+    ];
+    const configureForeignOutput = (output: string) =>
+      write(
+        client + '/project.json',
+        JSON.stringify({
+          name: 'multi-protocol-client',
+          targets: {
+            'gen-proto': {
+              executor: '@hao-nx-toolkit/protobuf:codegen',
+              outputs: ['{projectRoot}/' + output],
+            },
+          },
+        }),
+      );
+    const showClient = async () => {
+      const result = await runNx([
+        'show',
+        'project',
+        'multi-protocol-client',
+        '--json',
+      ]);
+      return JSON.parse(result.stdout);
+    };
+    try {
+      write(
+        'multi-protocol-check/project.json',
+        JSON.stringify({
+          name: 'multi-protocol-check',
+          targets: {
+            check: { executor: adapter + ':check-graph', cache: false },
+          },
+        }),
+      );
+      write(
+        client + '/openapi-go.json',
+        JSON.stringify({
+          contract: 'shipping-api',
+          config: 'oapi-codegen.yaml',
+          outputDirectory: 'generated',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      write(
+        client + '/oapi-codegen.yaml',
+        'package: client\ngenerate: {client: true}\noutput: generated/client.gen.go\n',
+      );
+      // Model the foreign target as seen by Go without installing another plugin.
+      write(
+        marker,
+        JSON.stringify({
+          contract: 'inventory',
+          config: 'buf.gen.yaml',
+          outputDirectory: 'protobuf',
+          generatedMode: 'ephemeral',
+        }),
+      );
+      configureForeignOutput('protobuf');
+      await runNx(check);
+      await runNx(generation);
+      const generated = readFileSync(join(workspace, clientArtifact), 'utf8');
+      expect(generated).toContain('func NewClient(');
+      rmSync(join(workspace, clientArtifact));
+      const replay = await runNx(generation);
+      expect(replay.all).toMatch(
+        /multi-protocol-client:generate-go.*\[local cache\]/,
+      );
+      expect(readFileSync(join(workspace, clientArtifact), 'utf8')).toBe(
+        generated,
+      );
+
+      write(clientArtifact, generated + '\n// Keep this Go output.\n');
+      const before = snapshot(client + '/generated');
+      configureForeignOutput('generated/rpc');
+      const collision =
+        'overlaps reserved output "' +
+        client +
+        '/generated/rpc" from "' +
+        marker +
+        '" for "multi-protocol-client:gen-proto"';
+
+      const defaultBlocked = await runNx(generation, 1);
+      expect(defaultBlocked.all).toContain(collision);
+      expect(snapshot(client + '/generated')).toEqual(before);
+
+      registration.options.onGraphError = 'report';
+      write('nx.json', JSON.stringify(configuration));
+      expect((await showClient()).metadata?.contractDiagnostics).toEqual({
+        'openapi-go': [
+          {
+            plugin: adapter,
+            project: 'multi-protocol-client',
+            file: client + '/openapi-go.json',
+            code: 'OPENAPI_GO_GRAPH_DEPENDENCY',
+            message: expect.stringContaining(collision),
+          },
+        ],
+      });
+      const failedCheck = await runNx(check, 1);
+      expect(failedCheck.all).toContain('OPENAPI_GO_GRAPH_DEPENDENCY');
+      expect(failedCheck.all).toContain(collision);
+      for (const args of [generation, [...generation, '--skip-nx-cache']]) {
+        const blocked = await runNx(args, 1);
+        expect(blocked.all).toContain(collision);
+        expect(blocked.all).not.toMatch(
+          /multi-protocol-client:generate-go.*\[local cache\]/,
+        );
+        expect(snapshot(client + '/generated')).toEqual(before);
+      }
+
+      const graph = JSON.parse(
+        (await runNx(['graph', '--print'])).stdout,
+      ).graph;
+      expect(graph.dependencies['multi-protocol-client']).toContainEqual({
+        source: 'multi-protocol-client',
+        target: 'shipping-api',
+        type: 'implicit',
+      });
+      await runNx(['run', project + ':generate-go', '--output-style=static']);
+
+      configureForeignOutput('protobuf');
+      await runNx(check);
+      expect(
+        (await showClient()).metadata?.contractDiagnostics,
+      ).toBeUndefined();
+      await runNx([...generation, '--skip-nx-cache']);
+      expect(readFileSync(join(workspace, clientArtifact), 'utf8')).toBe(
+        generated,
+      );
+    } finally {
+      rmSync(join(workspace, client), { recursive: true, force: true });
+      rmSync(join(workspace, 'multi-protocol-check'), {
+        recursive: true,
+        force: true,
+      });
+      write('nx.json', originalNxJson);
+    }
+  },
+  timeout,
+);
+
+it(
   'builds a committed strict Echo v5 server with a model and checks its generated output',
   async () => {
     await runNx([
