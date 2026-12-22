@@ -73,6 +73,7 @@ export const createNodesV2: CreateNodesV2 = [
     const options = registrations?.length
       ? readOpenApiPluginOptions(nxJsonConfiguration)
       : parseOpenApiPluginOptions(rawOptions);
+    const reportMode = options.onGraphError === 'report';
     const problems: CreateNodesResultArray = [];
     const report = (
       root: string,
@@ -81,7 +82,7 @@ export const createNodesV2: CreateNodesV2 = [
       cause: unknown,
       needsName: boolean,
     ) => {
-      if (options.onGraphError !== 'report') throw cause;
+      if (!reportMode) throw cause;
       problems.push([
         source,
         {
@@ -109,7 +110,7 @@ export const createNodesV2: CreateNodesV2 = [
       files,
       options,
       (file) => readJsonFile(resolveWorkspacePath(workspaceRoot, file, file)),
-      options.onGraphError === 'report' ? report : undefined,
+      reportMode ? report : undefined,
     );
     const inferred = projects.flatMap<CreateNodesResultArray[number]>(
       ({
@@ -184,6 +185,7 @@ export const createNodesV2: CreateNodesV2 = [
                 executor,
               );
           }
+          const authoredMetadata = explicit && projectFile;
           return [
             [
               source,
@@ -198,9 +200,13 @@ export const createNodesV2: CreateNodesV2 = [
                             manifest.nx?.projectType ?? ('library' as const),
                         }
                       : {}),
-                    ...(!explicit || !projectFile
-                      ? { metadata: { openapi } }
-                      : {}),
+                    ...((!authoredMetadata || reportMode) && {
+                      metadata: {
+                        ...(!authoredMetadata && { openapi }),
+                        // Keep track of scanned contracts if Nx replaces their targets.
+                        ...(reportMode && { openapiContractSource: source }),
+                      },
+                    }),
                     targets: {
                       [options.lintTargetName]: {
                         executor: lintExecutor,

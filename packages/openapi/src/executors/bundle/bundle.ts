@@ -13,7 +13,7 @@ import {
 } from '../../config/bundle-output';
 import { visitContractSources } from '../../config/contract-sources';
 import { resolveOpenApiContract } from '../../devkit';
-import { openApiBundleExecutor } from '../../devkit/contract';
+import { participatesInBundleInputScan } from '../../diagnostics/graph';
 import { runRedocly } from '../../tools/redocly';
 import type { BundleExecutorSchema } from './schema';
 
@@ -77,18 +77,10 @@ const bundle: PromiseExecutor<BundleExecutorSchema> = async (
     Object.fromEntries(projects.map(({ name, data }) => [name, data])),
   );
   for (const project of projects) {
-    if (
-      !project.data.metadata?.openapi ||
-      !Object.values(project.data.targets ?? {}).some(
-        ({ executor }) =>
-          executor === openApiBundleExecutor ||
-          executor === '@hao-nx-toolkit/openapi:lint',
-      )
-    )
-      continue;
+    if (!participatesInBundleInputScan(project.data)) continue;
     const label = `Project "${project.name}"`;
     const metadata = parseOpenApiContractMetadata(
-      project.data.metadata.openapi,
+      project.data.metadata?.openapi,
       label,
     );
     rejectDeclaredBundleInputOverlap(

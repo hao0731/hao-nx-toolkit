@@ -1,4 +1,4 @@
-import type { CreateDependenciesContext } from '@nx/devkit';
+import type { CreateDependenciesContext, HasherContext } from '@nx/devkit';
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import * as plugin from '../index';
+import { hash } from './guard';
 
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -294,6 +295,163 @@ it('reports errors from independent reference branches in either order', async (
         message: 'Invalid $ref. Use a local file or JSON pointer reference.',
       },
     ]);
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+it('reports replaced OpenAPI targets and independently validates the contract sources', async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'openapi-shadowed-'));
+  try {
+    const options = { onGraphError: 'report' };
+    const nxJsonConfiguration = {
+      plugins: [{ plugin: '@hao-nx-toolkit/openapi', options }],
+    };
+    writeFileSync(join(workspaceRoot, 'openapi.yaml'), '$ref: ./missing.yaml');
+    writeFileSync(
+      join(workspaceRoot, 'redocly.yaml'),
+      'extends: [recommended]',
+    );
+    const project = {
+      name: 'api',
+      metadata: { openapi: { entry: 'openapi.yaml' } },
+    };
+    writeFileSync(join(workspaceRoot, 'project.json'), JSON.stringify(project));
+    const files = ['project.json', 'openapi.yaml', 'redocly.yaml'];
+    const context = { workspaceRoot, nxJsonConfiguration };
+    const [[, inferred]] = await plugin.createNodesV2[1](
+      files,
+      options,
+      context,
+    );
+    // Nx can merge all three target names from a later plugin registration.
+    const foreignTargets = {
+      lint: { executor: '@hao-nx-toolkit/asyncapi:lint' },
+      bundle: { executor: '@hao-nx-toolkit/asyncapi:bundle' },
+      breaking: { executor: '@hao-nx-toolkit/asyncapi:breaking' },
+    };
+    const api = {
+      root: '.',
+      ...inferred.projects?.['.'],
+      metadata: { ...project.metadata, ...inferred.projects?.['.'].metadata },
+      targets: foreignTargets,
+    };
+    const fileMap = {
+      projectFileMap: { api: files.map((file) => ({ file, hash: file })) },
+      nonProjectFiles: [],
+    };
+    const dependenciesContext = {
+      ...context,
+      projects: { api },
+      externalNodes: {},
+      fileMap,
+      filesToProcess: fileMap,
+    };
+    const graph = {
+      nodes: { api: { name: 'api', type: 'lib' as const, data: api } },
+      dependencies: { api: [] },
+    };
+
+    await plugin.createDependencies(options, dependenciesContext);
+    const metadata = await plugin.createMetadata(graph, options, context);
+    expect(metadata.api?.metadata.contractDiagnostics.openapi).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          plugin: '@hao-nx-toolkit/openapi',
+          project: 'api',
+          code: 'OPENAPI_GRAPH_TARGET',
+          message: expect.stringContaining('lintTargetName'),
+        }),
+        expect.objectContaining({
+          file: 'openapi.yaml',
+          code: 'OPENAPI_GRAPH_INPUT',
+          message: expect.stringContaining('./missing.yaml'),
+        }),
+      ]),
+    );
+
+    const healthy = {
+      name: 'healthy',
+      type: 'lib' as const,
+      data: {
+        root: 'healthy',
+        targets: { bundle: { executor: '@hao-nx-toolkit/openapi:bundle' } },
+      },
+    };
+    const task = {
+      id: 'healthy:bundle',
+      target: { project: 'healthy', target: 'bundle' },
+      projectRoot: 'healthy',
+      overrides: {},
+      outputs: ['dist/healthy.yaml'],
+      cache: true,
+    };
+    const normalHash = {
+      value: 'normal-nx-hash',
+      details: { command: 'bundle', nodes: {}, implicitDeps: {}, runtime: {} },
+    };
+    const hasherContext: HasherContext = {
+      nxJsonConfiguration,
+      projectsConfigurations: {
+        version: 2,
+        projects: { api, healthy: healthy.data },
+      },
+      projectGraph: {
+        nodes: {
+          api: {
+            ...graph.nodes.api,
+            data: {
+              ...api,
+              metadata: { ...api.metadata, ...metadata.api.metadata },
+            },
+          },
+          healthy,
+        },
+        dependencies: { api: [], healthy: [] },
+      },
+      taskGraph: {
+        roots: [task.id],
+        tasks: { [task.id]: task },
+        dependencies: {},
+        continuousDependencies: {},
+      },
+      hasher: {
+        hashTask: async () => normalHash,
+        hashTasks: vi.fn(),
+        hashTasksUpfront: vi.fn(),
+      },
+    };
+    await expect(async () => hash(task, hasherContext)).rejects.toThrow(
+      /OPENAPI_GRAPH_INPUT.*missing\.yaml/,
+    );
+
+    writeFileSync(join(workspaceRoot, 'missing.yaml'), 'openapi: 3.0.3');
+    fileMap.projectFileMap.api.push({ file: 'missing.yaml', hash: 'restored' });
+    await plugin.createDependencies(options, dependenciesContext);
+    const repaired = await plugin.createMetadata(graph, options, context);
+    expect(
+      repaired.api?.metadata.contractDiagnostics.openapi.map(
+        ({ code }) => code,
+      ),
+    ).not.toContain('OPENAPI_GRAPH_INPUT');
+
+    hasherContext.projectGraph.nodes.api.data.metadata = {
+      ...api.metadata,
+      ...repaired.api.metadata,
+    };
+    expect(await hash(task, hasherContext)).toEqual(normalHash);
+
+    Object.assign(api, { targets: inferred.projects?.['.'].targets });
+    await plugin.createDependencies(options, dependenciesContext);
+    expect(await plugin.createMetadata(graph, options, context)).toEqual({});
+    // Nx can retain authored metadata when registration exclusions skip discovery.
+    dependenciesContext.projects.api = {
+      ...project,
+      root: '.',
+      targets: foreignTargets,
+    };
+    await plugin.createDependencies(options, dependenciesContext);
+    expect(await plugin.createMetadata(graph, options, context)).toEqual({});
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
   }

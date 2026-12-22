@@ -1,8 +1,27 @@
-import type { CreateNodesV2, ProjectGraph } from '@nx/devkit';
+import type {
+  CreateNodesV2,
+  ProjectConfiguration,
+  ProjectGraph,
+} from '@nx/devkit';
 
 export const protocol = 'openapi';
 export const bundleOutputDiagnostic = 'OPENAPI_GRAPH_BUNDLE_OUTPUT';
+export const targetDiagnostic = 'OPENAPI_GRAPH_TARGET';
 const plugin = '@hao-nx-toolkit/' + protocol;
+
+export function participatesInBundleInputScan(
+  project: ProjectConfiguration,
+): boolean {
+  return (
+    !!project.metadata?.openapi &&
+    (typeof project.metadata.openapiContractSource === 'string' ||
+      Object.values(project.targets ?? {}).some(
+        ({ executor }) =>
+          executor === '@hao-nx-toolkit/openapi:lint' ||
+          executor === '@hao-nx-toolkit/openapi:bundle',
+      ))
+  );
+}
 
 export interface ContractDiagnostic {
   plugin: string;

@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import {
   bundleOutputDiagnostic,
   startDependencyDiagnostics,
+  targetDiagnostic,
 } from '../diagnostics/graph';
 import { realpathSync } from 'node:fs';
 import {
@@ -75,17 +76,29 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
   let reservations: ReturnType<typeof codegenOutputReservations> | undefined;
 
   for (const [name, project] of Object.entries(projects)) {
+    const discovered = project.metadata?.openapiContractSource;
     if (
       !project.metadata?.openapi ||
-      !Object.values(project.targets ?? {}).some(
-        ({ executor }) =>
-          executor !== undefined && managedExecutors.has(executor),
-      )
+      (!(report && typeof discovered === 'string') &&
+        !Object.values(project.targets ?? {}).some(
+          ({ executor }) =>
+            executor !== undefined && managedExecutors.has(executor),
+        ))
     )
       continue;
-    let source = posix.join(project.root, 'project.json');
+    const configurationSource =
+      report && typeof discovered === 'string'
+        ? discovered
+        : posix.join(project.root, 'project.json');
+    let source = configurationSource;
+    function reportTargetError(cause: unknown) {
+      if (!report) throw cause;
+      report(name, configurationSource, targetDiagnostic, cause);
+    }
+
     try {
       if (options) {
+        let targetsReplaced = false;
         for (const [setting, executor] of [
           ['lintTargetName', lintExecutor],
           ['bundleTargetName', bundleExecutor],
@@ -94,17 +107,27 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
           const targetName = options[setting];
           const target = project.targets?.[targetName];
           if (target?.executor !== executor) {
-            throw new Error(
-              `${project.root}: OpenAPI project "${name}:${targetName}" must use ${executor}. Remove the conflicting target or choose a different ${setting} in nx.json.`,
+            targetsReplaced = true;
+            reportTargetError(
+              new Error(
+                `${project.root}: OpenAPI project "${name}:${targetName}" must use ${executor}. Remove the conflicting target or choose a different ${setting} in nx.json.`,
+              ),
             );
-          }
-          if (executor === breakingExecutor && target.cache === true) {
-            throw new Error(
-              `${project.root}: OpenAPI project "${name}:${targetName}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
+          } else if (executor === breakingExecutor && target.cache === true) {
+            reportTargetError(
+              new Error(
+                `${project.root}: OpenAPI project "${name}:${targetName}" must not be cached. Remove cache: true so each run can resolve the current baseline.`,
+              ),
             );
           }
         }
-        requireCoreTaskOrder(project, name, options);
+        if (!targetsReplaced) {
+          try {
+            requireCoreTaskOrder(project, name, options);
+          } catch (cause) {
+            reportTargetError(cause);
+          }
+        }
       }
       const openapi = parseOpenApiContractMetadata(
         project.metadata.openapi,
@@ -137,8 +160,10 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
           hasExclusions ||
           required.some((input) => !inputs.has(JSON.stringify(input)))
         ) {
-          throw new Error(
-            `${name}:${targetName} inputs must retain the inferred OpenAPI source filesets and tool inputs. Remove the inputs override or set cache to false.`,
+          reportTargetError(
+            new Error(
+              `${name}:${targetName} inputs must retain the inferred OpenAPI source filesets and tool inputs. Remove the inputs override or set cache to false.`,
+            ),
           );
         }
       }

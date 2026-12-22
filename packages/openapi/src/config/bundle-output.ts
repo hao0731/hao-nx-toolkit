@@ -182,6 +182,7 @@ export function codegenOutputReservations(
         (Object.values(targets ?? {}).some(
           ({ executor }) => executor === packageName + ':codegen',
         ) ||
+          (plugin === 'asyncapi' && metadata?.asyncapiCodegen === true) ||
           (plugin === 'protobuf' && metadata?.protobufCodegen === true) ||
           (plugin === 'openapi-go' &&
             goRegistered &&

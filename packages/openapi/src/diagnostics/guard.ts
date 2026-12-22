@@ -2,7 +2,11 @@ import type { CustomHasher, ProjectGraph, PromiseExecutor } from '@nx/devkit';
 import bundle from '../executors/bundle/bundle';
 import lint from '../executors/lint/lint';
 import breaking from '../executors/breaking/breaking';
-import { bundleOutputDiagnostic } from './graph';
+import {
+  bundleOutputDiagnostic,
+  participatesInBundleInputScan,
+  targetDiagnostic,
+} from './graph';
 import { formatDiagnostic, readDiagnostics } from './read';
 
 function requireSafeInputs(
@@ -19,20 +23,15 @@ function requireSafeInputs(
     // The bundle executor checks output isolation against every managed
     // OpenAPI project's inputs. Cache restoration has the same prerequisite.
     for (const [peer, { data }] of Object.entries(graph.nodes)) {
-      if (peer === project || !data.metadata?.openapi) continue;
-      const participates = Object.values(data.targets ?? {}).some(
-        ({ executor }) =>
-          executor === '@hao-nx-toolkit/openapi:lint' ||
-          executor === '@hao-nx-toolkit/openapi:bundle',
+      if (peer === project || !participatesInBundleInputScan(data)) continue;
+      reports.push(
+        ...readDiagnostics(graph, peer).filter(
+          ({ plugin, code }) =>
+            plugin === '@hao-nx-toolkit/openapi' &&
+            code !== bundleOutputDiagnostic &&
+            code !== targetDiagnostic,
+        ),
       );
-      if (participates)
-        reports.push(
-          ...readDiagnostics(graph, peer).filter(
-            ({ plugin, code }) =>
-              plugin === '@hao-nx-toolkit/openapi' &&
-              code !== bundleOutputDiagnostic,
-          ),
-        );
     }
   }
   if (reports.length) throw new Error(reports.map(formatDiagnostic).join('\n'));

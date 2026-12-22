@@ -169,6 +169,57 @@ describe('Bundle output reservations', () => {
     expect(await createDependencies(undefined, context)).toEqual([]);
   });
 
+  it('protects a participating AsyncAPI output when Nx replaces its codegen target', async () => {
+    const options = { onGraphError: 'report' };
+    context.nxJsonConfiguration.plugins = [
+      { plugin: '@hao-nx-toolkit/asyncapi', options },
+    ];
+    write('shipping', 'contracts/shipping/spec.yaml', 'openapi: 3.0.3');
+    write(
+      'client',
+      'client/asyncapi.codegen.json',
+      '{"contract":"events","mode":"models","language":"go","package":"events"}',
+    );
+    context.projects.client = {
+      root: 'client',
+      metadata: { asyncapiCodegen: true },
+      targets: {
+        codegen: {
+          executor: 'nx:run-commands',
+          outputs: ['{projectRoot}/other'],
+        },
+      },
+    };
+    const bundle = {
+      executor: '@hao-nx-toolkit/openapi:bundle',
+      outputs: ['{workspaceRoot}/client/generated/openapi.yaml'],
+    };
+    context.projects.shipping.targets = { bundle };
+    const graph = { nodes: {}, dependencies: {} };
+    await createDependencies(options, context);
+    expect(createMetadata(graph, options, context)).toMatchObject({
+      shipping: {
+        metadata: {
+          contractDiagnostics: {
+            openapi: [
+              {
+                code: 'OPENAPI_GRAPH_BUNDLE_OUTPUT',
+                message: expect.stringContaining(
+                  'overlaps reserved output "client/generated"',
+                ),
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    // An existing but excluded manifest does not acquire output ownership.
+    delete context.projects.client.metadata;
+    await createDependencies(options, context);
+    expect(createMetadata(graph, options, context)).toEqual({});
+  });
+
   it('detects an alias of the Protobuf output when its Buf template cannot load', async () => {
     addSuppressedCodegen(
       'protobuf',
