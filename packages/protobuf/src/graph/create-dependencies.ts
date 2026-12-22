@@ -24,14 +24,19 @@ import {
 } from '../config/codegen';
 import { bundleOutput, protobufBundleExecutor } from '../devkit/contract';
 import {
-  otherCodegenOutputs,
-  protobufCodegenOutputs,
+  declaredOutputs,
+  isPeerCodegenOutput,
   shadowedAsyncApiOutput,
   validateBundles,
+  type ContractOutput,
 } from './validate-bundles';
 import { checkProjectName } from '../generators/locations';
 
-import { loadGraphCodegen, validateCodegenTarget } from './validate-generated';
+import {
+  codegenExecutor,
+  loadGraphCodegen,
+  validateCodegenTarget,
+} from './validate-generated';
 
 export const createDependencies: CreateDependencies = (rawOptions, context) => {
   const { workspaceRoot, projects, filesToProcess, fileMap } = context;
@@ -73,10 +78,28 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
     if (!report) throw cause;
     report(project, file, 'PROTOBUF_GRAPH_DEPENDENCY', cause);
   };
-  if (report || configured.length > 1) {
-    validateScopedBundles(workspaceRoot, projects, owned, recover);
+  const scoped = !!report || configured.length > 1;
+  const invalidCodegenOwners = new Set<string>();
+  const outputs = declaredOutputs(
+    projects,
+    scoped
+      ? ({ project, executor }, cause) => {
+          // Foreign plugins validate their own declarations. Protobuf uses
+          // their discoverable paths only to check for conflicts.
+          if (executor !== codegenExecutor) return;
+          invalidCodegenOwners.add(project);
+          const owner = projects[project];
+          const file = owner.metadata?.protobufCodegen
+            ? codegenManifest
+            : 'project.json';
+          recover(project, posix.join(owner.root, file), cause);
+        }
+      : undefined,
+  );
+  if (scoped) {
+    validateScopedBundles(workspaceRoot, projects, owned, outputs, recover);
   } else {
-    validateBundles(workspaceRoot, projects);
+    validateBundles(workspaceRoot, projects, [], outputs);
   }
   const generated = Object.entries(projects)
     .filter(
@@ -98,15 +121,17 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         return [];
       }
     });
-  const otherOutputs = otherCodegenOutputs(projects);
-  const protobufOutputs = protobufCodegenOutputs(projects);
+  const otherOutputs = outputs.filter(isPeerCodegenOutput);
+  const protobufOutputs = outputs.filter(
+    ({ executor }) => executor === codegenExecutor,
+  );
   const links = [];
   for (const { source, sourceFile, settings } of generated) {
     // Both writers on a shared project read its diagnostics. Report the
     // collision independently of edge inference so the bundle stays linked.
     if (report) {
       try {
-        const outputs = otherOutputs.filter(
+        const outputs: ContractOutput[] = otherOutputs.filter(
           ({ project }) => project === source,
         );
         const shadowed = shadowedAsyncApiOutput(
@@ -116,7 +141,10 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         );
         if (shadowed) outputs.push(shadowed);
         for (const output of outputs) {
-          if (overlaps(settings.outputPath, output.path)) {
+          if (
+            output.path === '.' ||
+            overlaps(settings.outputPath, output.path)
+          ) {
             report(
               source,
               sourceFile,
@@ -149,6 +177,10 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
           );
         }
       }
+    } catch (cause) {
+      recover(source, sourceFile, cause);
+    }
+    try {
       const target = settings.contract;
       checkProjectName(target);
       if (
@@ -198,6 +230,7 @@ export const createDependencies: CreateDependencies = (rawOptions, context) => {
         // Discovery can already have reported an authored target conflict.
         // Keep the edge but avoid a duplicate error for the absent target.
         if (
+          !invalidCodegenOwners.has(source) &&
           !projects[source].metadata?.contractDiagnostics?.protobuf?.some(
             ({ file, code }: { file: string; code: string }) =>
               file === sourceFile && code === 'PROTOBUF_GRAPH_MANIFEST',
@@ -221,6 +254,7 @@ function validateScopedBundles(
   workspaceRoot: string,
   projects: Record<string, ProjectConfiguration>,
   owned: ReadonlySet<string>,
+  outputs: ReturnType<typeof declaredOutputs>,
   recover: (project: string, file: string, cause: unknown) => void,
 ) {
   const subjects = Object.entries(projects).filter(
@@ -267,7 +301,12 @@ function validateScopedBundles(
         ? 'buf.yaml'
         : 'project.json';
     try {
-      validateBundles(workspaceRoot, { ...peers, [name]: project }, images);
+      validateBundles(
+        workspaceRoot,
+        { ...peers, [name]: project },
+        images,
+        outputs,
+      );
     } catch (cause) {
       recover(name, posix.join(project.root, file), cause);
     }
