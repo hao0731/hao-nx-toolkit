@@ -110,9 +110,9 @@ export async function withStagedGeneration<T>(
     context.root,
     name,
     settings.outputDirectory,
-    Object.values(context.projectGraph.nodes).map((node) => ({
-      ...node.data,
-      name: node.name,
+    Object.entries(context.projectGraph.nodes).map(([name, { data }]) => ({
+      ...data,
+      name,
     })),
     true,
   );

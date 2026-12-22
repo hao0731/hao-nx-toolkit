@@ -35,7 +35,7 @@ const hashCodegen: CustomHasher = async (task, context) => {
     workspaceRoot,
     project,
     outputDirectory,
-    Object.values(context.projectGraph.nodes).map(({ name, data }) => ({
+    Object.entries(context.projectGraph.nodes).map(([name, { data }]) => ({
       ...data,
       name,
     })),
