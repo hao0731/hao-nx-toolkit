@@ -9,7 +9,7 @@ A collection of practical Nx plugins for your workspace. Install the plugins you
 | `@hao-nx-toolkit/project-boundary` | Checks tag-based project dependency boundaries using the Nx project graph, independently of Nx Conformance.                   | [README](./packages/project-boundary/README.md) |
 | `@hao-nx-toolkit/golang`           | Generates Go model, config, service, repository, and handler skeletons for framework-free code, Gin, and Echo v5.             | [README](./packages/golang/README.md)           |
 | `@hao-nx-toolkit/openapi`          | Lints and bundles OpenAPI contracts and checks compatibility against Git or release baselines.                                | [README](./packages/openapi/README.md)          |
-| `@hao-nx-toolkit/openapi-go`       | Generates Go HTTP servers, clients, and models from Core bundles and connects generation to consumer builds and tests.        | [README](./packages/openapi-go/README.md)       |
+| `@hao-nx-toolkit/openapi-go`       | Generates Go HTTP servers, clients, and models from Core bundles or contract entries and connects them to consumer builds.    | [README](./packages/openapi-go/README.md)       |
 | `@hao-nx-toolkit/asyncapi`         | Validates and bundles AsyncAPI 3 contracts, checks compatibility, and generates Go and Java models or local template outputs. | [README](./packages/asyncapi/README.md)         |
 | `@hao-nx-toolkit/protobuf`         | Validates proto3 modules with Buf v2, compares binary images, and generates Go and Java gRPC stubs.                           | [README](./packages/protobuf/README.md)         |
 
@@ -37,6 +37,7 @@ Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx 
 
 | Hao Nx Toolkit version         | Declared Nx range      | Verified Nx versions                           |
 | ------------------------------ | ---------------------- | ---------------------------------------------- |
+| `0.5.0` (in preparation)       | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.4.0` (published 2026-12-22) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.3.1` (pre-0.4.0 testing)    | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
 | `0.3.0` (published 2026-10-23) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0`         |
@@ -49,6 +50,8 @@ also verified all four listed Nx versions on Linux and npm installation on
 Windows. Check the release notes for the plugins included in each version.
 
 ## Releases
+
+**0.5.0 is in preparation.** See the [release notes](./docs/releases/0.5.0.md) for graph diagnostics, shared Go types, Echo v5 servers, Docker Buildx, and AsyncAPI template filenames.
 
 Version **0.4.0** was published to npm on 2026-12-22 for all six plugins. It adds OpenAPI, AsyncAPI, and Protobuf contract checks, Go HTTP code generation, and Go and Java event models and gRPC stubs. See the [release notes](./docs/releases/0.4.0.md) for installation, prerequisites, and validation.
 

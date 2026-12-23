@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 const scope = '@hao-nx-toolkit/';
+const toolkitVersion = '0.5.0';
 const protobufBufVersion = '1.76.0';
 const repository = join(import.meta.dirname, '../../..');
 const workspaceRequire = createRequire(import.meta.url);
@@ -69,11 +70,21 @@ async function fixture(plugins: string[], isolate: boolean) {
   return { workspace, nx, put, env };
 }
 
+function removeWorkspace(workspace: string) {
+  // Windows can briefly hold the workspace open after an Nx subprocess exits.
+  return rm(workspace, {
+    recursive: true,
+    force: true,
+    maxRetries: 8,
+    retryDelay: 200,
+  });
+}
+
 async function declareProtobufDependencies(
   put: Awaited<ReturnType<typeof fixture>>['put'],
 ) {
   const dependencies = {
-    [scope + 'protobuf']: '0.4.0',
+    [scope + 'protobuf']: toolkitVersion,
     '@bufbuild/buf': protobufBufVersion,
   };
   const manifest = {
@@ -276,7 +287,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
     );
     const dependencies = {
       '@redocly/cli': '2.0.0',
-      [scope + 'openapi']: '0.4.0',
+      [scope + 'openapi']: toolkitVersion,
     };
     await put('package.json', {
       name: 'graph-diagnostics-fixture',
@@ -289,7 +300,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
       packages: {
         '': { name: 'graph-diagnostics-fixture', dependencies },
         'node_modules/@redocly/cli': { version: '2.0.0' },
-        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+        ['node_modules/' + scope + 'openapi']: { version: toolkitVersion },
       },
     });
     const api =
@@ -411,7 +422,7 @@ it('checks unaffected contract errors across the workspace and passes after repa
       (await graph()).nodes.conflict.data.metadata.contractDiagnostics?.openapi,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -487,7 +498,7 @@ it('checks discovery errors from every registered protocol with one executor', a
       /asyncapi ASYNCAPI_GRAPH_MANIFEST\] invalid-events\/asyncapi.codegen.json/,
     );
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -535,7 +546,7 @@ it('protects a missing AsyncAPI document from an overlapping peer bundle output'
       code: 'ENOENT',
     });
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -636,7 +647,7 @@ it('restores AsyncAPI graph and affected selection after only a template repair'
     ]);
     await check();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -693,7 +704,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
     );
     const dependencies = {
       '@redocly/cli': '2.0.0',
-      [scope + 'openapi']: '0.4.0',
+      [scope + 'openapi']: toolkitVersion,
     };
     await put('package.json', {
       name: 'graph-diagnostics-fixture',
@@ -706,7 +717,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
       packages: {
         '': { name: 'graph-diagnostics-fixture', dependencies },
         'node_modules/@redocly/cli': { version: '2.0.0' },
-        ['node_modules/' + scope + 'openapi']: { version: '0.4.0' },
+        ['node_modules/' + scope + 'openapi']: { version: toolkitVersion },
       },
     });
 
@@ -754,7 +765,7 @@ it('protects prior output when an AsyncAPI manifest explicitly declares null', a
     await bundle('--skip-nx-cache');
     expect(await readFile(join(workspace, artifact), 'utf8')).toBe(api);
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -954,7 +965,7 @@ it.each([
         ).toBeUndefined();
       await check();
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
@@ -1129,7 +1140,7 @@ it('attributes malformed output defaults to their owner and keeps independently 
       repaired.nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -1238,7 +1249,7 @@ it('reports overlapping generation targets on one Protobuf SDK and clears the re
       (await graph()).nodes.sdk.data.metadata.contractDiagnostics?.protobuf,
     ).toBeUndefined();
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await removeWorkspace(workspace);
   }
 }, 120_000);
 
@@ -1253,8 +1264,8 @@ it.each([false, true])(
       // Nx resolves inferred external inputs from the lockfile before calling
       // the custom hasher that rejects unsafe generation.
       const dependencies = {
-        [scope + 'asyncapi']: '0.4.0',
-        [scope + 'protobuf']: '0.4.0',
+        [scope + 'asyncapi']: toolkitVersion,
+        [scope + 'protobuf']: toolkitVersion,
         '@asyncapi/parser': '3.6.6',
         '@asyncapi/bundler': '1.1.1',
         '@stoplight/spectral-cli': '6.17.1',
@@ -1465,7 +1476,7 @@ it.each([false, true])(
       const defaultPolicy = await graph();
       expect(defaultPolicy.nodes.sdk.data.metadata?.asyncapiCodegen).toBe(true);
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
@@ -1602,7 +1613,7 @@ it.each([false, true])(
       await check();
       expect(errors(await graph())).toBeUndefined();
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await removeWorkspace(workspace);
     }
   },
   120_000,
