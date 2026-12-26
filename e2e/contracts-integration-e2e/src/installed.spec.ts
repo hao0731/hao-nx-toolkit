@@ -852,5 +852,7 @@ async function verifyMixedCompatibility(
   const text = await compare(['--format=text']);
   expect(text).toMatch(/AsyncAPI events: breaking .*decision: warn/);
   expect(text).toContain('OpenAPI breaking for "catalog": breaking (fail)');
-  expect(text).toContain('protobuf:inventory: breaking (decision: fail');
+  expect(text).toContain(
+    `protobuf:inventory: breaking against ${sha} (decision: fail, policy: enforce)`,
+  );
 }

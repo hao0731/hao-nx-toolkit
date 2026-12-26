@@ -838,7 +838,10 @@ message Detail { string value = 1; }
           (await breaking('--against=' + baselineSha, '--policy.mode=warn'))
             .stdout,
         ).toMatch(
-          /breaking \(decision: warn, policy: warn\).*FIELD_SAME_TYPE/is,
+          new RegExp(
+            `protobuf:status-api: breaking against ${baselineSha} \\(decision: warn, policy: warn\\).*FIELD_SAME_TYPE`,
+            's',
+          ),
         );
         await expect(
           pairedCheck('--policy.mode=warn', '--reportFile=shared-report.json'),

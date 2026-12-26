@@ -139,6 +139,22 @@ it('retains the same native breaking finding when only the internal contract war
   }
 });
 
+it('prints a warning decision after the status and baseline in the text report', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    const result = await breaking(
+      { baselineFile: 'reference.binpb', format: 'text' },
+      contract('internal-api', { policy: { mode: 'warn' } }),
+    );
+    expect(result).toEqual({ success: true });
+    expect(output.mock.lastCall?.[0]).toMatch(
+      /^protobuf:internal-api: breaking against artifact:reference\.binpb#sha256:[a-f0-9]{64} \(decision: warn, policy: warn\)$/m,
+    );
+  } finally {
+    output.mockRestore();
+  }
+});
+
 it('blocks a Buf comparison when the breaking response contains no usable diagnostic', async () => {
   respondWith('{}');
   const reportFile = 'malformed.json';

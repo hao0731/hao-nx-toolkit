@@ -91,7 +91,7 @@ function renderReport(report: Report, format: CompatibilityOptions['format']) {
     format === 'json'
       ? json
       : [
-          `protobuf:${report.project}: ${report.status} (decision: ${decision}, policy: ${report.policy.mode}) against ${report.baseline}`,
+          `protobuf:${report.project}: ${report.status} against ${report.baseline} (decision: ${decision}, policy: ${report.policy.mode})`,
           `Revision: ${report.revision}. Tools: ${
             Object.entries(report.toolVersions)
               .map(([tool, version]) => tool + ' ' + version)
