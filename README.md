@@ -1,63 +1,52 @@
 # Hao Nx Toolkit
 
-A collection of practical Nx plugins for your workspace. Install the plugins you need to extend Nx with tools for everyday monorepo workflows.
+Add API checks, code generation, or dependency rules to an existing Nx workspace. Install only the plugins you need from npm.
 
 ## Choose a plugin
 
-| Plugin                             | What it does                                                                                                                  | Documentation                                   |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `@hao-nx-toolkit/project-boundary` | Checks tag-based project dependency boundaries using the Nx project graph, independently of Nx Conformance.                   | [README](./packages/project-boundary/README.md) |
-| `@hao-nx-toolkit/golang`           | Generates Go model, config, service, repository, and handler skeletons for framework-free code, Gin, and Echo v5.             | [README](./packages/golang/README.md)           |
-| `@hao-nx-toolkit/openapi`          | Lints and bundles OpenAPI contracts and checks compatibility against Git or release baselines.                                | [README](./packages/openapi/README.md)          |
-| `@hao-nx-toolkit/openapi-go`       | Generates Go HTTP servers, clients, and models from Core bundles or contract entries and connects them to consumer builds.    | [README](./packages/openapi-go/README.md)       |
-| `@hao-nx-toolkit/asyncapi`         | Validates and bundles AsyncAPI 3 contracts, checks compatibility, and generates Go and Java models or local template outputs. | [README](./packages/asyncapi/README.md)         |
-| `@hao-nx-toolkit/protobuf`         | Validates proto3 modules with Buf v2, compares binary images, and generates Go and Java gRPC stubs.                           | [README](./packages/protobuf/README.md)         |
+| I want to…                                      | Start here                                                 | First result                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
+| Check which projects may depend on each other   | [Project Boundary](./packages/project-boundary/README.md)  | A workspace check based on your Nx tags                      |
+| Create Go files without an API contract         | [Golang](./packages/golang/README.md)                      | A model, handler, service, repository, or config skeleton    |
+| Lint an HTTP API or check for breaking changes  | [OpenAPI](./packages/openapi/README.md)                    | A bundled OpenAPI 3.0.x document                             |
+| Generate Go code from an HTTP API               | [OpenAPI Go](./packages/openapi-go/README.md) with OpenAPI | A client, models, or a Chi, standard HTTP, or Echo v5 server |
+| Describe events and generate Go or Java models  | [AsyncAPI](./packages/asyncapi/README.md)                  | A bundled AsyncAPI 3.0.0 document                            |
+| Check proto3 definitions or generate gRPC stubs | [Protobuf](./packages/protobuf/README.md)                  | A Buf image for comparison or code generation                |
 
-See each plugin's README for installation, configuration, and usage. Explore the [contract examples](./examples/README.md), including [checkout with generated gRPC stubs and event models](./examples/ecommerce-checkout/), and the [GitLab merge request example](./examples/gitlab/README.md).
+## Try it in your workspace
 
-You can
-[try them in an isolated workspace](./examples/README.md#asyncapi-and-protobuf)
-without changing your application.
+From the root of an Nx workspace, create a small HTTP API and bundle it. The commands use pnpm. With npm, replace `pnpm nx` with `npx nx`.
 
-### Contract tooling
+```sh
+pnpm nx add @hao-nx-toolkit/openapi
+pnpm nx g @hao-nx-toolkit/openapi:contract --name=shipping-api
+pnpm nx run shipping-api:bundle
+```
 
-| Capability          | OpenAPI and OpenAPI Go                       | AsyncAPI                                           | Protobuf                                              |
-| ------------------- | -------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------- |
-| Sources             | OpenAPI documents                            | AsyncAPI 3.0.0 with local YAML and JSON references | One Buf v2 workspace and proto3 module per contract   |
-| Bundle output       | OpenAPI document                             | Self-contained YAML document                       | Binary Buf image                                      |
-| Generation          | Go HTTP clients, servers, and models         | Go and Java models and local templates             | Go and Java gRPC stubs and custom local Buf templates |
-| Comparison baseline | Git or trusted bundle                        | Git or trusted bundle                              | Git or trusted Buf image                              |
-| Standalone workflow | [OpenAPI examples](./examples/openapi-only/) | [AsyncAPI example](./examples/asyncapi-only/)      | [Protobuf example](./examples/protobuf-only/)         |
+Open `dist/contracts/shipping-api/openapi.yaml` to see the result. Edit the source files in `contracts/openapi/shipping-api/` and rerun the last command. Nx runs lint before bundling. On Nx 24, a warning about the deprecated custom hasher can appear even when the task succeeds. To use an existing API, follow the [adoption steps](./packages/openapi/README.md#adopt-an-existing-contract) instead of creating the sample.
 
-See [Contract graph diagnostics](docs/contract-diagnostics.md) for report mode and the workspace-wide check.
+Prefer a disposable workspace? The [runnable examples](./examples/README.md) use published packages and include a [checkout service with Go and Java](./examples/ecommerce-checkout/).
+
+## Working with contracts
+
+- [Choose the tools for your workflow](./docs/contracts-tools.md). AsyncAPI and Protobuf can each run independently. For Go HTTP generation, install matching releases of OpenAPI and OpenAPI Go.
+- [Diagnose contract errors](./docs/contract-diagnostics.md) while keeping unrelated Nx tasks available.
+- [Run checks in GitLab CI](./examples/gitlab/README.md), including checks for deleted contracts that affected tasks can miss.
 
 ## Nx version compatibility
 
-Hao Nx Toolkit plugins share a single toolkit version. The plugins declare **Nx `^23.2.0 || ^24.0.0`** as their peer range: stable versions `>=23.2.0 <25.0.0`. Prerelease versions are outside this range.
+Toolkit **[0.5.0](./docs/releases/0.5.0.md)** was published to npm on **2026-12-23** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 
-| Hao Nx Toolkit version         | Declared Nx range      | Verified Nx versions                           |
-| ------------------------------ | ---------------------- | ---------------------------------------------- |
-| `0.5.0` (in preparation)       | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
-| `0.4.0` (published 2026-12-22) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
-| `0.3.1` (pre-0.4.0 testing)    | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0` (macOS) |
-| `0.3.0` (published 2026-10-23) | `^23.2.0 \|\| ^24.0.0` | `23.2.0`, `23.2.1`, `23.3.0`, `24.0.0`         |
-| `0.0.1` (development)          | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
-| `0.1.0` (published 2026-10-17) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
-| `0.2.0` (published 2026-10-18) | `^23.2.0`              | `23.2.0`, `23.2.1`, `23.3.0`                   |
+| Toolkit                                | Published on npm (Asia/Taipei) | Supported stable Nx versions |
+| -------------------------------------- | ------------------------------ | ---------------------------- |
+| [0.5.0](./docs/releases/0.5.0.md)      | 2026-12-23                     | `>=23.2.0 <25.0.0`           |
+| [0.4.0](./docs/releases/0.4.0.md)      | 2026-12-22                     | `>=23.2.0 <25.0.0`           |
+| [0.3.1](./CHANGELOG.md#031-2026-11-22) | 2026-11-22                     | `>=23.2.0 <25.0.0`           |
+| [0.3.0](./docs/releases/0.3.0.md)      | 2026-10-23                     | `>=23.2.0 <25.0.0`           |
+| [0.2.0](./docs/releases/0.2.0.md)      | 2026-10-18                     | `>=23.2.0 <24.0.0`           |
+| [0.1.0](./docs/releases/0.1.0.md)      | 2026-10-17                     | `>=23.2.0 <24.0.0`           |
 
-The table lists the versions tested for each release. For the pre-release contract plugins, [CI](https://github.com/hao0731/hao-nx-toolkit/actions/runs/50798766086)
-also verified all four listed Nx versions on Linux and npm installation on
-Windows. Check the release notes for the plugins included in each version.
-
-## Releases
-
-**0.5.0 is in preparation.** See the [release notes](./docs/releases/0.5.0.md) for graph diagnostics, shared Go types, Echo v5 servers, Docker Buildx, and AsyncAPI template filenames.
-
-Version **0.4.0** was published to npm on 2026-12-22 for all six plugins. It adds OpenAPI, AsyncAPI, and Protobuf contract checks, Go HTTP code generation, and Go and Java event models and gRPC stubs. See the [release notes](./docs/releases/0.4.0.md) for installation, prerequisites, and validation.
-
-The previous npm release, **0.3.1**, fixed package resolution for `project-boundary` under `@org/source`.
-
-See the [release guide](./docs/releasing.md), [changelog](./CHANGELOG.md), and [first release notes](./docs/releases/0.1.0.md) for process and history.
+Releases before 0.4.0 include only Golang and Project Boundary. See the [changelog](./CHANGELOG.md) for upgrade notes and breaking changes.
 
 ## License
 

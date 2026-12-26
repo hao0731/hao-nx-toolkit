@@ -1,20 +1,15 @@
-# Generate TypeScript with Protobuf on Windows
+# Generate TypeScript with Protobuf on Windows and POSIX
 
-Buf can start the JavaScript entrypoint with Node from a custom template.
-The example uses Node directly and has been verified on macOS. Windows
-verification is pending the CI run.
+Start with the [status-api contract](../packages/protobuf/README.md#create-your-first-grpc-contract). Use Node to run the JavaScript generator directly so Buf can use the same command on Windows and POSIX systems.
 
-Install `@bufbuild/protoc-gen-es` as a development dependency and
-`@bufbuild/protobuf` as a runtime dependency. Choose compatible versions. Set
-`workingDirectory` in the generated project's `protobuf.codegen.json` to the
-workspace-relative directory where the packages are installed. You can also
-pass `--workingDirectory` when scaffolding the custom template. Use `.` if
-the packages are installed at the workspace root.
+From the workspace root, install the generator and its matching runtime. For a pnpm workspace root, add `-w` to both commands.
 
-In `buf.gen.yaml`, pass Node and the plugin script as separate arguments. The
-path below assumes a local `node_modules` in the chosen working directory. If
-the package manager hoists the package, use a path from the working directory
-to its actual installation.
+```sh
+pnpm add -D @bufbuild/protoc-gen-es@2.10.1
+pnpm add @bufbuild/protobuf@2.10.1
+```
+
+Save the following as `status.buf.gen.yaml` in the workspace root. The path assumes the generator is installed in the root `node_modules`. If you install it elsewhere, adjust the path relative to the chosen working directory.
 
 ```yaml
 version: v2
@@ -29,6 +24,11 @@ value if YAML could interpret its punctuation. Buf sends its request on
 standard input and expects the response on standard output. Wrappers should
 send diagnostics to standard error.
 
-Run `pnpm nx run <generated-project>:codegen` and include the generated
-TypeScript in your build. With committed outputs, run
-`pnpm nx run <generated-project>:check-generated` to check for drift.
+Create the generated project and run its code generation target.
+
+```sh
+pnpm nx g @hao-nx-toolkit/protobuf:codegen --contract=status-api --name=status-ts --preset=custom --template=status.buf.gen.yaml --workingDirectory=.
+pnpm nx run status-ts:codegen
+```
+
+Look for `libs/generated/protobuf/status-ts/generated/api/v1/api_pb.ts` and include it in your build. To change generation later, edit the copied `libs/generated/protobuf/status-ts/buf.gen.yaml`. With committed outputs, run `pnpm nx run status-ts:check-generated` to check for drift.

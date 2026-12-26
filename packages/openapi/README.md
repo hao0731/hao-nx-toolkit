@@ -1,22 +1,28 @@
 # OpenAPI for Nx
 
-Lint and bundle OpenAPI contracts, compare them against Git history or a release artifact, and detect removed contracts. The package supports OpenAPI 3.0.x in YAML and JSON. Core workflows need Node.js, Nx, Redocly, and oasdiff for comparisons. Git baselines also need Git. The Go adapter is a separate package.
+Lint and bundle OpenAPI 3.0.x contracts in YAML or JSON. Compare a contract with Git history or a release artifact and detect removed contracts. To generate Go code, add the [Go adapter](https://github.com/hao0731/hao-nx-toolkit/tree/main/packages/openapi-go/).
 
 ## Install and run
 
-The Nx peer range is `^23.2.0 || ^24.0.0` for stable releases. The compatibility workflow exercises installed packages on Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0. The toolchain used in that workflow is Node.js 24, pnpm 11.20.0, Redocly CLI 2.97.0, and oasdiff 1.46.0.
+Start at the root of a workspace with stable Nx `^23.2.0 || ^24.0.0`. With npm, replace `pnpm nx` with `npx nx`. If you already have a contract, run just the first command and [adopt your document](#adopt-an-existing-contract).
 
 ```sh
 pnpm nx add @hao-nx-toolkit/openapi
 pnpm nx g @hao-nx-toolkit/openapi:contract --name=shipping-api --title="Shipping API"
-pnpm nx g @hao-nx-toolkit/openapi:doctor
-pnpm nx run shipping-api:lint
 pnpm nx run shipping-api:bundle
 ```
 
-Allow a pinned oasdiff executable on PATH or pass `--oasdiffBinary=./tools/oasdiff`. Use the [Core-only example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/openapi-only/) to try a local tarball before publishing. After manual or tarball installation, run `pnpm nx g @hao-nx-toolkit/openapi:init`. That generator registers Core, installs Redocly CLI 2.97.0 by default, and retains an existing compatible stable Redocly 2.x declaration. It accepts `--skipInstall`, `--skipFormat`, and `--governance`, each false by default.
+Open `dist/contracts/shipping-api/openapi.yaml` to see the combined document. Edit `contracts/openapi/shipping-api/openapi.yaml` and its referenced files, then rerun `bundle`. It runs lint first. To check the source alone, run `pnpm nx run shipping-api:lint`.
 
-`contract` requires `name` and accepts `directory` (default `contracts/openapi/<name>`), `title` (project name), `apiVersion` (`1.0.0`), `specVersion` (`3.0.3`), `format` (`yaml` or `json`), `layout` (`modular` or `single`), and comma-separated `tags`. The first listed format and layout are the defaults. The modular layout illustrates local references alongside the entry document. Use `adopt` for an existing document and its local Redocly configuration. The generator accepts optional `redoclyConfig` and otherwise reuses `redocly.yaml` or `redocly.yml` when present.
+`nx add` registers the plugin and installs Redocly CLI 2.97.0 by default. If you installed the package manually, run `pnpm nx g @hao-nx-toolkit/openapi:init`. It preserves compatible stable Redocly 2.x declarations and accepts `--skipInstall`, `--skipFormat`, and `--governance`.
+
+## Customize a new contract
+
+`contract` requires `name` and accepts `directory` (default `contracts/openapi/<name>`), `title` (project name), `apiVersion` (`1.0.0`), `specVersion` (`3.0.3`), `format` (`yaml` or `json`), `layout` (`modular` or `single`), and comma-separated `tags`. The first listed format and layout are the defaults. The modular layout illustrates local references alongside the entry document.
+
+## Adopt an existing contract
+
+Use `adopt` for an existing document and its local Redocly configuration. The generator accepts optional `redoclyConfig` and otherwise reuses `redocly.yaml` or `redocly.yml` when present.
 
 ```sh
 pnpm nx g @hao-nx-toolkit/openapi:adopt --name=shipping-api \
@@ -41,7 +47,7 @@ Core infers targets for projects with `metadata.openapi` in Nx project configura
     "openapi": {
       "entry": "openapi.yaml",
       "redoclyConfig": "redocly.yaml",
-      "additionalInputs": ["rules/data/**/*.txt"]
+      "additionalInputs": ["{projectRoot}/rules/data/**/*.txt"]
     }
   },
   "implicitDependencies": ["shared-schemas"]
@@ -72,6 +78,8 @@ The bundle target depends on lint. It retains internal references by default and
 The workspace validates prerequisites after Nx merges target settings. Retain the same-project lint dependency on bundle and the bundle dependency on breaking if you extend `dependsOn`. Choose a bundle output outside contract entry points, referenced files, Redocly configuration, and declared extra inputs.
 
 ## Compare with a baseline
+
+For comparisons, install oasdiff 1.46.0 on `PATH` or pass `--oasdiffBinary=./tools/oasdiff`. Run `pnpm nx g @hao-nx-toolkit/openapi:doctor` to check your tools. Choose the Git command if the contract exists on `origin/main`, or the file command if you have saved a previous bundle. The [standalone example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/openapi-only/) shows how to create a baseline.
 
 ```sh
 pnpm nx run shipping-api:breaking --against=origin/main

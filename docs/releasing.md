@@ -1,5 +1,7 @@
 # Releasing Hao Nx Toolkit
 
+This guide is for maintainers. To install a plugin in your own workspace, start with the [plugin guide](../README.md#choose-a-plugin).
+
 ## Current fixed release group
 
 The group includes `golang`, `project-boundary`, `openapi`, `openapi-go`, `asyncapi`, and `protobuf`. Nx builds all six in the pre-version command. AsyncAPI and Protobuf can each be installed from a local tarball and share the workspace with the OpenAPI plugins. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
@@ -7,31 +9,50 @@ The group includes `golang`, `project-boundary`, `openapi`, `openapi-go`, `async
 ```sh
 pnpm nx release version --printConfig=all
 pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go,asyncapi,protobuf
-pnpm --dir packages/openapi pack --pack-destination /absolute/path/to/artifacts
-pnpm --dir packages/openapi-go pack --pack-destination /absolute/path/to/artifacts
-pnpm --dir packages/asyncapi pack --pack-destination /absolute/path/to/artifacts
-pnpm --dir packages/protobuf pack --pack-destination /absolute/path/to/artifacts
+artifacts="$(mktemp -d)"
+for plugin in golang project-boundary openapi openapi-go asyncapi protobuf; do
+  pnpm --dir "packages/$plugin" pack --pack-destination "$artifacts"
+done
 ```
 
-Inspect the contract tooling archives for their manifests, entry points, types, executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer using [the examples](../examples/README.md) and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
+Inspect all six archives for their manifests, entry points, types, applicable executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer by passing the local archive paths to [the example scripts](../examples/README.md) in place of the npm downloads and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
 
-## 0.5.0 preparation
+### Verify Golang and Project Boundary
 
-The [0.5.0 release notes](./releases/0.5.0.md) describe the changes and validation for all six packages. Keep the inspected archives and `SHA256SUMS` in `tmp/releases/0.5.0/` until publication is verified. Use the exact files from that directory for publication. If package content changes, rebuild and repeat verification before publishing.
+From the repository root, run the package checks and installed-package tests. Repeat the second command for each Nx version in the CI matrix.
 
-## 0.4.0 release
+```sh
+pnpm nx run-many -p golang,project-boundary -t lint test build typecheck
+TOOLKIT_E2E_NX_VERSION=24.0.0 pnpm nx run-many -p golang-e2e,project-boundary-e2e -t e2e
+```
 
-All six plugins were published to npm on **2026-12-22 (Asia/Taipei)** with `latest` set to `0.4.0`. The registry downloads matched the inspected archives in `tmp/releases/0.4.0/` byte for byte and by SHA-512 integrity. See the [0.4.0 release notes](./releases/0.4.0.md).
+The suites install packed plugins into temporary workspaces with strict peer checks. They verify Nx resolution at the workspace root, CLI, plugin and devkit. Golang checks generated files with Go and `gofmt`, including Gin and Echo handlers. Project Boundary tests discovery, affected selection and reports across the matrix because the discovery helpers in `@nx/devkit/internal` carry no public API compatibility guarantee.
+
+### Verify publication
 
 For future releases, use `pnpm pack` for all six packages so the published exports resolve to compiled files. Verify `SHA256SUMS` and run `npm publish --dry-run` on each file. Publish OpenAPI Core before the Go adapter and verify the adapter declares the matching Core peer range. Compare the registry integrity and `latest` tag with each local artifact before marking the release complete.
 
+After publication, check each package against the public registry. For example, run `npm view @hao-nx-toolkit/openapi dist-tags time --json --registry=https://registry.npmjs.org/`. Use the version's own timestamp in `time`, converted to Asia/Taipei. Update the [compatibility table](../README.md#nx-version-compatibility), release notes and changelogs for the packages released. Keep older entries tied to their publication dates.
+
+## 0.5.0 release
+
+All six plugins were published to npm on **2026-12-23 (Asia/Taipei)**. The registry archives matched the recorded SHA-256 checksums in `tmp/releases/0.5.0/SHA256SUMS`. See the [0.5.0 release notes](./releases/0.5.0.md) for upgrade guidance and validation.
+
+## 0.4.0 release
+
+All six plugins were published to npm on **2026-12-22 (Asia/Taipei)**. The registry downloads matched the inspected archives in `tmp/releases/0.4.0/` byte for byte and by SHA-512 integrity. See the [0.4.0 release notes](./releases/0.4.0.md).
+
+## 0.3.1 release
+
+Golang and Project Boundary were published to npm on **2026-11-22 (Asia/Taipei)**. This [patch](../CHANGELOG.md#031-2026-11-22) fixed Project Boundary resolution with the `@org/source` condition.
+
 ## 0.3.0 release
 
-Both packages were published to npm on **2026-10-23 (Asia/Taipei)** with `latest` set to `0.3.0`. The inspected tarballs from preparation commit `28a664b` match registry downloads byte for byte and by SHA-512 integrity. All four compatibility matrix versions passed installed-package E2E; public-registry smoke tests passed on Nx 23.2.0 and 24.0.0. See the [release notes](./releases/0.3.0.md), including dependency-audit limitations. Artifacts are retained in `tmp/releases/0.3.0/`. The commits and annotated `v0.3.0` tag have been pushed. The [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.3.0) is published as latest with both tarballs and `SHA256SUMS`. Do not republish this version.
+Golang and Project Boundary were published to npm on **2026-10-23 (Asia/Taipei)**. The inspected tarballs from preparation commit `28a664b` match registry downloads byte for byte and by SHA-512 integrity. All four compatibility matrix versions passed installed-package E2E; public-registry smoke tests passed on Nx 23.2.0 and 24.0.0. See the [release notes](./releases/0.3.0.md), including dependency-audit limitations. Artifacts are retained in `tmp/releases/0.3.0/`. The commits and annotated `v0.3.0` tag have been pushed. The [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.3.0) includes both tarballs and `SHA256SUMS`. Do not republish this version.
 
 ## 0.2.0 release
 
-Version `0.2.0` was published to npm on **2026-10-18 (Asia/Taipei)** for both packages, with `latest` set to `0.2.0`. See the [release notes](./releases/0.2.0.md), including the Nx baseline dependency-audit limitation.
+Version `0.2.0` was published to npm on **2026-10-18 (Asia/Taipei)** for both packages. See the [release notes](./releases/0.2.0.md), including the Nx baseline dependency-audit limitation.
 
 The release was previewed with `pnpm nx release 0.2.0 --skip-publish --dry-run`. Separate Nx version and changelog commands prepared the fixed release group without automatic commits, tags, pushes, or staging. Both packed-package suites passed on Nx 23.2.0, 23.2.1, and 23.3.0, alongside unit, build, lint, typecheck, formatting, and package inventory checks.
 
@@ -41,7 +62,7 @@ Do not repeat version preparation or publication for `0.2.0`. For a future relea
 
 ## Historical 0.1.0 record
 
-The first public release, `0.1.0`, was published to npm on **2026-10-17 (Asia/Taipei)**: [@hao-nx-toolkit/golang@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.1.0) and [@hao-nx-toolkit/project-boundary@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.1.0). Both packages have `latest` set to `0.1.0`. See the [release notes](./releases/0.1.0.md).
+The first public release, `0.1.0`, was published to npm on **2026-10-17 (Asia/Taipei)**: [@hao-nx-toolkit/golang@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.1.0) and [@hao-nx-toolkit/project-boundary@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.1.0). See the [release notes](./releases/0.1.0.md).
 
 **Do not rerun version preparation or publication for `0.1.0`.** The first-release commands below are a historical recipe. Both packages are fully published; a later release must use a new version. At that release, only those two projects belonged to Nx's fixed release group. The private repository root and E2E projects were excluded.
 
