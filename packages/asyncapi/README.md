@@ -210,7 +210,12 @@ Fetch the baseline and sufficient history if a shallow checkout cannot resolve i
 
 ```sh
 pnpm nx run order-events:breaking --against="$NX_BASE"
-pnpm nx run order-events:breaking --baselineFile=artifacts/order-events.yaml --format=json --reportFile=reports/{projectName}.json
+pnpm nx run order-events:breaking --baselineFile=artifacts/order-events.yaml --format=json '--reportFile=reports/{protocol}/{projectName}.json'
+```
+
+Enable governance once, then run the inventory check against a Git baseline in CI.
+
+```sh
 pnpm nx generate @hao-nx-toolkit/asyncapi:init --governance
 pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE"
 ```
@@ -241,8 +246,10 @@ lint policy can block the task even in warning mode.
 
 The default `policy.mode=enforce` fails on native breaking findings and
 requires review of unclassified findings. Set `policy.mode=warn` for a
-contract whose producers and consumers deploy together. The report still
-contains breaking findings. To allow known breaks while retaining strict
+contract whose producers and consumers deploy together. Unless explicitly configured, `policy.unclassified` defaults to
+`warn` in warning mode and `error` in enforcement mode. An explicit value
+inherited from the workspace still applies when you change only `mode`.
+The report still contains breaking findings. To allow known breaks while retaining strict
 review of unclassified changes, configure the project as follows.
 
 ```json
@@ -272,8 +279,9 @@ Both a new optional payload field and a type edit from string to integer can
 be unclassified and require review by default. Dereferencing can expose the
 same edit through multiple native paths.
 
-To customize upstream classifications, set `overrideFile` inside your
-breaking configuration. Project paths resolve from the project root.
+To treat address edits as non-breaking, save the following JSON as
+`diff-rules.json` beside the contract's entry file and set
+`"overrideFile": "diff-rules.json"` inside `metadata.asyncapi.breaking`. Project paths resolve from the project root.
 Workspace and CLI paths resolve from the workspace root. For declared
 renames, governance reads the effective override of the current project.
 The file is a JSON object with native JSON Pointer patterns and a
@@ -303,8 +311,10 @@ edit kind, path, available before and after values, and the applied action.
 Use these fields in scripts that previously matched the custom comparator's
 rule IDs. Reports include the baseline, current revision, effective policy
 and comparison engine. Text output communicates the same decision. Saved
-reports are JSON. Paths without a project placeholder get a protocol and
-project suffix.
+reports are JSON. For `order-events`, the command above writes
+`dist/reports/asyncapi/order-events.json`. With only `{projectName}`, the
+filename includes the `asyncapi-` prefix. Without `{projectName}`, the
+plugin appends a protocol and project suffix before the extension.
 
 ## Connect a consumer and check generated files
 

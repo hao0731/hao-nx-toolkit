@@ -20,7 +20,7 @@
     },
     "reportFile": {
       "type": "string",
-      "description": "Workspace-relative JSON report path."
+      "description": "Workspace-relative report path. Set format to json for JSON output. Supports {protocol} and {projectName}."
     }
   },
   "additionalProperties": false
