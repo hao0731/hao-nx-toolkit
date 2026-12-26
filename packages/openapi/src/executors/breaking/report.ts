@@ -51,7 +51,7 @@ export interface BreakingReport {
     revisionSource?: Omit<OasdiffSource, 'file'>;
   }[];
   summary: string;
-  error?: { phase: 'revision' | 'baseline' | 'comparison' };
+  error?: { phase: 'revision' | 'baseline' | 'comparison' | 'report' };
   changes: {
     severity: 'error' | 'warning' | 'info';
     operation?: string;

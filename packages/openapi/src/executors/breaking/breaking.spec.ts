@@ -631,8 +631,21 @@ describe('breaking executor', () => {
     ).toEqual([secondName, name].sort());
   });
 
-  it('fails in warn mode if the requested report would overwrite another protocol', async () => {
-    compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
+  it('reports warned changes and fails if the requested report would overwrite another protocol', async () => {
+    compare.mockReturnValue({
+      status: 'breaking',
+      stderr: '',
+      changes: [
+        {
+          id: 'request-property-became-required',
+          text: 'the request property `deliveryMethod` became required',
+          level: 3,
+          operation: 'POST',
+          operationId,
+          path,
+        },
+      ],
+    });
     const reportFile = 'reports/shared.json';
     const foreignReport = {
       protocol: 'asyncapi',
@@ -649,9 +662,38 @@ describe('breaking executor', () => {
       ),
     ).toEqual({ success: false });
     expect(read(reportFile)).toEqual(foreignReport);
-    expect(console.error).toHaveBeenCalledWith(
-      expect.stringMatching(/reportFile.*already exists/),
+
+    const diagnostic = expect.stringMatching(
+      /Cannot save OpenAPI reportFile "reports\/shared\.json": .*already exists/,
     );
+    expect(console.error).toHaveBeenCalledWith(diagnostic);
+    expect(vi.mocked(console.log).mock.calls).toHaveLength(1);
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({
+      protocol: 'openapi',
+      project: name,
+      policy: { mode: 'warn' },
+      status: 'error',
+      result: 'error',
+      decision: 'fail',
+      success: false,
+      findings: [
+        {
+          classification: 'breaking',
+          action: 'warn',
+          location: 'POST /shipping/quotes',
+          message: expect.stringContaining('deliveryMethod'),
+          ruleId: 'request-property-became-required',
+          operationId,
+          severity: 'error',
+        },
+        {
+          classification: 'error',
+          action: 'fail',
+          location: reportFile,
+          message: diagnostic,
+        },
+      ],
+    });
   });
 
   it('leaves an existing artifact untouched if accidentally selected as the report file', async () => {
@@ -660,8 +702,14 @@ describe('breaking executor', () => {
       await breaking({ baselineFile: before, reportFile: before }, context()),
     ).toEqual({ success: false });
     expect(readFileSync(join(root, before), 'utf8')).toBe(oldDocument);
+    expect(console.error).toHaveBeenCalledTimes(1);
     expect(console.error).toHaveBeenCalledWith(
       expect.stringMatching(/reportFile.*already exists/),
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'report error (fail). Cannot save OpenAPI reportFile',
+      ),
     );
   });
 

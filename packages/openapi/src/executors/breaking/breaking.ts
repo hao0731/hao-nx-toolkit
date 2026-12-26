@@ -290,10 +290,20 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
     await emitReport(report, options.format, reportFile);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(
-      `Cannot save OpenAPI reportFile "${options.reportFile}": ${message}`,
-    );
-    return { success: false };
+    const diagnostic = `Cannot save OpenAPI reportFile "${options.reportFile}": ${message}`;
+    if (options.format === 'json') console.error(diagnostic);
+    report.status = report.result = 'error';
+    report.decision = 'fail';
+    report.success = false;
+    report.error = { phase: 'report' };
+    report.summary = diagnostic;
+    report.findings.push({
+      classification: 'error',
+      action: 'fail',
+      location: options.reportFile ?? 'reportFile',
+      message: diagnostic,
+    });
+    await emitReport(report, options.format);
   }
   return { success: report.success };
 };
