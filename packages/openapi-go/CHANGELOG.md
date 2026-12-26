@@ -1,5 +1,9 @@
 # OpenAPI Go changelog
 
+## 0.6.0
+
+- Upgrade alongside `@hao-nx-toolkit/openapi@0.6.0`. The OpenAPI peer range is now `^0.6.0`. Existing generation settings still apply.
+
 ## 0.5.0 (2026-12-23)
 
 - Generate from the original contract entry with workspace-local references and native import mappings.

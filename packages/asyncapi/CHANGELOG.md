@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init` after upgrading to install the official `@asyncapi/diff@0.6.1` comparison engine.
+- Check native classifications, edit kinds and paths in reports. These replace the previous comparator's rule IDs. Unclassified changes fail by default.
+- Set `overrideFile` to adjust classifications and `policy.mode` and `policy.unclassified` to control the task outcome.
+
 ## 0.5.0 (2026-12-23)
 
 - Accept template output names with multiple dots, including `events.v1.gen.go`.

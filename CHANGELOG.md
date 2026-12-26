@@ -1,3 +1,12 @@
+## 0.6.0
+
+- **Compatibility checks** — Choose whether breaking findings block CI or produce warnings for OpenAPI, AsyncAPI and Protobuf. Reports include the effective policy, decision and task outcome ([#22](https://github.com/hao0731/hao-nx-toolkit/issues/22)).
+- **AsyncAPI migration** — Rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init` to install `@asyncapi/diff@0.6.1`. Native classifications and paths replace the previous comparator's rule IDs. Unclassified changes fail by default.
+- **OpenAPI Go** — Upgrade OpenAPI and its Go adapter together. The adapter's OpenAPI peer range is `^0.6.0`.
+- **Golang and Project Boundary** — The version advances with the other plugins. Existing settings still apply.
+
+See the [upgrade guide](./docs/releases/0.6.0.md).
+
 ## 0.5.0 (2026-12-23)
 
 ### Features

@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 const scope = '@hao-nx-toolkit/';
-const toolkitVersion = '0.5.0';
+const toolkitVersion = '0.6.0';
 const protobufBufVersion = '1.76.0';
 const repository = join(import.meta.dirname, '../../..');
 const workspaceRequire = createRequire(import.meta.url);
