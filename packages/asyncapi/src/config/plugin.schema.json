@@ -61,7 +61,30 @@
     },
     "breaking": {
       "type": "object",
-      "description": "Workspace defaults for compatibility checks. CLI baseline sources replace this level."
+      "description": "Workspace defaults for compatibility checks. CLI baseline sources replace this level.",
+      "properties": {
+        "overrideFile": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Workspace-relative JSON file of native AsyncAPI diff classification overrides."
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Compatibility policy. Fields inherit independently.",
+          "properties": {
+            "mode": {
+              "enum": ["enforce", "warn"],
+              "description": "Fail or warn on breaking changes. Defaults to enforce."
+            },
+            "unclassified": {
+              "enum": ["error", "warn"],
+              "description": "Override how to handle unclassified changes. Defaults to error in enforce mode and warn in warn mode."
+            }
+          }
+        }
+      }
     }
   }
 }

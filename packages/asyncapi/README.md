@@ -28,8 +28,8 @@ and [adopt your contract](#adopt-an-existing-contract).
 
 ## Check your installation
 
-`nx add` registers the plugin and installs AsyncAPI Parser, AsyncAPI Bundler
-and Spectral CLI in your workspace. To check tool versions, plugin settings
+`nx add` registers the plugin and installs AsyncAPI Parser, AsyncAPI Bundler,
+`@asyncapi/diff` and Spectral CLI in your workspace. To check tool versions, plugin settings
 and project configuration without changing files, run the diagnostic.
 
 ```sh
@@ -224,26 +224,87 @@ reads the entry declared in the historical project automatically. Use
 `--baselineEntry=contracts/archive/orders.yaml` to select an explicit entry inside
 the Git snapshot.
 
-Workspace defaults belong in the plugin's `options.breaking`. Per-project defaults
-belong in `metadata.asyncapiBreaking`. The command line takes precedence and a
-baseline selection at a higher level replaces the lower-level selection. Use only
-one of `against` and `baselineFile` at any one level. The default
-`onMissingBaseline=fail` detects an absent baseline. Use `skip-new` only with the
-Git inventory, where a valid baseline can prove a contract is new and explain
-all removed names. A change to scan scope, ignore rules or rule definitions can
-require review.
+Workspace defaults belong in the plugin's `options.breaking` in `nx.json`.
+Set project defaults in `metadata.asyncapi.breaking` next to `entry` in
+`project.json` or the `nx` object in `package.json`. Command-line values take
+precedence over project and workspace defaults. Each policy field inherits independently. The plugin
+also reads legacy `metadata.asyncapiBreaking`. To migrate, move its fields
+into `metadata.asyncapi.breaking`, including any existing baseline options.
+If both are present, the nested configuration takes precedence.
 
-The comparison checks stable channel addresses, operation direction, message
-names, JSON types, direction-sensitive required fields and enum changes. It
-allows additions such as an independent channel or a new optional field in a
-supported open object. Local reference aliases are resolved before comparison.
-Complex schemas, unknown formats, bindings, ambiguous renames and other
-unsupported material changes require manual review. It cannot establish
-compatibility for a consumer with stricter deserialization rules than the contract.
+A baseline selection at a higher level replaces the lower-level selection.
+Use only one of `against` and `baselineFile` at any one level. The default
+`onMissingBaseline=fail` detects an absent baseline. Use `skip-new` with a
+readable Git inventory that proves the contract is new and accounts for all
+removed names. Inventory removals and changes to scan scope, ignore rules or
+lint policy can block the task even in warning mode.
 
-The task exits nonzero for `breaking`, `review-required`, or `error`. A mixed
-report retains both breaking and review findings. Console output supports text and
-JSON. Saved reports use JSON and isolate files by protocol and project.
+The default `policy.mode=enforce` fails on native breaking findings and
+requires review of unclassified findings. Set `policy.mode=warn` for a
+contract whose producers and consumers deploy together. The report still
+contains breaking findings. To allow known breaks while retaining strict
+review of unclassified changes, configure the project as follows.
+
+```json
+{
+  "metadata": {
+    "asyncapi": {
+      "entry": "asyncapi.yaml",
+      "breaking": {
+        "policy": { "mode": "warn", "unclassified": "error" }
+      }
+    }
+  }
+}
+```
+
+For a single run, pass `--policy.mode=warn` or `--policy.unclassified=warn`.
+Invalid inputs, missing required baselines, unavailable tools and report
+write errors always fail the check.
+
+### Native AsyncAPI classifications
+
+After upgrading, rerun `pnpm nx generate @hao-nx-toolkit/asyncapi:init` to
+install the workspace-local `@asyncapi/diff@0.6.1`. It compares validated,
+dereferenced AsyncAPI 3.0.0 documents for Git baselines, saved bundles and
+governed renames. An address edit is breaking under the upstream rules.
+Both a new optional payload field and a type edit from string to integer can
+be unclassified and require review by default. Dereferencing can expose the
+same edit through multiple native paths.
+
+To customize upstream classifications, set `overrideFile` inside your
+breaking configuration. Project paths resolve from the project root.
+Workspace and CLI paths resolve from the workspace root. For declared
+renames, governance reads the effective override of the current project.
+The file is a JSON object with native JSON Pointer patterns and a
+classification for each change kind.
+
+```json
+{
+  "/channels/*/address": {
+    "add": "non-breaking",
+    "remove": "breaking",
+    "edit": "non-breaking"
+  }
+}
+```
+
+### Compatibility reports
+
+```sh
+pnpm nx affected -t breaking --against="$NX_BASE" --format=json --reportFile='dist/reports/{protocol}/{projectName}.json'
+```
+
+Nx affected selection chooses which projects run, while `against` sets the
+comparison baseline. In a report, `status` describes what the comparison
+detected and `decision` describes the final policy outcome. Use `success`
+to obtain the matching Nx result. Findings include the native classification,
+edit kind, path, available before and after values, and the applied action.
+Use these fields in scripts that previously matched the custom comparator's
+rule IDs. Reports include the baseline, current revision, effective policy
+and comparison engine. Text output communicates the same decision. Saved
+reports are JSON. Paths without a project placeholder get a protocol and
+project suffix.
 
 ## Connect a consumer and check generated files
 

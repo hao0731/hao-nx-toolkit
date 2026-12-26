@@ -47,6 +47,7 @@ export default async function doctorGenerator(tree: Tree): Promise<void> {
 
   await tool('@asyncapi/parser');
   await tool('@asyncapi/bundler');
+  await tool('@asyncapi/diff');
   await tool('@stoplight/spectral-cli');
   await command('git', ['--version']);
 

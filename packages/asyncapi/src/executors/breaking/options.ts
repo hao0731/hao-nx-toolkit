@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+import type { CompatibilityPolicy } from '../../baseline/compare';
 import { projectName, relativePath } from '../../generators/paths';
 
 export interface BreakingOptions {
@@ -7,15 +9,23 @@ export interface BreakingOptions {
   onMissingBaseline?: 'fail' | 'skip-new';
   format?: 'text' | 'json';
   reportFile?: string;
+  overrideFile?: string;
+  policy?: Partial<CompatibilityPolicy>;
   renames?: Record<string, string>;
+}
+
+export interface BreakingDefaults {
+  value: unknown;
+  root?: string;
 }
 
 export function resolveBreakingOptions(
   command: BreakingOptions,
-  ...defaults: unknown[]
-): BreakingOptions {
+  ...defaults: BreakingDefaults[]
+): BreakingOptions & { policy: CompatibilityPolicy } {
+  const policy: Partial<CompatibilityPolicy> = {};
   const result: BreakingOptions = { against: 'origin/main' };
-  for (const layer of [...defaults, command]) {
+  for (const { value: layer, root } of [...defaults, { value: command }]) {
     if (layer === undefined) continue;
     if (!layer || typeof layer !== 'object' || Array.isArray(layer))
       throw new Error('AsyncAPI breaking configuration must be an object.');
@@ -25,6 +35,7 @@ export function resolveBreakingOptions(
       'baselineFile',
       'baselineEntry',
       'reportFile',
+      'overrideFile',
     ] as const) {
       const value = layerOptions[key];
       if (value !== undefined && (typeof value !== 'string' || !value.trim()))
@@ -41,7 +52,40 @@ export function resolveBreakingOptions(
       delete result.baselineFile;
       delete result.baselineEntry;
     }
+    if (layerOptions.policy !== undefined) {
+      const layerPolicy = layerOptions.policy;
+      if (
+        !layerPolicy ||
+        typeof layerPolicy !== 'object' ||
+        Array.isArray(layerPolicy) ||
+        Object.keys(layerPolicy).some(
+          (key) => key !== 'mode' && key !== 'unclassified',
+        )
+      )
+        throw new Error(
+          'AsyncAPI breaking policy must be an object with mode or unclassified.',
+        );
+      if (layerPolicy.mode !== undefined) {
+        if (layerPolicy.mode !== 'enforce' && layerPolicy.mode !== 'warn')
+          throw new Error('Set policy.mode to enforce or warn.');
+        policy.mode = layerPolicy.mode;
+      }
+      if (layerPolicy.unclassified !== undefined) {
+        if (
+          layerPolicy.unclassified !== 'error' &&
+          layerPolicy.unclassified !== 'warn'
+        )
+          throw new Error('Set policy.unclassified to error or warn.');
+        policy.unclassified = layerPolicy.unclassified;
+      }
+    }
     Object.assign(result, layerOptions);
+    if (layerOptions.overrideFile !== undefined) {
+      result.overrideFile = posix.join(
+        root ?? '.',
+        relativePath(layerOptions.overrideFile, 'overrideFile'),
+      );
+    }
   }
   if (result.baselineEntry) {
     if (result.baselineFile)
@@ -72,5 +116,12 @@ export function resolveBreakingOptions(
         throw new Error('renames must map distinct old and new project names.');
     }
   }
-  return result;
+  const mode = policy.mode ?? 'enforce';
+  return {
+    ...result,
+    policy: {
+      mode,
+      unclassified: policy.unclassified ?? (mode === 'warn' ? 'warn' : 'error'),
+    },
+  };
 }
