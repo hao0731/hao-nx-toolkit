@@ -3540,9 +3540,29 @@ async function verifyCompatibility(
     join(workspace, 'external.yaml'),
     'asyncapi: 3.0.0\nchannels: { status: { $ref: ./linked.yaml } }\n',
   );
+  const externalReportFile = 'reports/external-reference.json';
   await expect(
-    compare('--baselineFile=external.yaml', '--policy.mode=warn'),
-  ).rejects.toThrow(/external.yaml.*has an external reference "linked.yaml"/);
+    compare(
+      '--baselineFile=external.yaml',
+      '--policy.mode=warn',
+      '--reportFile=' + externalReportFile,
+    ),
+  ).rejects.toMatchObject({ exitCode: 1 });
+  expect(await readReport(externalReportFile)).toMatchObject({
+    policy: { mode: 'warn' },
+    status: 'error',
+    decision: 'fail',
+    success: false,
+    findings: [
+      {
+        classification: 'error',
+        action: 'fail',
+        ruleId: 'comparison-error',
+        message:
+          'AsyncAPI bundle "external.yaml" has an external reference "linked.yaml". Supply a self-contained bundle.',
+      },
+    ],
+  });
   const check = (...args: string[]) =>
     nx([
       'run',
