@@ -56,6 +56,8 @@ Read `status` for what changed, `decision` for the policy outcome and `success` 
 
 ## Nx version compatibility
 
+See the [0.6.0 upgrade guide](./docs/releases/0.6.0.md) before switching AsyncAPI comparisons to the official diff engine.
+
 Toolkit **[0.5.0](./docs/releases/0.5.0.md)** was published to npm on **2026-12-23** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 
 | Toolkit                                | Published on npm (Asia/Taipei) | Supported stable Nx versions |

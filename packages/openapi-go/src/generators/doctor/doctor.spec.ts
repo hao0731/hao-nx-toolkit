@@ -149,7 +149,7 @@ it('reports a custom codegen and drift target and diagnoses a consumer with a mi
     },
   };
   vi.mocked(createProjectGraphAsync).mockResolvedValue(graph);
-  vi.mocked(resolveCorePeer).mockReturnValue('0.5.0');
+  vi.mocked(resolveCorePeer).mockReturnValue('0.6.0');
   vi.mocked(resolveOapiCodegen).mockReturnValue({
     command: 'tools/oapi-codegen',
     args: [],
