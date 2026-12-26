@@ -83,6 +83,8 @@ export function checkPolicy(
   report.status = 'review-required';
   report.findings.push({
     ruleId: 'BUF_POLICY_CHANGED',
+    classification: 'review-required',
+    action: 'fail',
     severity: 'error',
     location: report.project + '/buf.yaml',
     message:

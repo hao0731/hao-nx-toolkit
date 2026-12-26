@@ -65,6 +65,8 @@ export default async function checkDeletions(
       report.status = 'review-required';
       report.findings.push({
         ruleId: 'PROTOBUF_SCOPE_CHANGED',
+        classification: 'review-required',
+        action: 'fail',
         severity: 'error',
         location: scope,
         message:
@@ -81,6 +83,8 @@ export default async function checkDeletions(
       for (const name of missing) {
         report.findings.push({
           ruleId: 'PROTOBUF_CONTRACT_REMOVED',
+          classification: 'breaking',
+          action: 'fail',
           severity: 'error',
           location: historical.get(name) ?? name,
           message: `Protobuf contract "${name}" disappeared. Restore its declaration or map it with renames and verify its compatibility.`,
@@ -127,7 +131,6 @@ export default async function checkDeletions(
           );
         });
       }
-      Object.assign(report.toolVersions, item.toolVersions);
       if (item.status !== 'pass') {
         if (report.status === 'pass' || item.status === 'breaking')
           report.status = item.status;

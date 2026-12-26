@@ -2,7 +2,7 @@ import type { ExecutorContext } from '@nx/devkit';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -17,7 +17,11 @@ import { resolveProtobufContract } from '../devkit';
 import { readBufVersion, resolveBuf } from '../tools/buf';
 import { safePath } from './contract';
 
+type Mode = 'enforce' | 'warn';
+type Decision = 'pass' | 'warn' | 'fail';
+
 export interface CompatibilityOptions {
+  policy?: { mode?: Mode };
   against?: string;
   baselineFile?: string;
   baselineEntry?: string;
@@ -29,6 +33,9 @@ export interface CompatibilityOptions {
 export interface Finding {
   ruleId: string;
   severity: 'error' | 'warning';
+  classification: 'breaking' | 'review-required' | 'error';
+  action: Exclude<Decision, 'pass'>;
+  native?: unknown;
   location: string;
   message: string;
 }
@@ -38,6 +45,8 @@ export interface Report {
   baseline: string;
   revision: string;
   toolVersions: Record<string, string>;
+  engine: { name: 'buf'; version: string };
+  policy: { mode: Mode };
   status: 'pass' | 'skipped-new' | 'breaking' | 'review-required' | 'error';
   findings: Finding[];
 }
@@ -49,6 +58,8 @@ export function reportFor(context: ExecutorContext): Report {
     baseline: '',
     revision: 'unavailable',
     toolVersions: {},
+    engine: { name: 'buf', version: 'unavailable' },
+    policy: { mode: 'enforce' },
     status: 'pass',
     findings: [],
   };
@@ -58,10 +69,96 @@ export function errorFinding(report: Report, cause: unknown) {
   report.status = 'error';
   report.findings.push({
     ruleId: 'PROTOBUF_COMPARISON_ERROR',
+    classification: 'error',
+    action: 'fail',
     severity: 'error',
     location: report.project,
     message: cause instanceof Error ? cause.message : String(cause),
   });
+}
+
+function renderReport(report: Report, format: CompatibilityOptions['format']) {
+  const decision: Decision = report.findings.some(
+    ({ action }) => action === 'fail',
+  )
+    ? 'fail'
+    : report.findings.some(({ action }) => action === 'warn')
+      ? 'warn'
+      : 'pass';
+  const success = decision !== 'fail';
+  const json = JSON.stringify({ ...report, decision, success }, null, 2);
+  const output =
+    format === 'json'
+      ? json
+      : [
+          `protobuf:${report.project}: ${report.status} (decision: ${decision}, policy: ${report.policy.mode}) against ${report.baseline}`,
+          `Revision: ${report.revision}. Tools: ${
+            Object.entries(report.toolVersions)
+              .map(([tool, version]) => tool + ' ' + version)
+              .join(', ') || 'unavailable'
+          }.`,
+          ...report.findings.map(
+            ({ action, ruleId, location, message }) =>
+              `${location}: [${ruleId}] ${action}: ${message}`,
+          ),
+        ].join('\n');
+  return { output, success };
+}
+
+function writeReport(
+  root: string,
+  reportFile: string,
+  report: Report,
+  output: string,
+) {
+  const path = safePath(
+    root,
+    reportFile
+      .replaceAll('{protocol}', report.protocol)
+      .replaceAll('{projectName}', report.project),
+  );
+  if (
+    relative(root, path)
+      .split(/[\\/]/)
+      .some((part) =>
+        ['.git', '.nx', 'node_modules'].includes(part.toLowerCase()),
+      )
+  ) {
+    throw new Error('Choose a reportFile outside reserved directories.');
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const staging = mkdtempSync(join(dirname(path), '.protobuf-report-'));
+  try {
+    const file = join(staging, 'report');
+    writeFileSync(file, output + '\n');
+    try {
+      linkSync(file, path);
+      return;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+    }
+    if (!lstatSync(path).isFile())
+      throw new Error(`Report "${path}" must be an ordinary file.`);
+    const old = readFileSync(path, 'utf8');
+    let existing: Partial<Report> = {};
+    try {
+      existing = JSON.parse(old) ?? {};
+    } catch {
+      /* Preserve unrelated files. */
+    }
+    if (
+      !old.startsWith(`${report.protocol}:${report.project}: `) &&
+      (existing.protocol !== report.protocol ||
+        existing.project !== report.project)
+    ) {
+      throw new Error(
+        `Cannot overwrite non-report or another project's report at "${path}".`,
+      );
+    }
+    renameSync(file, path);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 export function emitReport(
@@ -69,70 +166,24 @@ export function emitReport(
   options: CompatibilityOptions,
   root: string,
 ) {
-  const json = JSON.stringify(report, null, 2);
-  const output =
-    options.format === 'json'
-      ? json
-      : [
-          `protobuf:${report.project}: ${report.status} against ${report.baseline}`,
-          `Revision: ${report.revision}. Tools: ${
-            Object.entries(report.toolVersions)
-              .map(([tool, version]) => tool + ' ' + version)
-              .join(', ') || 'unavailable'
-          }.`,
-          ...report.findings.map(
-            ({ ruleId, location, message }) =>
-              `${location}: [${ruleId}] ${message}`,
-          ),
-        ].join('\n');
-  console.log(output);
-  if (options.reportFile) {
-    const path = safePath(
-      root,
-      options.reportFile
-        .replaceAll('{protocol}', report.protocol)
-        .replaceAll('{projectName}', report.project),
-    );
-    if (
-      relative(root, path)
-        .split(/[\\/]/)
-        .some((part) => ['.git', '.nx', 'node_modules'].includes(part))
-    ) {
-      throw new Error('Choose a reportFile outside reserved directories.');
-    }
-    if (existsSync(path)) {
-      if (!lstatSync(path).isFile())
-        throw new Error(`Report "${path}" must be an ordinary file.`);
-      const old = readFileSync(path, 'utf8');
-      let existing: Partial<Report> = {};
-      try {
-        existing = JSON.parse(old) ?? {};
-      } catch {
-        /* Preserve unrelated files. */
-      }
-      if (
-        !old.startsWith(`${report.protocol}:${report.project}: `) &&
-        (existing.protocol !== report.protocol ||
-          existing.project !== report.project)
-      ) {
-        throw new Error(
-          `Cannot overwrite non-report or another project's report at "${path}".`,
-        );
-      }
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    const staging = mkdtempSync(join(dirname(path), '.protobuf-report-'));
+  let rendered = renderReport(report, options.format);
+  if (options.reportFile !== undefined) {
     try {
-      const file = join(staging, 'report');
-      writeFileSync(file, output + '\n');
-      renameSync(file, path);
-    } finally {
-      rmSync(staging, { recursive: true, force: true });
+      writeReport(root, options.reportFile, report, rendered.output);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      errorFinding(
+        report,
+        new Error(
+          `Cannot write reportFile "${options.reportFile}". ${message}`,
+          { cause },
+        ),
+      );
+      rendered = renderReport(report, options.format);
     }
   }
-  return {
-    success: report.status === 'pass' || report.status === 'skipped-new',
-  };
+  console.log(rendered.output);
+  return { success: rendered.success };
 }
 
 export function withStaging<T>(action: (cwd: string) => T): T {
@@ -185,26 +236,48 @@ export function compareImages(
       `Buf could not compare the images. Regenerate or replace the baselineFile with a trusted Buf image. ${result.stderr || result.stdout}`.trim(),
     );
   }
+  const diagnostics = result.stdout.split('\n').filter((line) => line.trim());
+  const invalidDiagnostics =
+    'Buf returned invalid breaking diagnostics. Reinstall the pinned Buf dependency and retry.';
+  if (!diagnostics.length) throw new Error(invalidDiagnostics);
+  const findings = diagnostics.map((line): Finding => {
+    let diagnostic: unknown;
+    try {
+      diagnostic = JSON.parse(line);
+    } catch (cause) {
+      throw new Error(invalidDiagnostics, { cause });
+    }
+    if (
+      !diagnostic ||
+      typeof diagnostic !== 'object' ||
+      !('type' in diagnostic) ||
+      typeof diagnostic.type !== 'string' ||
+      !diagnostic.type.trim() ||
+      !('message' in diagnostic) ||
+      typeof diagnostic.message !== 'string' ||
+      !diagnostic.message.trim()
+    ) {
+      throw new Error(invalidDiagnostics);
+    }
+    const { path, start_line, start_column } = diagnostic as Record<
+      string,
+      unknown
+    >;
+    return {
+      ruleId: diagnostic.type,
+      severity: 'error',
+      classification: 'breaking',
+      action: report.policy.mode === 'warn' ? 'warn' : 'fail',
+      native: diagnostic,
+      location:
+        typeof path === 'string' && path
+          ? `${path}:${typeof start_line === 'number' ? start_line : 1}:${typeof start_column === 'number' ? start_column : 1}`
+          : report.project,
+      message: diagnostic.message,
+    };
+  });
   report.status = 'breaking';
-  for (const line of result.stdout.trim().split('\n').filter(Boolean)) {
-    const finding = JSON.parse(line);
-    report.findings.push({
-      ruleId: finding.type ?? 'BUF_BREAKING',
-      severity: 'error',
-      location: finding.path
-        ? `${finding.path}:${finding.start_line ?? 1}:${finding.start_column ?? 1}`
-        : report.project,
-      message: finding.message ?? line,
-    });
-  }
-  if (!report.findings.length) {
-    report.findings.push({
-      ruleId: 'BUF_BREAKING',
-      severity: 'error',
-      location: report.project,
-      message: result.stderr || 'Buf reported breaking changes.',
-    });
-  }
+  report.findings.push(...findings);
 }
 
 export function currentInput(context: ExecutorContext) {
@@ -240,5 +313,5 @@ export function stageArtifact(root: string, path: string, cwd: string) {
 }
 
 export function recordBuf(root: string, report: Report) {
-  report.toolVersions.buf = readBufVersion(root);
+  report.engine.version = report.toolVersions.buf = readBufVersion(root);
 }
