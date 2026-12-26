@@ -266,9 +266,28 @@ Enable the independent inventory task with `pnpm nx generate @hao-nx-toolkit/pro
 
 ```sh
 pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE"
-pnpm nx affected -t breaking --against="$NX_BASE"
+pnpm nx affected -t breaking --against="$NX_BASE" --format=json --reportFile='dist/reports/{protocol}/{projectName}.json'
 ```
 
-The inventory task detects deleted projects, removed Protobuf metadata and projects outside the plugin's scope. Set `renames` as an old-to-new name map in the governance target's options and in the renamed contract's breaking options. Each explicit rename still compares contract content. `onMissingBaseline=skip-new` requires a readable historical inventory and no unexplained removals. Changes to Buf lint or breaking settings and module include/exclude lists produce `review-required` for Git and inventory checks. The inventory task also flags plugin scan filters and workspace ignore rule changes. Artifact comparison uses the current policy because the image carries descriptors without the historical policy.
+The inventory task detects deleted projects, removed Protobuf metadata and projects outside the plugin's scope. Set `renames` as an old-to-new name map in the governance target's options and in the renamed contract's breaking options. Each explicit rename compares contract content using the current contract's effective mode from project metadata or its workspace plugin registration. The inventory report identifies the project and policy on the resulting findings. Inventory and Buf configuration review findings remain blocking. `onMissingBaseline=skip-new` requires a readable historical inventory and no unexplained removals. Changes to Buf lint or breaking settings and module include/exclude lists produce `review-required` for Git and inventory checks. The inventory task also flags plugin scan filters and workspace ignore rule changes. Artifact comparison uses the current policy because the image carries descriptors without the historical policy.
 
-Configure default comparison options in the Protobuf plugin's `options.breaking` or the contract's `metadata.protobuf.breaking`. A CLI `baselineFile` replaces a configured Git source. Supply just one source at each configuration level. The report includes Buf rules and source locations, the baseline commit or artifact identity, and the current revision. Use `--format=json` for a JSON report on stdout and in any requested `reportFile`.
+Buf applies the breaking rules and exclusions in the contract's existing `buf.yaml`. With `FILE`, marking a proto3 field deprecated preserves compatibility. Removing the field breaks compatibility even with its name and number reserved. With `WIRE_JSON` already configured in both revisions, reserving both allows that removal. A rule excluded by Buf produces no finding.
+
+Compatibility checks enforce Buf's findings by default. To let one internal contract succeed with a warning when Buf detects a breaking change, add the following to its project metadata.
+
+```json
+{
+  "metadata": {
+    "protobuf": {
+      "config": "buf.yaml",
+      "breaking": {
+        "policy": { "mode": "warn" }
+      }
+    }
+  }
+}
+```
+
+Set a workspace default under the Protobuf plugin's `options.breaking` in `nx.json`. Comparison settings take precedence from `--policy.mode=warn` or `--policy.mode=enforce` on the CLI, then project metadata, then plugin options. A CLI `baselineFile` replaces a configured Git source. Supply one source at each configuration level. Invalid configuration, unavailable baselines or tools, failed comparisons, report write failures, and inventory or policy review findings still fail the task in warn mode.
+
+Use `--format=json` for structured output on stdout and in any requested `reportFile`. The report retains Buf rules, locations, and `toolVersions` and adds a common `engine`, effective `policy`, per-finding `classification` and `action`, and final `decision` and `success`. It includes the baseline commit or artifact identity and the current revision. If you previously inferred task success from `status`, use `success` or `decision` instead. A native break in warn mode has `status: "breaking"`, `decision: "warn"`, and `success: true`. Text output displays the same decision. Expand both placeholders in shared CI commands so each protocol and project has its own report destination.

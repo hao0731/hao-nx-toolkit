@@ -10,7 +10,7 @@ import init from './init';
 const plugin = '@hao-nx-toolkit/asyncapi';
 
 describe('AsyncAPI init', () => {
-  it('declares pinned validation tools without scheduling installation when skipped', async () => {
+  it('declares pinned validation and compatibility tools without scheduling installation when skipped', async () => {
     const tree = createTreeWithEmptyWorkspace();
     const result = await init(tree, { skipFormat: true, skipInstall: true });
 
@@ -18,6 +18,7 @@ describe('AsyncAPI init', () => {
     expect(readJson(tree, 'package.json').devDependencies).toMatchObject({
       '@asyncapi/parser': '3.6.6',
       '@asyncapi/bundler': '1.1.1',
+      '@asyncapi/diff': '0.6.1',
       '@stoplight/spectral-cli': '6.17.1',
     });
     expect(readJson(tree, 'package.json').devDependencies).not.toHaveProperty(

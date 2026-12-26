@@ -1,7 +1,7 @@
 import type { CustomHasher, PromiseExecutor } from '@nx/devkit';
 import { createHash } from 'node:crypto';
 import { buildComparisonBundle } from '../../baseline/bundle';
-import { compareBundles } from '../../baseline/compare';
+import { readOverride, resolveComparisonEngine } from '../../baseline/compare';
 import { checkHistory } from '../../baseline/policy';
 import { assertGovernanceTarget } from '../../config/contract-targets';
 import { readWorkspaceFile } from '../../config/files';
@@ -35,19 +35,19 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
   const report = startReport(project);
   let options = command;
   try {
-    options = resolveBreakingOptions(
+    const resolved = resolveBreakingOptions(
       command,
       ...asyncApiBreakingDefaults(context),
     );
+    options = resolved;
+    report.policy = resolved.policy;
     if (options.baselineFile || options.baselineEntry)
       throw new Error(
         'check-deletions requires a Git baseline. Use --against.',
       );
-    const history = checkHistory(
-      context,
-      options.against ?? 'origin/main',
-      options.renames ?? {},
-    );
+    const ref = options.against ?? 'origin/main';
+    report.baseline = { kind: 'git', identifier: ref };
+    const history = checkHistory(context, ref, options.renames ?? {});
     report.baseline = { kind: 'git', identifier: history.git.sha };
     report.revision = createHash('sha256')
       .update(JSON.stringify([...history.current]))
@@ -62,34 +62,46 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
         context.root,
         '@asyncapi/bundler',
       ).version;
-    }
-    for (const [name, oldName] of history.renamedFrom) {
-      const old = history.historical.get(oldName);
-      const current = history.current.get(name);
-      if (!old || !current) throw new Error('Invalid AsyncAPI rename: ' + name);
-      const before = await buildComparisonBundle(
-        context.root,
-        old.entry,
-        history.read,
-      );
-      const after = await buildComparisonBundle(
-        context.root,
-        current.entry,
-        (path) => readWorkspaceFile(context.root, path),
-      );
-      report.findings.push(
-        ...compareBundles(before, after).map((finding) => ({
-          ...finding,
-          location: '/projects/' + name + finding.location,
-        })),
-      );
+      const engine = resolveComparisonEngine(context.root);
+      report.engine.version = engine.version;
+      for (const [name, oldName] of history.renamedFrom) {
+        const old = history.historical.get(oldName);
+        const current = history.current.get(name);
+        if (!old || !current)
+          throw new Error('Invalid AsyncAPI rename: ' + name);
+        const renameOptions = resolveBreakingOptions(
+          command,
+          ...asyncApiBreakingDefaults(context, name),
+        );
+        const override = readOverride(context.root, renameOptions.overrideFile);
+        const before = await buildComparisonBundle(
+          context.root,
+          old.entry,
+          history.read,
+        );
+        const after = await buildComparisonBundle(
+          context.root,
+          current.entry,
+          (path) => readWorkspaceFile(context.root, path),
+        );
+        report.findings.push(
+          ...engine
+            .compare(before, after, renameOptions.policy, override)
+            .map((finding) => ({
+              ...finding,
+              location: '/projects/' + name + finding.location,
+              project: name,
+              policy: renameOptions.policy,
+            })),
+        );
+      }
     }
     finishReport(report);
   } catch (error) {
     recordFailure(report, error);
   }
-  await emitReport(context.root, report, options.format, options.reportFile);
-  return { success: report.status === 'pass' };
+  await emitReport(context, report, options.format, options.reportFile);
+  return { success: report.success };
 };
 
 export default checkDeletions;

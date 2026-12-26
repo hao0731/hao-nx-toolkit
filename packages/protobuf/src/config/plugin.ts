@@ -115,7 +115,7 @@ export function registrationsForProjectManifest(
   return matching;
 }
 
-export function workspaceCodegenRuntime(
+export function workspaceProtobufRegistration(
   nx: NxJsonConfiguration,
   root: string,
   files: readonly string[] = ['project.json'],
@@ -135,7 +135,15 @@ export function workspaceCodegenRuntime(
       `Multiple Protobuf plugin registrations match "${root}" in nx.json ${locations}. Narrow the include and exclude patterns.`,
     );
   }
-  const entry = selected[0]?.entry;
+  return selected[0]?.entry;
+}
+
+export function workspaceCodegenRuntime(
+  nx: NxJsonConfiguration,
+  root: string,
+  files?: readonly string[],
+) {
+  const entry = workspaceProtobufRegistration(nx, root, files);
   return typeof entry === 'object'
     ? parseProtobufPluginOptions(entry.options).runtime
     : undefined;

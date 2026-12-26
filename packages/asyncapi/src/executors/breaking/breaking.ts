@@ -1,6 +1,6 @@
 import type { PromiseExecutor } from '@nx/devkit';
 import { createHash } from 'node:crypto';
-import { compareBundles } from '../../baseline/compare';
+import { readOverride, resolveComparisonEngine } from '../../baseline/compare';
 import { readWorkspaceFile } from '../../config/files';
 import { collectLocalDocuments } from '../../config/sources';
 import { resolveAsyncApiContract } from '../../devkit';
@@ -13,7 +13,7 @@ import { checkHistory } from '../../baseline/policy';
 import { resolveBreakingOptions, type BreakingOptions } from './options';
 import { asyncApiBreakingDefaults } from './settings';
 
-export async function validatedBundle(root: string, file: string) {
+async function validatedBundle(root: string, file: string) {
   const path = validateContractFilePath(file);
   const text = readWorkspaceFile(root, path);
   if (text === null)
@@ -26,8 +26,8 @@ export async function validatedBundle(root: string, file: string) {
       `AsyncAPI bundle "${path}" has an external reference "${pathToRead}". Supply a self-contained bundle.`,
     );
   });
-  await validateDocument(root, path, text);
-  return text;
+  const parsed = await validateDocument(root, path, text);
+  return { text, document: parsed.json() };
 }
 
 const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
@@ -36,28 +36,37 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
   const report = startReport(project);
   let options = command;
   try {
-    options = resolveBreakingOptions(
+    const resolved = resolveBreakingOptions(
       command,
       ...asyncApiBreakingDefaults(context),
     );
+    options = resolved;
+    report.policy = resolved.policy;
+    const ref = options.against ?? 'origin/main';
+    report.baseline = options.baselineFile
+      ? { kind: 'artifact', identifier: options.baselineFile }
+      : { kind: 'git', identifier: ref };
+    const override = readOverride(root, options.overrideFile);
     const { bundle } = resolveAsyncApiContract(context.projectGraph, project);
     report.toolVersions.parser = resolveAsyncApiTool(
       root,
       '@asyncapi/parser',
     ).version;
     const current = await validatedBundle(root, bundle.output);
-    report.revision = createHash('sha256').update(current).digest('hex');
+    report.revision = createHash('sha256').update(current.text).digest('hex');
     if (options.baselineFile) {
-      report.baseline = { kind: 'artifact', identifier: options.baselineFile };
       const historical = await validatedBundle(root, options.baselineFile);
-      report.findings = compareBundles(historical, current);
+      const engine = resolveComparisonEngine(root);
+      report.engine.version = engine.version;
+      report.findings = engine.compare(
+        historical.document,
+        current.document,
+        report.policy,
+        override,
+      );
       finishReport(report);
     } else {
-      const history = checkHistory(
-        context,
-        options.against ?? 'origin/main',
-        options.renames ?? {},
-      );
+      const history = checkHistory(context, ref, options.renames ?? {});
       if (!history.current.has(project))
         throw new Error(
           `"${project}" is outside the current managed AsyncAPI inventory.`,
@@ -86,17 +95,24 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
           entry,
           history.read,
         );
-        report.findings.push(...compareBundles(historical, current));
+        const engine = resolveComparisonEngine(root);
+        report.engine.version = engine.version;
+        report.findings.push(
+          ...engine.compare(
+            historical,
+            current.document,
+            report.policy,
+            override,
+          ),
+        );
         finishReport(report);
       }
     }
   } catch (error) {
     recordFailure(report, error);
   }
-  await emitReport(root, report, options.format, options.reportFile);
-  return {
-    success: report.status === 'pass' || report.status === 'skipped-new',
-  };
+  await emitReport(context, report, options.format, options.reportFile);
+  return { success: report.success };
 };
 
 export default breaking;

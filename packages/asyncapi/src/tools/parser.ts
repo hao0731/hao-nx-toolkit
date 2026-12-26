@@ -8,7 +8,7 @@ export async function validateDocument(
   entry: string,
   text: string | undefined,
   source?: string,
-): Promise<void> {
+): Promise<{ json(): Record<string, unknown> }> {
   if (text === undefined)
     throw new Error(`Missing AsyncAPI document "${entry}".`);
   const { Parser } = resolveAsyncApiTool(workspace, '@asyncapi/parser').load();
@@ -25,6 +25,7 @@ export async function validateDocument(
       `Invalid AsyncAPI contract "${entry}":\n${diagnostics.map(({ path, message }) => `${path?.join('.') || entry}: ${message}`).join('\n')}`,
     );
   }
+  return parsed.document;
 }
 
 export async function withStagedDocuments<T>(

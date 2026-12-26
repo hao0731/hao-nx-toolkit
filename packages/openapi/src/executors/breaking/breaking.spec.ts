@@ -20,7 +20,10 @@ import { compareOpenApi } from '../../tools/oasdiff';
 import breaking from './breaking';
 import type { BreakingExecutorSchema } from './schema';
 
-vi.mock('../../tools/oasdiff', () => ({ compareOpenApi: vi.fn() }));
+vi.mock('../../tools/oasdiff', () => ({
+  compareOpenApi: vi.fn(),
+  getOasdiffVersion: () => '1.46.0',
+}));
 const compare = vi.mocked(compareOpenApi);
 
 const name = 'shipping-api';
@@ -196,6 +199,115 @@ afterEach(() => {
 });
 
 describe('breaking executor', () => {
+  it('retains a native breaking change while project policy allows it with a warning', async () => {
+    git('init', '-q');
+    registerCore();
+    installFixtureRedocly();
+    declareContract(projectRoot, name);
+    write(projectRoot + '/openapi.json', oldDocument);
+    const sha = commit();
+    compare.mockReturnValue({
+      status: 'breaking',
+      stderr: '',
+      changes: [
+        {
+          id: 'request-property-became-required',
+          text: 'the request property `deliveryMethod` became required',
+          level: 3,
+          operation: 'POST',
+          operationId,
+          path,
+        },
+      ],
+    });
+    const cli = {
+      against: sha,
+      format: 'json',
+      reportFile: 'report.json',
+    } as const;
+    const base = {
+      protocol: 'openapi',
+      engine: { name: 'oasdiff', version: '1.46.0' },
+      baseline: { kind: 'git', sha },
+      status: 'breaking',
+      result: 'breaking',
+    };
+    const finding = {
+      classification: 'breaking',
+      severity: 'error',
+      ruleId: 'request-property-became-required',
+      location: 'POST /shipping/quotes',
+      message: expect.stringContaining('deliveryMethod'),
+    };
+
+    expect(await breaking(cli, context())).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      ...base,
+      policy: { mode: 'enforce' },
+      decision: 'fail',
+      success: false,
+      findings: [{ ...finding, action: 'fail' }],
+    });
+    expect(await breaking(cli, context({ policy: { mode: 'warn' } }))).toEqual({
+      success: true,
+    });
+    expect(read('report.json')).toMatchObject({
+      ...base,
+      policy: { mode: 'warn' },
+      decision: 'warn',
+      success: true,
+      findings: [{ ...finding, action: 'warn' }],
+    });
+  });
+
+  it('uses the project-native severity override and retains its warning at both thresholds', async () => {
+    const severity = 'policy/levels.txt';
+    const rule = 'request-property-became-required';
+    write(`${projectRoot}/${severity}`, `${rule} warn\n`);
+    write(severity, `${rule} err\n`);
+    compare.mockImplementation(({ severityLevels, failOn }) => {
+      const level =
+        severityLevels &&
+        readFileSync(severityLevels, 'utf8') === `${rule} warn\n`
+          ? 2
+          : 3;
+      return {
+        status: level === 3 || failOn === 'warning' ? 'breaking' : 'pass',
+        changes: [{ id: rule, level, text: 'deliveryMethod became required' }],
+        stderr: '',
+      };
+    });
+    const executorContext = context(
+      { severityLevels: severity },
+      { severityLevels: severity },
+    );
+    const cli = {
+      baselineFile: before,
+      format: 'json',
+      reportFile: 'report.json',
+    } as const;
+    expect(
+      await breaking({ ...cli, failOn: 'error' }, executorContext),
+    ).toEqual({
+      success: true,
+    });
+    expect(read('report.json')).toMatchObject({
+      status: 'pass',
+      decision: 'warn',
+      findings: [{ severity: 'warning', ruleId: rule, action: 'warn' }],
+    });
+    expect(
+      await breaking({ ...cli, failOn: 'warning' }, executorContext),
+    ).toEqual({
+      success: false,
+    });
+    expect(read('report.json')).toMatchObject({
+      status: 'breaking',
+      decision: 'fail',
+      findings: [{ severity: 'warning', ruleId: rule, action: 'fail' }],
+    });
+  });
+
   it('reports a verified new contract as skipped-new when the registered baseline inventory is empty', async () => {
     git('init', '-q');
     registerCore();
@@ -460,6 +572,29 @@ describe('breaking executor', () => {
     });
   });
 
+  it('expands report paths by protocol and project name', async () => {
+    compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
+    expect(
+      await breaking(
+        {
+          baselineFile: before,
+          format: 'json',
+          reportFile: 'reports/{protocol}/{projectName}.json',
+        },
+        context(),
+      ),
+    ).toEqual({ success: true });
+    expect(readdirSync(join(root, 'reports'))).toEqual(['openapi']);
+    expect(read('reports/openapi/shipping-api.json')).toMatchObject({
+      protocol: 'openapi',
+      project: 'shipping-api',
+      baseline: { kind: 'file', file: before },
+      decision: 'pass',
+      status: 'pass',
+      success: true,
+    });
+  });
+
   it('keeps separate reports for two breaking tasks sharing one CLI report path', async () => {
     compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
     const first = context();
@@ -496,14 +631,85 @@ describe('breaking executor', () => {
     ).toEqual([secondName, name].sort());
   });
 
+  it('reports warned changes and fails if the requested report would overwrite another protocol', async () => {
+    compare.mockReturnValue({
+      status: 'breaking',
+      stderr: '',
+      changes: [
+        {
+          id: 'request-property-became-required',
+          text: 'the request property `deliveryMethod` became required',
+          level: 3,
+          operation: 'POST',
+          operationId,
+          path,
+        },
+      ],
+    });
+    const reportFile = 'reports/shared.json';
+    const foreignReport = {
+      protocol: 'asyncapi',
+      version: 1,
+      project: name,
+      result: 'pass',
+      changes: [],
+    };
+    write(reportFile, JSON.stringify(foreignReport));
+    expect(
+      await breaking(
+        { baselineFile: before, format: 'json', reportFile },
+        context(undefined, { policy: { mode: 'warn' } }),
+      ),
+    ).toEqual({ success: false });
+    expect(read(reportFile)).toEqual(foreignReport);
+
+    const diagnostic = expect.stringMatching(
+      /Cannot save OpenAPI reportFile "reports\/shared\.json": .*already exists/,
+    );
+    expect(console.error).toHaveBeenCalledWith(diagnostic);
+    expect(vi.mocked(console.log).mock.calls).toHaveLength(1);
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({
+      protocol: 'openapi',
+      project: name,
+      policy: { mode: 'warn' },
+      status: 'error',
+      result: 'error',
+      decision: 'fail',
+      success: false,
+      findings: [
+        {
+          classification: 'breaking',
+          action: 'warn',
+          location: 'POST /shipping/quotes',
+          message: expect.stringContaining('deliveryMethod'),
+          ruleId: 'request-property-became-required',
+          operationId,
+          severity: 'error',
+        },
+        {
+          classification: 'error',
+          action: 'fail',
+          location: reportFile,
+          message: diagnostic,
+        },
+      ],
+    });
+  });
+
   it('leaves an existing artifact untouched if accidentally selected as the report file', async () => {
     compare.mockReturnValue({ status: 'pass', changes: [], stderr: '' });
     expect(
       await breaking({ baselineFile: before, reportFile: before }, context()),
     ).toEqual({ success: false });
     expect(readFileSync(join(root, before), 'utf8')).toBe(oldDocument);
+    expect(console.error).toHaveBeenCalledTimes(1);
     expect(console.error).toHaveBeenCalledWith(
       expect.stringMatching(/reportFile.*already exists/),
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'report error (fail). Cannot save OpenAPI reportFile',
+      ),
     );
   });
 
@@ -557,6 +763,15 @@ describe('breaking executor', () => {
             operation: 'POST',
             operationId,
             path,
+            section: 'paths',
+            fingerprint: '422a6c4801c9',
+            revisionSource: {
+              file: join(root, bundleOutput),
+              line: 1,
+              column: 278,
+              endLine: 1,
+              endColumn: 414,
+            },
           },
         ],
       };
@@ -567,7 +782,8 @@ describe('breaking executor', () => {
         context(),
       ),
     ).toEqual({ success: false });
-    expect(read('report.json')).toMatchObject({
+    const report = read('report.json');
+    expect(report).toMatchObject({
       project: name,
       baseline: {
         kind: 'file',
@@ -580,6 +796,13 @@ describe('breaking executor', () => {
       },
       failOn: 'error',
       result: 'breaking',
+      findings: [
+        {
+          section: 'paths',
+          fingerprint: '422a6c4801c9',
+          revisionSource: { line: 1, column: 278, endLine: 1, endColumn: 414 },
+        },
+      ],
       changes: [
         {
           severity: 'error',
@@ -591,5 +814,6 @@ describe('breaking executor', () => {
         },
       ],
     });
+    expect(report.findings[0].revisionSource).not.toHaveProperty('file');
   });
 });

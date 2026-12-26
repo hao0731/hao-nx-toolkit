@@ -5,6 +5,8 @@ export interface BreakingOptions {
   against?: string;
   baselineFile?: string;
   baselineEntry?: string;
+  severityLevels?: string;
+  policy?: { mode?: 'enforce' | 'warn' };
   failOn?: 'error' | 'warning';
   format?: 'text' | 'json';
   onMissingBaseline?: 'fail' | 'skip-new';
@@ -17,8 +19,13 @@ type BreakingSource =
   | { against: string; baselineFile?: never }
   | { baselineFile: string; against?: never };
 
-type BreakingSettings = Omit<BreakingOptions, 'against' | 'baselineFile'> &
-  Required<
+type BreakingSettings = Omit<
+  BreakingOptions,
+  'against' | 'baselineFile' | 'policy' | 'severityLevels'
+> & {
+  severityLevels?: { file: string; relativeTo: 'project' | 'workspace' };
+  policy: Required<NonNullable<BreakingOptions['policy']>>;
+} & Required<
     Pick<BreakingOptions, 'failOn' | 'format' | 'onMissingBaseline' | 'renames'>
   >;
 
@@ -28,6 +35,8 @@ const keys = [
   'against',
   'baselineFile',
   'baselineEntry',
+  'severityLevels',
+  'policy',
   'failOn',
   'format',
   'onMissingBaseline',
@@ -49,7 +58,12 @@ export function parseBreakingOptions(
       result[key] = readString(options[key], `${label}.${key}`);
     }
   }
-  for (const key of ['baselineFile', 'baselineEntry', 'reportFile'] as const) {
+  for (const key of [
+    'baselineFile',
+    'baselineEntry',
+    'reportFile',
+    'severityLevels',
+  ] as const) {
     if (options[key] !== undefined) {
       result[key] = normalizeRelativePath(options[key], `${label}.${key}`);
     }
@@ -58,6 +72,20 @@ export function parseBreakingOptions(
     throw new Error(
       `${label} has both against and baselineFile. Choose one baseline source.`,
     );
+  }
+  if (options.policy !== undefined) {
+    const policy = readObject(options.policy, `${label}.policy`);
+    validateKeys(policy, ['mode'], `${label}.policy`);
+    result.policy =
+      policy.mode === undefined
+        ? {}
+        : {
+            mode: readChoice(
+              policy.mode,
+              ['enforce', 'warn'],
+              `${label}.policy.mode`,
+            ),
+          };
   }
   if (options.failOn !== undefined) {
     result.failOn = readChoice(
@@ -108,21 +136,31 @@ export function resolveBreakingOptions(
   workspace?: unknown,
 ): ResolvedBreakingOptions {
   const levels = [
-    parseBreakingOptions(workspace, 'workspace breaking options'),
-    parseBreakingOptions(project, 'project breaking options'),
-    parseBreakingOptions(cli, 'CLI breaking options'),
-  ];
+    [
+      'workspace',
+      parseBreakingOptions(workspace, 'workspace breaking options'),
+    ],
+    ['project', parseBreakingOptions(project, 'project breaking options')],
+    ['workspace', parseBreakingOptions(cli, 'CLI breaking options')],
+  ] as const;
 
   let source: BreakingSource = { against: 'origin/main' };
   const settings: BreakingSettings = {
+    policy: { mode: 'enforce' },
     failOn: 'error',
     format: 'text',
     onMissingBaseline: 'fail',
     renames: {},
   };
-  for (const { against, baselineFile, ...overrides } of levels) {
+  for (const [
+    relativeTo,
+    { against, baselineFile, policy, severityLevels, ...overrides },
+  ] of levels) {
     if (baselineFile) source = { baselineFile };
     if (against) source = { against };
+    if (severityLevels)
+      settings.severityLevels = { file: severityLevels, relativeTo };
+    if (policy?.mode !== undefined) settings.policy.mode = policy.mode;
     Object.assign(settings, overrides);
   }
   return { ...settings, ...source };

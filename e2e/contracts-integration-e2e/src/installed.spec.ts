@@ -61,8 +61,19 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
     NX_SKIP_LOG_GROUPING: 'true',
     FORCE_COLOR: '0',
   });
-  const run = (program: string, args: string[], cwd = workspace) =>
-    execa(program, args, { cwd, env, extendEnv: false, timeout: 120_000 });
+  const run = (
+    program: string,
+    args: string[],
+    cwd = workspace,
+    reject = true,
+  ) =>
+    execa(program, args, {
+      cwd,
+      env,
+      extendEnv: false,
+      timeout: 120_000,
+      reject,
+    });
   let testError: unknown;
   try {
     const dependencies: Record<string, string> = { nx: nxVersion };
@@ -108,8 +119,13 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
       plugins.map((name) => 'node_modules/' + scope + name).sort(),
     );
 
-    const nx = (args: string[]) =>
-      run(process.execPath, [local.resolve('nx/bin/nx.js'), ...args]);
+    const nx = (args: string[], reject = true) =>
+      run(
+        process.execPath,
+        [local.resolve('nx/bin/nx.js'), ...args],
+        workspace,
+        reject,
+      );
     for (const plugin of plugins) {
       const name = scope + plugin;
       expect(local.resolve(name)).toContain(sep + 'node_modules' + sep);
@@ -220,7 +236,8 @@ it('keeps installed OpenAPI, AsyncAPI and Protobuf contracts independent in one 
     ).rejects.toThrow(/Set bundleDirectory/);
     expect(await readFile(legacySpec)).toEqual(legacyBytes);
 
-    await verifyHistory(workspace, nx, run);
+    const baseline = await verifyHistory(workspace, nx, run);
+    await verifyMixedCompatibility(workspace, nx, baseline);
 
     // Collision detection must work before either output has been written.
     await rm(
@@ -370,7 +387,10 @@ type Run = (
   args: string[],
   cwd?: string,
 ) => PromiseLike<{ stdout: string }>;
-type Nx = (args: string[]) => PromiseLike<{ stdout: string }>;
+type Nx = (
+  args: string[],
+  reject?: boolean,
+) => PromiseLike<{ stdout: string; stderr: string; exitCode?: number }>;
 
 async function verifyInstalledGeneration(workspace: string, nx: Nx) {
   for (const args of [
@@ -703,4 +723,136 @@ async function verifyHistory(workspace: string, nx: Nx, run: Run) {
   expect(result.stdout).toContain('AsyncAPI events: pass');
   expect((await git(['rev-parse', 'HEAD'])).stdout).toBe(baseline);
   expect((await git(['ls-files', '--stage'])).stdout).toBe(index);
+  return baseline;
+}
+
+async function verifyMixedCompatibility(
+  workspace: string,
+  nx: Nx,
+  sha: string,
+) {
+  const projectFile = join(workspace, 'contracts/asyncapi/events/project.json');
+  const project = JSON.parse(await readFile(projectFile, 'utf8'));
+  project.metadata.asyncapi.breaking = { policy: { mode: 'warn' } };
+  await writeFile(projectFile, JSON.stringify(project));
+
+  for (const [file, before, after] of [
+    [
+      'asyncapi/events/renamed.yaml',
+      'address: status.changed',
+      'address: status.updated',
+    ],
+    ['openapi/catalog/openapi.yaml', /^paths:[\s\S]*$/m, 'paths: {}\n'],
+    [
+      'protobuf/inventory/proto/api/v1/api.proto',
+      'string status = 1;',
+      'int32 status = 1;',
+    ],
+  ] as const) {
+    const path = join(workspace, 'contracts', file);
+    const original = await readFile(path, 'utf8');
+    const changed = original.replace(before, after);
+    expect(changed, file).not.toBe(original);
+    await writeFile(path, changed);
+  }
+
+  const compare = async (options: string[]) => {
+    const result = await nx(
+      [
+        'affected',
+        '-t',
+        'breaking',
+        '--base=' + sha,
+        '--against=' + sha,
+        '--output-style=static',
+        ...options,
+      ],
+      false,
+    );
+    const output = result.stdout + '\n' + result.stderr;
+    expect(result.exitCode, output).toBe(1);
+    const failed = output.split('Failed tasks:')[1] ?? '';
+    expect(
+      [...failed.matchAll(/^- (.+:breaking)\s*$/gm)]
+        .map(([, task]) => task)
+        .sort(),
+      output,
+    ).toEqual(['catalog:breaking', 'inventory:breaking']);
+    return output;
+  };
+  const output = await compare([
+    '--format=json',
+    '--reportFile=dist/reports/{protocol}/{projectName}.json',
+  ]);
+
+  const reports = [
+    {
+      protocol: 'asyncapi',
+      project: 'events',
+      baseline: { kind: 'git', identifier: sha },
+      engine: { name: '@asyncapi/diff', version: '0.6.1' },
+      policy: { mode: 'warn', unclassified: 'warn' },
+      decision: 'warn',
+      success: true,
+      finding: {
+        classification: 'breaking',
+        action: 'warn',
+        location: '/channels/statusChanged/address',
+        before: 'status.changed',
+        after: 'status.updated',
+      },
+    },
+    {
+      protocol: 'openapi',
+      project: 'catalog',
+      baseline: { kind: 'git', sha },
+      engine: { name: 'oasdiff', version: '1.46.0' },
+      policy: { mode: 'enforce' },
+      decision: 'fail',
+      success: false,
+      finding: {
+        classification: 'breaking',
+        action: 'fail',
+        ruleId: 'api-path-removed-without-deprecation',
+        severity: 'error',
+        location: 'GET /status',
+      },
+    },
+    {
+      protocol: 'protobuf',
+      project: 'inventory',
+      baseline: sha,
+      engine: { name: 'buf', version: '1.76.0' },
+      policy: { mode: 'enforce' },
+      decision: 'fail',
+      success: false,
+      finding: {
+        classification: 'breaking',
+        action: 'fail',
+        ruleId: 'FIELD_SAME_TYPE',
+        native: expect.objectContaining({ type: 'FIELD_SAME_TYPE' }),
+      },
+    },
+  ];
+  for (const { finding, ...report } of reports) {
+    const path = join(
+      workspace,
+      'dist/reports',
+      report.protocol,
+      report.project + '.json',
+    );
+    const contents = await readFile(path, 'utf8');
+    expect(JSON.parse(contents), output).toMatchObject({
+      ...report,
+      status: 'breaking',
+      findings: expect.arrayContaining([expect.objectContaining(finding)]),
+    });
+  }
+
+  const text = await compare(['--format=text']);
+  expect(text).toMatch(/AsyncAPI events: breaking .*decision: warn/);
+  expect(text).toContain('OpenAPI breaking for "catalog": breaking (fail)');
+  expect(text).toContain(
+    `protobuf:inventory: breaking against ${sha} (decision: fail, policy: enforce)`,
+  );
 }

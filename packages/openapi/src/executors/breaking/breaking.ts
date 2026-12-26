@@ -19,9 +19,25 @@ import {
   resolveWorkspacePath,
 } from '../../config';
 import { readOpenApiPluginOptions, resolveOpenApiContract } from '../../devkit';
-import { compareOpenApi } from '../../tools/oasdiff';
-import { emitReport, resolveReportFile, type BreakingReport } from './report';
+import {
+  compareOpenApi,
+  getOasdiffVersion,
+  type OasdiffSource,
+} from '../../tools/oasdiff';
+import {
+  emitReport,
+  resolveReportFile,
+  restoreReportFileTemplate,
+  type BreakingReport,
+} from './report';
 import type { BreakingExecutorSchema } from './schema';
+
+function sourceCoordinates(source?: OasdiffSource) {
+  if (source === undefined) return;
+  // The report identifies the bundles separately from their local paths.
+  const { line, column, endLine, endColumn } = source;
+  return { line, column, endLine, endColumn };
+}
 
 const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
   cliOptions,
@@ -38,21 +54,37 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
   );
   const workspaceOptions = readOpenApiPluginOptions(nxJsonConfiguration);
   const options = resolveBreakingOptions(
-    cliOptions,
+    typeof cliOptions.reportFile === 'string'
+      ? {
+          ...cliOptions,
+          reportFile: restoreReportFileTemplate(
+            cliOptions.reportFile,
+            projectName,
+            context,
+          ),
+        }
+      : cliOptions,
     metadata.breaking,
     workspaceOptions.breaking,
   );
   const revisionFile = descriptor.bundle.output;
   const report: BreakingReport = {
     version: 1,
+    protocol: 'openapi',
     project: projectName,
     baseline:
       options.baselineFile !== undefined
         ? { kind: 'file', file: options.baselineFile }
         : { kind: 'git', ref: options.against },
     revision: { file: revisionFile },
+    engine: { name: 'oasdiff', version: null },
     failOn: options.failOn,
+    policy: options.policy,
+    status: 'error',
     result: 'error',
+    decision: 'fail',
+    success: false,
+    findings: [],
     summary: '',
     changes: [],
   };
@@ -77,19 +109,78 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
       .update(await readFile(revision))
       .digest('hex');
 
+    phase = 'comparison';
+    let severityLevels: string | undefined;
+    if (options.severityLevels) {
+      const { file, relativeTo } = options.severityLevels;
+      const severityRoot =
+        relativeTo === 'project' && descriptor.root !== '.'
+          ? resolveWorkspacePath(root, descriptor.root, 'OpenAPI contract root')
+          : root;
+      const label = `OpenAPI severityLevels "${file}" (${relativeTo}-relative)`;
+      severityLevels = resolveWorkspacePath(severityRoot, file, label);
+      const levelsFile = await lstat(severityLevels).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return undefined;
+          throw error;
+        },
+      );
+      if (!levelsFile?.isFile()) {
+        throw new Error(
+          `${label} must point to an existing regular oasdiff severity levels file.`,
+        );
+      }
+    }
+
     phase = 'baseline';
     function compareBaseline(artifact: BaselineArtifact) {
       phase = 'comparison';
       report.baseline = artifact.identity;
+      report.engine.version = getOasdiffVersion({
+        cwd: root,
+        binary: options.oasdiffBinary,
+      });
       const comparison = compareOpenApi({
         cwd: root,
         baseline: artifact.path,
         revision,
         binary: options.oasdiffBinary,
         failOn: options.failOn,
+        severityLevels,
       });
       if (comparison.stderr.trim()) console.error(comparison.stderr.trim());
-      report.result = comparison.status;
+      report.status = report.result = comparison.status;
+      const threshold = options.failOn === 'warning' ? 2 : 3;
+      report.findings = comparison.changes.map((change) => {
+        const { level, id, text, operation, operationId, path } = change;
+        return {
+          classification:
+            level === 3 ? 'breaking' : level === 2 ? 'warning' : 'info',
+          action:
+            level >= threshold && options.policy.mode === 'enforce'
+              ? 'fail'
+              : level >= 2
+                ? 'warn'
+                : 'pass',
+          location: [operation, path].filter(Boolean).join(' ') || revisionFile,
+          message: text,
+          ruleId: id,
+          level,
+          severity: level === 3 ? 'error' : level === 2 ? 'warning' : 'info',
+          operation,
+          operationId,
+          path,
+          section: change.section,
+          fingerprint: change.fingerprint,
+          baseSource: sourceCoordinates(change.baseSource),
+          revisionSource: sourceCoordinates(change.revisionSource),
+        };
+      });
+      report.decision = report.findings.some(({ action }) => action === 'fail')
+        ? 'fail'
+        : report.findings.some(({ action }) => action === 'warn')
+          ? 'warn'
+          : 'pass';
       report.summary =
         comparison.status === 'pass'
           ? `No API changes reached the ${options.failOn} threshold.`
@@ -164,7 +255,8 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
               `Cannot skip "${projectName}" while historical OpenAPI contracts disappeared: ${missing.join(', ')}. Restore them or declare breaking.renames.`,
             );
           }
-          report.result = 'skipped-new';
+          report.status = report.result = 'skipped-new';
+          report.decision = 'pass';
           report.summary =
             'The baseline inventory confirms this is a new OpenAPI contract.';
         } else {
@@ -175,12 +267,22 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
       }
     }
   } catch (error) {
-    report.result = 'error';
+    report.status = report.result = 'error';
+    report.decision = 'fail';
     report.error = { phase };
     report.changes = [];
     report.summary = error instanceof Error ? error.message : String(error);
+    report.findings = [
+      {
+        classification: 'error',
+        action: 'fail',
+        location: phase,
+        message: report.summary,
+      },
+    ];
   }
 
+  report.success = report.decision !== 'fail';
   try {
     const reportFile = options.reportFile
       ? resolveReportFile(options.reportFile, projectName, context)
@@ -188,14 +290,22 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
     await emitReport(report, options.format, reportFile);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(
-      `Cannot save OpenAPI reportFile "${options.reportFile}": ${message}`,
-    );
-    return { success: false };
+    const diagnostic = `Cannot save OpenAPI reportFile "${options.reportFile}": ${message}`;
+    if (options.format === 'json') console.error(diagnostic);
+    report.status = report.result = 'error';
+    report.decision = 'fail';
+    report.success = false;
+    report.error = { phase: 'report' };
+    report.summary = diagnostic;
+    report.findings.push({
+      classification: 'error',
+      action: 'fail',
+      location: options.reportFile ?? 'reportFile',
+      message: diagnostic,
+    });
+    await emitReport(report, options.format);
   }
-  return {
-    success: report.result === 'pass' || report.result === 'skipped-new',
-  };
+  return { success: report.success };
 };
 
 export default breaking;

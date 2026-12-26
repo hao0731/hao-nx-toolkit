@@ -50,6 +50,8 @@ export function checkHistory(
     findings.push({
       ruleId: 'contract-removed',
       severity: 'breaking',
+      classification: 'breaking',
+      action: 'fail',
       location: '/projects/' + name,
       message: `Managed AsyncAPI contract "${name}" disappeared from the inventory. Restore it or provide a verified one-to-one rename.`,
     });
@@ -73,6 +75,8 @@ export function checkHistory(
     findings.push({
       ruleId: 'inventory-scope-changed',
       severity: 'review-required',
+      classification: 'review-required',
+      action: 'fail',
       location: '/nx.json/plugins',
       message:
         'AsyncAPI scan scope or workspace ignore rules changed. Review the inventory boundary.',
@@ -90,6 +94,8 @@ export function checkHistory(
       findings.push({
         ruleId: 'lint-policy-changed',
         severity: 'review-required',
+        classification: 'review-required',
+        action: 'fail',
         location,
         message:
           'The AsyncAPI ruleset or a local extension changed. Review the new lint policy.',
@@ -98,6 +104,8 @@ export function checkHistory(
       findings.push({
         ruleId: 'lint-policy-unverifiable',
         severity: 'review-required',
+        classification: 'review-required',
+        action: 'fail',
         location,
         message:
           'The AsyncAPI ruleset has dependencies that cannot be compared from Git and the workspace. Review the lint policy.',

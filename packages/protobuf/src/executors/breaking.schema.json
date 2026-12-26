@@ -2,6 +2,17 @@
   "$schema": "https://json-schema.org/schema",
   "type": "object",
   "properties": {
+    "policy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["enforce", "warn"],
+          "description": "Fail or warn on native Buf breaking findings. Defaults to enforce."
+        }
+      },
+      "additionalProperties": false
+    },
     "against": {
       "type": "string",
       "description": "Git ref or commit for comparison. Defaults to origin/main."
@@ -16,8 +27,7 @@
     },
     "onMissingBaseline": {
       "type": "string",
-      "enum": ["fail", "skip-new"],
-      "default": "fail"
+      "enum": ["fail", "skip-new"]
     },
     "renames": {
       "type": "object",
@@ -28,8 +38,7 @@
     },
     "format": {
       "type": "string",
-      "enum": ["text", "json"],
-      "default": "text"
+      "enum": ["text", "json"]
     },
     "reportFile": {
       "type": "string",

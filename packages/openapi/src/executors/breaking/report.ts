@@ -11,11 +11,16 @@ import type { ExecutorContext } from '@nx/devkit';
 import { lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, posix } from 'node:path';
-import { resolveWorkspacePath } from '../../config';
+import { resolveBundleOutput, resolveWorkspacePath } from '../../config';
 import type { BaselineIdentity } from '../../baseline';
+import type { OasdiffSource } from '../../tools/oasdiff';
+
+type Status = 'pass' | 'breaking' | 'skipped-new' | 'error';
+type Action = 'pass' | 'warn' | 'fail';
 
 export interface BreakingReport {
   version: 1;
+  protocol: 'openapi';
   project: string;
   baseline:
     | BaselineIdentity
@@ -23,9 +28,30 @@ export interface BreakingReport {
     | { kind: 'git'; ref: string; sha?: string; entry?: string };
   revision: { file: string; sha256?: string };
   failOn: 'error' | 'warning';
-  result: 'pass' | 'breaking' | 'skipped-new' | 'error';
+  engine: { name: 'oasdiff'; version: string | null };
+  policy: { mode: 'enforce' | 'warn' };
+  status: Status;
+  result: Status;
+  decision: Action;
+  success: boolean;
+  findings: {
+    classification: 'breaking' | 'warning' | 'info' | 'error';
+    action: Action;
+    location: string;
+    message: string;
+    ruleId?: string;
+    severity?: 'error' | 'warning' | 'info';
+    level?: 1 | 2 | 3;
+    operation?: string;
+    operationId?: string;
+    path?: string;
+    section?: string;
+    fingerprint?: string;
+    baseSource?: Omit<OasdiffSource, 'file'>;
+    revisionSource?: Omit<OasdiffSource, 'file'>;
+  }[];
   summary: string;
-  error?: { phase: 'revision' | 'baseline' | 'comparison' };
+  error?: { phase: 'revision' | 'baseline' | 'comparison' | 'report' };
   changes: {
     severity: 'error' | 'warning' | 'info';
     operation?: string;
@@ -46,20 +72,52 @@ function renderText(report: BreakingReport): string {
             .join(' ')
         : `${report.baseline.sha}:${report.baseline.entry}`;
   return [
-    `OpenAPI breaking for "${report.project}": ${report.error ? `${report.error.phase} ` : ''}${report.result}. ${report.summary}`,
-    `Baseline ${baseline} → revision ${report.revision.file}. Threshold: ${report.failOn}.`,
-    ...report.changes.map((change) =>
-      [
-        `[${change.severity}]`,
-        change.operation,
-        change.path,
-        change.rule,
-        change.summary,
-      ]
-        .filter(Boolean)
-        .join(' '),
+    `OpenAPI breaking for "${report.project}": ${report.error ? `${report.error.phase} ` : ''}${report.status} (${report.decision}). ${report.summary}`,
+    `Baseline ${baseline} → revision ${report.revision.file}. Threshold: ${report.failOn}. Policy: ${report.policy.mode}. Engine: oasdiff ${report.engine.version ?? 'unavailable'}.`,
+    ...report.findings.map(
+      ({ severity, classification, action, location, ruleId, message }) =>
+        [
+          `[${severity ?? classification}] (${action})`,
+          location,
+          ruleId,
+          message,
+        ]
+          .filter(Boolean)
+          .join(' '),
     ),
   ].join('\n');
+}
+
+export function restoreReportFileTemplate(
+  reportFile: string,
+  project: string,
+  { taskGraph, targetName }: ExecutorContext,
+): string {
+  // Nx interpolates string overrides before running affected tasks. The
+  // original argument lets us encode scoped names and distinguish templates
+  // from literal paths that need a per-project suffix.
+  const task = Object.values(taskGraph?.tasks ?? {}).find(
+    ({ target }) => target.project === project && target.target === targetName,
+  );
+  const args = task?.overrides.__overrides_unparsed__;
+  if (!Array.isArray(args)) return reportFile;
+
+  const flag = '--reportFile';
+  let template: unknown;
+  for (const [index, arg] of args.entries()) {
+    if (arg === flag) template = args[index + 1];
+    else if (typeof arg === 'string' && arg.startsWith(`${flag}=`)) {
+      template = arg.slice(flag.length + 1);
+    }
+  }
+  if (
+    typeof template === 'string' &&
+    template.includes('{projectName}') &&
+    template.replaceAll('{projectName}', () => project) === reportFile
+  ) {
+    return template;
+  }
+  return reportFile;
 }
 
 export function resolveReportFile(
@@ -67,17 +125,22 @@ export function resolveReportFile(
   project: string,
   { projectGraph, root, taskGraph }: ExecutorContext,
 ): string {
-  // A fixed-length path component also works for scoped and case-sensitive names.
-  const component =
-    'project-' + createHash('sha256').update(project).digest('hex');
-  let relative = reportFile.replaceAll('{projectName}', component);
-  if (relative === reportFile) {
+  // Use the same portable, collision-free project component as the bundle path.
+  const projectComponent = posix.basename(
+    posix.dirname(resolveBundleOutput(project)),
+  );
+  let relative = reportFile
+    .replaceAll('{protocol}', 'openapi')
+    .replaceAll('{projectName}', projectComponent);
+  if (!reportFile.includes('{projectName}')) {
     const breakingTasks = Object.values(taskGraph?.tasks ?? {}).filter(
       ({ target }) =>
         projectGraph.nodes[target.project]?.data.targets?.[target.target]
           ?.executor === '@hao-nx-toolkit/openapi:breaking',
     );
     if (breakingTasks.some(({ target }) => target.project !== project)) {
+      const component =
+        'project-' + createHash('sha256').update(project).digest('hex');
       const { dir, name, ext } = posix.parse(relative);
       relative = posix.join(dir, `${name}.${component}${ext}`);
     }
@@ -108,6 +171,10 @@ function isOwnReport(contents: string, project: string): boolean {
     const previous = JSON.parse(contents);
     return (
       previous?.version === 1 &&
+      (previous.protocol === 'openapi' ||
+        (previous.protocol === undefined &&
+          Array.isArray(previous.changes) &&
+          ['error', 'warning'].includes(previous.failOn))) &&
       previous.project === project &&
       ['pass', 'breaking', 'skipped-new', 'error'].includes(previous.result)
     );

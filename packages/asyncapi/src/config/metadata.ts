@@ -3,6 +3,7 @@ import { relativePath, validateContractFilePath } from '../generators/paths';
 export interface AsyncApiContractMetadata {
   entry: string;
   ruleset?: string;
+  breaking?: unknown;
 }
 
 export function parseAsyncApiContractMetadata(
@@ -23,5 +24,7 @@ export function parseAsyncApiContractMetadata(
     ...(settings.ruleset === undefined
       ? {}
       : { ruleset: relativePath(settings.ruleset, 'ruleset') }),
+    // Preserve compatibility options for the executor to validate.
+    ...(settings.breaking === undefined ? {} : { breaking: settings.breaking }),
   };
 }

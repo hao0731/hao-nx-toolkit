@@ -7,7 +7,7 @@ export async function buildComparisonBundle(
   root: string,
   entry: string,
   read: (path: string) => string | null,
-): Promise<string> {
+) {
   const documents = collectLocalDocuments(entry, read);
   const bundler = resolveAsyncApiTool(root, '@asyncapi/bundler').load();
   return withStagedDocuments(documents, async (stage) => {
@@ -27,7 +27,6 @@ export async function buildComparisonBundle(
         `Bundle for "${entry}" references "${path}". Supply a self-contained baselineFile.`,
       );
     });
-    await validateDocument(root, entry, text);
-    return text;
+    return (await validateDocument(root, entry, text)).json();
   });
 }

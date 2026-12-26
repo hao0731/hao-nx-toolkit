@@ -10,6 +10,27 @@
       "pattern": "\\S",
       "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
     },
+    "overrideFile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Workspace-relative JSON file of native AsyncAPI diff classification overrides."
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Compatibility policy. Fields inherit independently.",
+      "properties": {
+        "mode": {
+          "enum": ["enforce", "warn"],
+          "description": "Fail or warn on breaking changes. Defaults to enforce."
+        },
+        "unclassified": {
+          "enum": ["error", "warn"],
+          "description": "Override how to handle unclassified changes. Defaults to error in enforce mode and warn in warn mode."
+        }
+      }
+    },
     "format": {
       "enum": ["text", "json"],
       "description": "Comparison output format. Defaults to text."
@@ -18,7 +39,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S",
-      "description": "Workspace-relative path to the report. {projectName} expands to a unique project component. A multi-project invocation appends this component when the path has no placeholder."
+      "description": "Workspace-relative report path. Use {protocol}/{projectName}.json for distinct per-project reports. Paths without a project placeholder get a protocol and project suffix."
     },
     "renames": {
       "type": "object",

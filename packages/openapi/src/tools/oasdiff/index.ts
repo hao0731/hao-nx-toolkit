@@ -8,7 +8,16 @@ export interface CompareOpenApiOptions {
   baseline: string;
   revision: string;
   binary?: string;
+  severityLevels?: string;
   failOn?: 'error' | 'warning';
+}
+
+export interface OasdiffSource {
+  file?: string;
+  line?: number;
+  column?: number;
+  endLine?: number;
+  endColumn?: number;
 }
 
 export interface OasdiffChange {
@@ -18,6 +27,10 @@ export interface OasdiffChange {
   operation?: string;
   operationId?: string;
   path?: string;
+  section?: string;
+  fingerprint?: string;
+  baseSource?: OasdiffSource;
+  revisionSource?: OasdiffSource;
 }
 
 export interface OasdiffComparison {
@@ -35,6 +48,7 @@ export function compareOpenApi(
     revision,
     binary = 'oasdiff',
     failOn = 'error',
+    severityLevels,
   } = options;
   const result = runOasdiff(
     cwd,
@@ -46,6 +60,9 @@ export function compareOpenApi(
       '--format=json',
       // Use package defaults even if the workspace has an oasdiff config.
       `--config=${resolve(__dirname, 'defaults.json')}`,
+      ...(severityLevels
+        ? [`--severity-levels=${resolve(cwd, severityLevels)}`]
+        : []),
       '--allow-external-refs=false',
       '--fetch=false',
       '--open=false',
@@ -104,6 +121,16 @@ function runOasdiff(
   return result;
 }
 
+function isSource(value: unknown): value is OasdiffSource {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const source = value as Record<string, unknown>;
+  return ['line', 'column', 'endLine', 'endColumn'].every(
+    (key) => source[key] === undefined || Number.isInteger(source[key]),
+  );
+}
+
 function isChange(value: unknown): value is OasdiffChange {
   if (value === null || typeof value !== 'object') return false;
 
@@ -112,8 +139,11 @@ function isChange(value: unknown): value is OasdiffChange {
     typeof change.id === 'string' &&
     typeof change.text === 'string' &&
     (change.level === 1 || change.level === 2 || change.level === 3) &&
-    ['operation', 'operationId', 'path'].every(
+    ['operation', 'operationId', 'path', 'section', 'fingerprint'].every(
       (key) => change[key] === undefined || typeof change[key] === 'string',
+    ) &&
+    [change.baseSource, change.revisionSource].every(
+      (source) => source === undefined || isSource(source),
     )
   );
 }

@@ -1,7 +1,12 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import type { ExecutorContext } from '@nx/devkit';
+import { link, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { readWorkspaceFile, workspacePath } from '../../config/files';
-import type { Finding } from '../../baseline/compare';
+import type {
+  CompatibilityPolicy,
+  Decision,
+  Finding,
+} from '../../baseline/compare';
 
 export interface Report {
   protocol: 'asyncapi';
@@ -12,6 +17,10 @@ export interface Report {
     entry?: string;
   } | null;
   revision: string | null;
+  engine: { name: '@asyncapi/diff'; version: string | null };
+  policy: CompatibilityPolicy;
+  decision: Decision;
+  success: boolean;
   toolVersions: Record<string, string>;
   status: 'pass' | 'breaking' | 'review-required' | 'error' | 'skipped-new';
   findings: Finding[];
@@ -23,6 +32,10 @@ export function startReport(project: string): Report {
     project,
     baseline: null,
     revision: null,
+    engine: { name: '@asyncapi/diff', version: null },
+    policy: { mode: 'enforce', unclassified: 'error' },
+    decision: 'fail',
+    success: false,
     toolVersions: {},
     status: 'error',
     findings: [],
@@ -31,8 +44,12 @@ export function startReport(project: string): Report {
 
 export function recordFailure(report: Report, error: unknown) {
   report.status = 'error';
+  report.decision = 'fail';
+  report.success = false;
   report.findings.push({
     severity: 'error',
+    classification: 'error',
+    action: 'fail',
     ruleId: 'comparison-error',
     location: '/',
     message: error instanceof Error ? error.message : String(error),
@@ -41,80 +58,166 @@ export function recordFailure(report: Report, error: unknown) {
 
 export function finishReport(report: Report) {
   report.status = report.findings.some(
-    ({ severity }) => severity === 'breaking',
+    ({ classification }) => classification === 'breaking',
   )
     ? 'breaking'
-    : report.findings.length
+    : report.findings.some(
+          ({ classification }) =>
+            classification === 'review-required' ||
+            classification === 'unclassified',
+        )
       ? 'review-required'
       : 'pass';
+  report.decision = report.findings.some(({ action }) => action === 'fail')
+    ? 'fail'
+    : report.findings.some(({ action }) => action === 'warn')
+      ? 'warn'
+      : 'pass';
+  report.success = report.decision !== 'fail';
+}
+
+async function writeReport(
+  root: string,
+  report: Report,
+  { path: destination, includesProject }: ReportDestination,
+) {
+  const project = encodeURIComponent(report.project);
+  const component = report.protocol + '-' + project;
+  const expanded = destination
+    .replaceAll('{protocol}', report.protocol)
+    .replaceAll(
+      '{projectName}',
+      destination.includes('{protocol}') ? project : component,
+    );
+  const extension = extname(expanded);
+  const relative = includesProject
+    ? expanded
+    : expanded.slice(0, expanded.length - extension.length) +
+      '.' +
+      component +
+      extension;
+  if (
+    relative
+      .split('/')
+      .some((part) =>
+        ['.git', 'node_modules', '.nx', '..'].includes(part.toLowerCase()),
+      )
+  ) {
+    throw new Error(
+      'reportFile must be outside Git, Nx state and installed dependencies.',
+    );
+  }
+  const file = workspacePath(root, 'reportFile', relative);
+  const previous = readWorkspaceFile(root, relative);
+  if (previous !== null) {
+    let owned = false;
+    try {
+      const value: Partial<Report> = JSON.parse(previous);
+      owned =
+        value.protocol === report.protocol &&
+        value.project === report.project &&
+        Array.isArray(value.findings) &&
+        typeof value.status === 'string';
+    } catch {
+      // A pre-existing user file is never an owned report.
+    }
+    if (!owned)
+      throw new Error(
+        'reportFile already exists and is not a report for this project.',
+      );
+  }
+  const parent = dirname(file);
+  await mkdir(parent, { recursive: true });
+  const staging = await mkdtemp(join(parent, '.asyncapi-report-'));
+  try {
+    const output = join(staging, 'report');
+    await writeFile(output, JSON.stringify(report, null, 2) + '\n', {
+      flag: 'wx',
+    });
+    const destination = workspacePath(root, 'reportFile', relative);
+    if (previous === null) await link(output, destination);
+    else await rename(output, destination);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+interface ReportDestination {
+  path: string;
+  includesProject: boolean;
+}
+
+function resolveReportDestination(
+  context: ExecutorContext,
+  destination: string,
+): ReportDestination {
+  const provided = {
+    path: destination,
+    includesProject: destination.includes('{projectName}'),
+  };
+  if (provided.includesProject || !context.projectName) return provided;
+  const task = Object.values(context.taskGraph?.tasks ?? {}).find(
+    ({ target }) =>
+      target.project === context.projectName &&
+      target.target === context.targetName &&
+      target.configuration === context.configurationName,
+  );
+  const args: unknown = task?.overrides.__overrides_unparsed__;
+  if (!Array.isArray(args)) return provided;
+  // Nx expands projectName before calling the executor.
+  for (let index = args.length - 1; index >= 0; index--) {
+    const arg: unknown = args[index];
+    if (typeof arg !== 'string' || !/^--report(?:File|-file)(?:=|$)/.test(arg))
+      continue;
+    const equals = arg.indexOf('=');
+    const value: unknown =
+      equals >= 0 ? arg.slice(equals + 1) : args[index + 1];
+    if (typeof value !== 'string' || !value.includes('{projectName}'))
+      return provided;
+    const expanded = value.replaceAll('{projectName}', context.projectName);
+    // Use the resolved path if Nx expanded additional tokens.
+    return {
+      path: expanded === destination ? value : destination,
+      includesProject: true,
+    };
+  }
+  return provided;
 }
 
 export async function emitReport(
-  root: string,
+  context: ExecutorContext,
   report: Report,
   format: 'text' | 'json' = 'text',
   destination?: string,
 ) {
-  const component = 'asyncapi-' + encodeURIComponent(report.project);
   if (destination) {
-    const expanded = destination.replaceAll('{projectName}', component);
-    const extension = extname(expanded);
-    const relative =
-      expanded === destination
-        ? expanded.slice(0, expanded.length - extension.length) +
-          '.' +
-          component +
-          extension
-        : expanded;
-    if (
-      relative
-        .split('/')
-        .some((part) => ['.git', 'node_modules', '.nx', '..'].includes(part))
-    ) {
-      throw new Error(
-        'reportFile must be outside Git, Nx state and installed dependencies.',
-      );
-    }
-    const file = workspacePath(root, 'reportFile', relative);
-    const previous = readWorkspaceFile(root, relative);
-    if (previous !== null) {
-      let owned = false;
-      try {
-        const value: Partial<Report> = JSON.parse(previous);
-        owned =
-          value.protocol === report.protocol &&
-          value.project === report.project &&
-          Array.isArray(value.findings) &&
-          typeof value.status === 'string';
-      } catch {
-        // A pre-existing user file is never an owned report.
-      }
-      if (!owned)
-        throw new Error(
-          'reportFile already exists and is not a report for this project.',
-        );
-    }
-    const parent = dirname(file);
-    await mkdir(parent, { recursive: true });
-    const staging = await mkdtemp(join(parent, '.asyncapi-report-'));
     try {
-      const output = join(staging, 'report');
-      await writeFile(output, JSON.stringify(report, null, 2) + '\n', {
-        flag: 'wx',
-      });
-      await rename(output, workspacePath(root, 'reportFile', relative));
-    } finally {
-      await rm(staging, { recursive: true, force: true });
+      await writeReport(
+        context.root,
+        report,
+        resolveReportDestination(context, destination),
+      );
+    } catch (cause) {
+      recordFailure(
+        report,
+        new Error(
+          `Cannot write AsyncAPI reportFile "${destination}": ${cause instanceof Error ? cause.message : String(cause)}`,
+          { cause },
+        ),
+      );
     }
   }
   if (format === 'json') console.log(JSON.stringify(report, null, 2));
   else {
     console.log(
-      `AsyncAPI ${report.project}: ${report.status} (${report.baseline?.identifier ?? 'no baseline'})`,
+      `AsyncAPI ${report.project}: ${report.status} (${report.baseline?.identifier ?? 'no baseline'}), decision: ${report.decision}`,
+    );
+    console.log(
+      `Policy ${report.policy.mode} (unclassified: ${report.policy.unclassified}). Revision ${report.revision ?? 'unavailable'}. Engine ${report.engine.name}${report.engine.version ? '@' + report.engine.version : ''}.`,
     );
     for (const finding of report.findings) {
       console.log(
-        `[${finding.severity}] ${finding.ruleId} ${finding.location}: ${finding.message}`,
+        `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}: ${finding.message}`,
       );
     }
   }

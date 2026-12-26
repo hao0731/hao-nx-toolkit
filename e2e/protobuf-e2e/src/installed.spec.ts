@@ -772,6 +772,94 @@ message Detail { string value = 1; }
         ]) {
           await expect(breaking(option)).rejects.toThrow(/FIELD_SAME_TYPE/);
         }
+        const retiredProject = JSON.parse(retiredConfig);
+        const retiredSource = join(dirname(retired), 'proto/api/v1/api.proto');
+        const retiredProto = await readFile(retiredSource, 'utf8');
+        retiredProject.metadata.protobuf.breaking = {
+          policy: { mode: 'warn' },
+        };
+        await writeFile(retired, JSON.stringify(retiredProject));
+        await writeFile(
+          retiredSource,
+          retiredProto.replace('string status', 'int32 status'),
+        );
+
+        const pairedCheck = (...flags: string[]) =>
+          nx([
+            'run-many',
+            '-t',
+            'breaking',
+            '-p',
+            'status-api',
+            'retired-api',
+            '--parallel=2',
+            '--output-style=static',
+            '--against=' + baselineSha,
+            '--format=json',
+            ...flags,
+          ]);
+        await expect(
+          pairedCheck(
+            '--reportFile=dist/reports/{protocol}/{projectName}.json',
+          ),
+        ).rejects.toThrow(/FIELD_SAME_TYPE/);
+        for (const [project, mode, decision, success] of [
+          ['status-api', 'enforce', 'fail', false],
+          ['retired-api', 'warn', 'warn', true],
+        ] as const) {
+          const report = JSON.parse(
+            await readFile(
+              join(workspace, 'dist/reports/protobuf', project + '.json'),
+              'utf8',
+            ),
+          );
+          expect(report).toMatchObject({
+            protocol: 'protobuf',
+            project,
+            baseline: baselineSha,
+            revision: baselineSha,
+            engine: { name: 'buf', version: '1.76.0' },
+            policy: { mode },
+            status: 'breaking',
+            decision,
+            success,
+            findings: expect.arrayContaining([
+              expect.objectContaining({
+                action: decision,
+                classification: 'breaking',
+                ruleId: 'FIELD_SAME_TYPE',
+                severity: 'error',
+                native: expect.objectContaining({ type: 'FIELD_SAME_TYPE' }),
+              }),
+            ]),
+          });
+        }
+        expect(
+          (await breaking('--against=' + baselineSha, '--policy.mode=warn'))
+            .stdout,
+        ).toMatch(
+          new RegExp(
+            `protobuf:status-api: breaking against ${baselineSha} \\(decision: warn, policy: warn\\).*FIELD_SAME_TYPE`,
+            's',
+          ),
+        );
+        await expect(
+          pairedCheck('--policy.mode=warn', '--reportFile=shared-report.json'),
+        ).rejects.toThrow(
+          /Cannot write reportFile \\"shared-report\.json\\"\..*another project's report/s,
+        );
+        expect(
+          JSON.parse(
+            await readFile(join(workspace, 'shared-report.json'), 'utf8'),
+          ),
+        ).toMatchObject({
+          baseline: baselineSha,
+          decision: 'warn',
+          success: true,
+        });
+        await writeFile(retired, retiredConfig);
+        await writeFile(retiredSource, retiredProto);
+
         await writeFile(source, importing);
         await writeFile(
           importFile,
@@ -797,6 +885,14 @@ message Detail { string value = 1; }
             }),
           ]),
         });
+        await writeFile(
+          importFile,
+          detail.replace(
+            'string value = 1;',
+            'string value = 1 [deprecated = true];',
+          ),
+        );
+        await breaking('--against=' + baselineSha);
         for (const [replacement, rule] of [
           ['string renamed = 1;', /FIELD_SAME_NAME/],
           ['reserved 1; reserved "value";', /FIELD_NO_DELETE/],
@@ -822,16 +918,29 @@ message Detail { string value = 1; }
             ...options,
           ]);
         await governanceTask();
+        const beforeWorkspaceWarn = await readFile(nxJson, 'utf8');
+        const workspaceWarn = JSON.parse(beforeWorkspaceWarn);
+        workspaceWarn.plugins[0].options.breaking = {
+          policy: { mode: 'warn' },
+        };
+        await writeFile(nxJson, JSON.stringify(workspaceWarn));
         const governedConfig = join(status, 'buf.yaml');
         const governedRules = await readFile(governedConfig, 'utf8');
-        await writeFile(
-          governedConfig,
-          governedRules.replace('STANDARD', 'MINIMAL'),
-        );
-        try {
-          await expect(governanceTask()).rejects.toThrow(/BUF_POLICY_CHANGED/);
-        } finally {
-          await writeFile(governedConfig, governedRules);
+        for (const [original, replacement] of [
+          ['FILE', 'WIRE_JSON'],
+          ['STANDARD', 'MINIMAL'],
+        ]) {
+          await writeFile(
+            governedConfig,
+            governedRules.replace(original, replacement),
+          );
+          try {
+            await expect(governanceTask()).rejects.toThrow(
+              /BUF_POLICY_CHANGED/,
+            );
+          } finally {
+            await writeFile(governedConfig, governedRules);
+          }
         }
         const scanConfig = await readFile(nxJson, 'utf8');
         const scoped = JSON.parse(scanConfig);
@@ -853,7 +962,7 @@ message Detail { string value = 1; }
         } finally {
           await rm(nxIgnore);
         }
-        const retiredProject = JSON.parse(retiredConfig);
+        delete retiredProject.metadata.protobuf.breaking;
         await writeFile(
           retired,
           JSON.stringify({ ...retiredProject, metadata: {} }),
@@ -862,6 +971,7 @@ message Detail { string value = 1; }
           /PROTOBUF_CONTRACT_REMOVED/,
         );
         await writeFile(retired, retiredConfig);
+        await writeFile(nxJson, beforeWorkspaceWarn);
         const compareGit = () => breaking('--against=' + baselineSha);
         await writeFile(
           source,
@@ -875,6 +985,7 @@ message Detail { string value = 1; }
         await writeFile(source, importing.replaceAll('GetStatus', 'Lookup'));
         await expect(compareGit()).rejects.toThrow(/RPC_NO_DELETE/);
         await writeFile(source, importing);
+        await writeFile(nxJson, JSON.stringify(workspaceWarn));
         await expect(
           breaking('--against=unreachable-baseline-ref'),
         ).rejects.toThrow(/git fetch/);
@@ -882,6 +993,10 @@ message Detail { string value = 1; }
         await expect(breaking('--baselineFile=bad.binpb')).rejects.toThrow(
           /replace the baselineFile/,
         );
+        await expect(
+          breaking('--against=' + baselineSha, '--reportFile=nx.json'),
+        ).rejects.toThrow(/Cannot write reportFile "nx.json"/);
+        await writeFile(nxJson, beforeWorkspaceWarn);
         await expect(
           breaking(
             '--baselineFile=' + baselineFile,
@@ -916,7 +1031,30 @@ message Detail { string value = 1; }
         const originalPolicy = await readFile(policyFile, 'utf8');
         await writeFile(policyFile, originalPolicy.replace('FILE', 'WIRE'));
         await expect(compareGit()).rejects.toThrow(/BUF_POLICY_CHANGED/);
+        await writeFile(
+          policyFile,
+          originalPolicy.replace('FILE', 'WIRE_JSON'),
+        );
+        await git('add', '--', 'contracts/status api');
+        await git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'Use WIRE_JSON for status API',
+        );
+        const { stdout: wireBaseline } = await git('rev-parse', 'HEAD');
+        await writeFile(
+          importFile,
+          detail.replace('string value = 1;', 'reserved 1; reserved "value";'),
+        );
+        await breaking('--against=' + wireBaseline);
         await writeFile(policyFile, originalPolicy);
+        await writeFile(importFile, detail);
 
         // A metadata removal cannot be disguised as an unrelated addition.
         await generate('contract', '--name=new-api');
@@ -927,8 +1065,19 @@ message Detail { string value = 1; }
             '--output-style=static',
             '--against=' + baselineSha,
             '--onMissingBaseline=skip-new',
+            '--format=json',
+            '--reportFile=new-api.json',
           ]);
-        expect((await newApi()).stdout).toContain('skipped-new');
+        await newApi();
+        expect(
+          JSON.parse(await readFile(join(workspace, 'new-api.json'), 'utf8')),
+        ).toMatchObject({
+          baseline: baselineSha,
+          status: 'skipped-new',
+          decision: 'pass',
+          success: true,
+          findings: [],
+        });
         await writeFile(
           retired,
           JSON.stringify({ ...retiredProject, metadata: {} }),
@@ -1004,6 +1153,72 @@ message Detail { string value = 1; }
           movedProto.replace('string status', 'int32 status'),
         );
         await expect(governanceTask()).rejects.toThrow(/FIELD_SAME_TYPE/);
+        await writeFile(
+          movedManifest,
+          JSON.stringify({
+            ...movedProject,
+            metadata: {
+              ...movedProject.metadata,
+              protobuf: {
+                ...movedProject.metadata.protobuf,
+                breaking: { policy: { mode: 'warn' } },
+              },
+            },
+            targets: { breaking: { options: { renames } } },
+          }),
+        );
+        const renamedGovernanceReport = 'renamed-governance.json';
+        const checkRenamedGovernance = () =>
+          governanceTask(
+            '--format=json',
+            '--reportFile=' + renamedGovernanceReport,
+          );
+        const readRenamedGovernance = async () =>
+          JSON.parse(
+            await readFile(join(workspace, renamedGovernanceReport), 'utf8'),
+          );
+        const renamedFinding = {
+          project: 'renamed-api',
+          policy: { mode: 'warn' },
+          ruleId: 'FIELD_SAME_TYPE',
+          classification: 'breaking',
+          action: 'warn',
+          location: expect.stringMatching(/^renamed-api:.*api\.proto:/),
+        };
+        await checkRenamedGovernance();
+        expect(await readRenamedGovernance()).toMatchObject({
+          baseline: baselineSha,
+          status: 'breaking',
+          decision: 'warn',
+          success: true,
+          findings: [renamedFinding],
+        });
+        await writeFile(
+          governedConfig,
+          governedRules.replace('STANDARD', 'MINIMAL'),
+        );
+        try {
+          await expect(checkRenamedGovernance()).rejects.toThrow(
+            /BUF_POLICY_CHANGED/,
+          );
+          expect(await readRenamedGovernance()).toMatchObject({
+            baseline: baselineSha,
+            status: 'review-required',
+            decision: 'fail',
+            success: false,
+            findings: expect.arrayContaining([
+              expect.objectContaining(renamedFinding),
+              expect.objectContaining({
+                project: 'status-api',
+                ruleId: 'BUF_POLICY_CHANGED',
+                classification: 'review-required',
+                action: 'fail',
+              }),
+            ]),
+          });
+        } finally {
+          await writeFile(governedConfig, governedRules);
+        }
         await writeFile(governanceFile, priorGovernance);
         await rename(movedRoot, retiredRoot);
         await writeFile(retired, retiredConfig);

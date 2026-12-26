@@ -10,6 +10,10 @@ import {
 import { buildHistoricalImage, checkPolicy } from '../baseline/image';
 import { relativePath } from '../generators/locations';
 import {
+  codegenProjectFiles,
+  workspaceProtobufRegistration,
+} from '../config/plugin';
+import {
   type CompatibilityOptions,
   compareImages,
   currentInput,
@@ -21,26 +25,86 @@ import {
   withStaging,
 } from './compatibility';
 
-function resolveOptions(
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readOptions(value: unknown, label: string): CompatibilityOptions {
+  if (value === undefined) return {};
+  if (!isObject(value)) throw new Error(`${label} must be an object.`);
+  const { format, onMissingBaseline, policy, renames } = value;
+  for (const key of [
+    'against',
+    'baselineEntry',
+    'baselineFile',
+    'reportFile',
+  ]) {
+    if (
+      value[key] !== undefined &&
+      (typeof value[key] !== 'string' || !value[key].trim())
+    ) {
+      throw new Error(`${label}.${key} must be a nonempty string.`);
+    }
+  }
+  if (format !== undefined && format !== 'text' && format !== 'json') {
+    throw new Error(`${label}.format must be text or json.`);
+  }
+  if (
+    onMissingBaseline !== undefined &&
+    onMissingBaseline !== 'fail' &&
+    onMissingBaseline !== 'skip-new'
+  ) {
+    throw new Error(`${label}.onMissingBaseline must be fail or skip-new.`);
+  }
+  if (
+    renames !== undefined &&
+    (!isObject(renames) ||
+      Object.values(renames).some((name) => typeof name !== 'string'))
+  ) {
+    throw new Error(
+      `${label}.renames must map historical contract names to current contract names.`,
+    );
+  }
+  if (policy !== undefined) {
+    if (!isObject(policy))
+      throw new Error(`${label}.policy must be an object.`);
+    const { mode } = policy;
+    if (mode !== undefined && mode !== 'enforce' && mode !== 'warn') {
+      throw new Error(`${label}.policy.mode must be enforce or warn.`);
+    }
+    if (Object.keys(policy).some((key) => key !== 'mode')) {
+      throw new Error(`${label}.policy accepts only mode.`);
+    }
+  }
+  return value as CompatibilityOptions;
+}
+
+export function resolveBreakingOptions(
   options: CompatibilityOptions,
   context: ExecutorContext,
 ): CompatibilityOptions {
-  const plugin = context.nxJsonConfiguration.plugins?.find(
-    (entry) =>
-      typeof entry !== 'string' && entry.plugin === '@hao-nx-toolkit/protobuf',
-  );
+  const projectData = context.projectName
+    ? context.projectGraph?.nodes[context.projectName]?.data
+    : undefined;
+  const plugin =
+    projectData &&
+    workspaceProtobufRegistration(
+      context.nxJsonConfiguration,
+      projectData.root,
+      codegenProjectFiles(context.root, projectData.root),
+    );
   const workspace =
     typeof plugin === 'object'
-      ? (plugin.options as { breaking?: CompatibilityOptions } | undefined)
-          ?.breaking
+      ? (plugin.options as { breaking?: unknown } | undefined)?.breaking
       : undefined;
-  const project = context.projectName
-    ? (context.projectGraph?.nodes[context.projectName]?.data.metadata?.protobuf
-        ?.breaking as CompatibilityOptions | undefined)
-    : undefined;
+  const project = projectData?.metadata?.protobuf?.breaking;
   let resolved: CompatibilityOptions = {};
-  for (const layer of [workspace, project, options]) {
-    if (!layer) continue;
+  for (const [value, label] of [
+    [workspace, 'Protobuf plugin options.breaking'],
+    [project, 'metadata.protobuf.breaking'],
+    [options, 'Protobuf breaking target options'],
+  ] as const) {
+    const layer = readOptions(value, label);
     if (
       layer.baselineFile !== undefined &&
       (layer.against !== undefined ||
@@ -57,7 +121,11 @@ function resolveOptions(
       delete resolved.renames;
     }
     if (layer.against !== undefined) delete resolved.baselineFile;
-    resolved = { ...resolved, ...layer };
+    resolved = {
+      ...resolved,
+      ...layer,
+      policy: { ...resolved.policy, ...layer.policy },
+    };
   }
   if (
     resolved.baselineFile !== undefined &&
@@ -76,9 +144,11 @@ export default async function breaking(
 ) {
   const report = reportFor(context);
   report.revision = tryGitRevision(context.root);
+  report.baseline = options.baselineFile ?? options.against ?? 'origin/main';
   try {
-    options = resolveOptions(options, context);
+    options = resolveBreakingOptions(options, context);
     report.baseline = options.baselineFile ?? options.against ?? 'origin/main';
+    report.policy.mode = options.policy?.mode ?? 'enforce';
     const input = currentInput(context);
     recordBuf(context.root, report);
     withStaging((cwd) => {
