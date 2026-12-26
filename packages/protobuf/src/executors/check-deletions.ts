@@ -20,6 +20,7 @@ import {
   type CompatibilityOptions,
   type Report,
 } from './compatibility';
+import { resolveBreakingOptions } from './breaking';
 import { contractContext, safePath } from './contract';
 import { assertGovernanceTarget } from '../config/contract-inputs';
 
@@ -79,7 +80,7 @@ export default async function checkDeletions(
       options.renames,
     );
     if (missing.length) {
-      report.status = 'breaking';
+      if (report.status === 'pass') report.status = 'breaking';
       for (const name of missing) {
         report.findings.push({
           ruleId: 'PROTOBUF_CONTRACT_REMOVED',
@@ -99,18 +100,19 @@ export default async function checkDeletions(
       const item: Report = {
         ...report,
         project: name,
+        policy: { mode: 'enforce' },
         status: 'pass',
         findings: [],
       };
       if (checkPolicy(snapshot, oldRoot, config, item) && renamed) {
-        recordBuf(context.root, item);
+        const contract = { ...context, projectName: name };
+        const { policy } = resolveBreakingOptions({}, contract);
+        item.policy.mode = policy?.mode ?? 'enforce';
+        recordBuf(context.root, report);
         withStaging((cwd) => {
           buildHistoricalImage(context.root, cwd, snapshot, oldRoot);
           const currentImage = join(cwd, 'current.binpb');
-          const { cwd: currentWorkspace } = contractContext({
-            ...context,
-            projectName: name,
-          });
+          const { cwd: currentWorkspace } = contractContext(contract);
           const built = invokeBuf(context.root, currentWorkspace, [
             'build',
             '--output',
@@ -132,11 +134,13 @@ export default async function checkDeletions(
         });
       }
       if (item.status !== 'pass') {
-        if (report.status === 'pass' || item.status === 'breaking')
+        if (report.status === 'pass' || item.status === 'review-required')
           report.status = item.status;
         report.findings.push(
           ...item.findings.map((finding) => ({
             ...finding,
+            project: name,
+            policy: item.policy,
             location: name + ':' + finding.location,
           })),
         );

@@ -926,14 +926,21 @@ message Detail { string value = 1; }
         await writeFile(nxJson, JSON.stringify(workspaceWarn));
         const governedConfig = join(status, 'buf.yaml');
         const governedRules = await readFile(governedConfig, 'utf8');
-        await writeFile(
-          governedConfig,
-          governedRules.replace('FILE', 'WIRE_JSON'),
-        );
-        try {
-          await expect(governanceTask()).rejects.toThrow(/BUF_POLICY_CHANGED/);
-        } finally {
-          await writeFile(governedConfig, governedRules);
+        for (const [original, replacement] of [
+          ['FILE', 'WIRE_JSON'],
+          ['STANDARD', 'MINIMAL'],
+        ]) {
+          await writeFile(
+            governedConfig,
+            governedRules.replace(original, replacement),
+          );
+          try {
+            await expect(governanceTask()).rejects.toThrow(
+              /BUF_POLICY_CHANGED/,
+            );
+          } finally {
+            await writeFile(governedConfig, governedRules);
+          }
         }
         const scanConfig = await readFile(nxJson, 'utf8');
         const scoped = JSON.parse(scanConfig);
@@ -1146,6 +1153,72 @@ message Detail { string value = 1; }
           movedProto.replace('string status', 'int32 status'),
         );
         await expect(governanceTask()).rejects.toThrow(/FIELD_SAME_TYPE/);
+        await writeFile(
+          movedManifest,
+          JSON.stringify({
+            ...movedProject,
+            metadata: {
+              ...movedProject.metadata,
+              protobuf: {
+                ...movedProject.metadata.protobuf,
+                breaking: { policy: { mode: 'warn' } },
+              },
+            },
+            targets: { breaking: { options: { renames } } },
+          }),
+        );
+        const renamedGovernanceReport = 'renamed-governance.json';
+        const checkRenamedGovernance = () =>
+          governanceTask(
+            '--format=json',
+            '--reportFile=' + renamedGovernanceReport,
+          );
+        const readRenamedGovernance = async () =>
+          JSON.parse(
+            await readFile(join(workspace, renamedGovernanceReport), 'utf8'),
+          );
+        const renamedFinding = {
+          project: 'renamed-api',
+          policy: { mode: 'warn' },
+          ruleId: 'FIELD_SAME_TYPE',
+          classification: 'breaking',
+          action: 'warn',
+          location: expect.stringMatching(/^renamed-api:.*api\.proto:/),
+        };
+        await checkRenamedGovernance();
+        expect(await readRenamedGovernance()).toMatchObject({
+          baseline: baselineSha,
+          status: 'breaking',
+          decision: 'warn',
+          success: true,
+          findings: [renamedFinding],
+        });
+        await writeFile(
+          governedConfig,
+          governedRules.replace('STANDARD', 'MINIMAL'),
+        );
+        try {
+          await expect(checkRenamedGovernance()).rejects.toThrow(
+            /BUF_POLICY_CHANGED/,
+          );
+          expect(await readRenamedGovernance()).toMatchObject({
+            baseline: baselineSha,
+            status: 'review-required',
+            decision: 'fail',
+            success: false,
+            findings: expect.arrayContaining([
+              expect.objectContaining(renamedFinding),
+              expect.objectContaining({
+                project: 'status-api',
+                ruleId: 'BUF_POLICY_CHANGED',
+                classification: 'review-required',
+                action: 'fail',
+              }),
+            ]),
+          });
+        } finally {
+          await writeFile(governedConfig, governedRules);
+        }
         await writeFile(governanceFile, priorGovernance);
         await rename(movedRoot, retiredRoot);
         await writeFile(retired, retiredConfig);

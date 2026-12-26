@@ -31,6 +31,8 @@ export interface CompatibilityOptions {
   reportFile?: string;
 }
 export interface Finding {
+  project?: string;
+  policy?: Report['policy'];
   ruleId: string;
   severity: 'error' | 'warning';
   classification: 'breaking' | 'review-required' | 'error';

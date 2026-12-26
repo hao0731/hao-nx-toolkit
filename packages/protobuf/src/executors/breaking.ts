@@ -79,7 +79,7 @@ function readOptions(value: unknown, label: string): CompatibilityOptions {
   return value as CompatibilityOptions;
 }
 
-function resolveOptions(
+export function resolveBreakingOptions(
   options: CompatibilityOptions,
   context: ExecutorContext,
 ): CompatibilityOptions {
@@ -146,7 +146,7 @@ export default async function breaking(
   report.revision = tryGitRevision(context.root);
   report.baseline = options.baselineFile ?? options.against ?? 'origin/main';
   try {
-    options = resolveOptions(options, context);
+    options = resolveBreakingOptions(options, context);
     report.baseline = options.baselineFile ?? options.against ?? 'origin/main';
     report.policy.mode = options.policy?.mode ?? 'enforce';
     const input = currentInput(context);

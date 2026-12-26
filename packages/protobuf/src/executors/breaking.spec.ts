@@ -1,4 +1,5 @@
 import type { ExecutorContext } from '@nx/devkit';
+import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toolVersions } from '../tools/versions';
 import breaking from './breaking';
+import checkDeletions from './check-deletions';
 
 const packageName = '@bufbuild/buf';
 const version = toolVersions[packageName];
@@ -44,6 +46,9 @@ function respondWith(output: string) {
     `
     if (process.argv[2] === '--version') {
       console.log(${JSON.stringify(version)});
+    } else if (process.argv[2] === 'build') {
+      const output = process.argv[process.argv.indexOf('--output') + 1];
+      require('node:fs').writeFileSync(output, 'fixture image');
     } else if (process.argv[2] === 'breaking') {
       process.stdout.write(${JSON.stringify(output)});
       process.exitCode = 100;
@@ -268,5 +273,73 @@ it('inherits the workspace policy from the Protobuf registration that scans the 
     policy: { mode: 'warn' },
     status: 'breaking',
     decision: 'warn',
+  });
+});
+
+it('warns for native findings in a declared rename using the current contract policy', async () => {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const nxConfig = {
+    plugins: [
+      {
+        plugin: '@hao-nx-toolkit/protobuf',
+        options: { breaking: { policy: { mode: 'enforce' } } },
+      },
+    ],
+  };
+  writeFileSync(join(root, 'nx.json'), JSON.stringify(nxConfig));
+  contract('old-api');
+  git('init', '--quiet');
+  git('add', 'nx.json', 'old-api');
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.test',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'Record the historical contract',
+  );
+  const baseline = git('rev-parse', 'HEAD');
+  rmSync(join(root, 'old-api'), { recursive: true });
+  const current = contract('new-api', {
+    baselineFile: 'release.binpb',
+    policy: { mode: 'warn' },
+  });
+  const reportFile = 'governance.json';
+  const result = await checkDeletions(
+    {
+      against: baseline,
+      renames: { 'old-api': 'new-api' },
+      format: 'json',
+      reportFile,
+    },
+    {
+      ...current,
+      projectName: 'protobuf-governance',
+      nxJsonConfiguration: nxConfig,
+    },
+  );
+  expect(result).toEqual({ success: true });
+  expect(
+    JSON.parse(readFileSync(join(root, reportFile), 'utf8')),
+  ).toMatchObject({
+    project: 'protobuf-governance',
+    baseline,
+    status: 'breaking',
+    decision: 'warn',
+    success: true,
+    findings: [
+      {
+        project: 'new-api',
+        policy: { mode: 'warn' },
+        ruleId: 'FIELD_SAME_TYPE',
+        classification: 'breaking',
+        action: 'warn',
+        location: 'new-api:api.proto:4:3',
+      },
+    ],
   });
 });
