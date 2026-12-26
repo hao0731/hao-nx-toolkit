@@ -1,6 +1,6 @@
 # AsyncAPI for Nx
 
-Validate and lint AsyncAPI 3 event contracts, bundle their local references into
+Validate and lint AsyncAPI 3.0.0 event contracts, bundle their local references into
 one YAML file, and generate Go or Java models for your services.
 
 ## Create your first event contract
@@ -114,7 +114,7 @@ configuration, dependency lockfile, and workspace tool identities. Local
 YAML/JSON Spectral extensions also participate in inference and the lint hash.
 Lint runs without caching when Spectral dependencies cannot be enumerated, such
 as rulesets that load custom JavaScript functions or module-based extensions.
-With `onGraphError: "report"`, the graph reports missing or malformed local
+With [graph diagnostics](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/contract-diagnostics.md) enabled via `onGraphError: "report"`, the graph reports missing or malformed local
 rulesets and retains dependencies from the other extensions it can read.
 The graph also reports inferred AsyncAPI targets replaced by another plugin.
 Known contract dependencies remain visible when targets conflict. Set distinct

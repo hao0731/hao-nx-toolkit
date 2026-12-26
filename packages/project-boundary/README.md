@@ -8,18 +8,18 @@ The plugin supports workspace-wide, per-project, and affected checks, plus optio
 
 ## Compatibility
 
-This version accepts **Nx `^23.2.0 || ^24.0.0`** (stable versions `>=23.2.0 <25.0.0`; prereleases excluded). Installed-package E2E tests verify **23.2.0, 23.2.1, 23.3.0, and 24.0.0**. Other versions in the range have not yet been verified. See the [toolkit version compatibility table](https://github.com/hao0731/hao-nx-toolkit#nx-version-compatibility) when choosing a version for your workspace.
+Use stable Nx `^23.2.0 || ^24.0.0`. See the [compatibility table](https://github.com/hao0731/hao-nx-toolkit#nx-version-compatibility) for supported releases.
 
 ## Install and initialize
 
-Run these commands in your existing Nx workspace:
+From the root of a pnpm workspace, run the following. If your Nx workspace has no `pnpm-workspace.yaml`, use `-D` in place of `-Dw`.
 
 ```bash
-pnpm add -D @hao-nx-toolkit/project-boundary
+pnpm add -Dw @hao-nx-toolkit/project-boundary
 pnpm nx g @hao-nx-toolkit/project-boundary:init
 ```
 
-When installing at the root of a pnpm workspace, use `pnpm add -Dw @hao-nx-toolkit/project-boundary` for the first command.
+With npm, use `npm install -D @hao-nx-toolkit/project-boundary` and replace `pnpm nx` with `npx nx` below.
 
 Initialization:
 
@@ -30,38 +30,7 @@ Initialization:
 
 Initialization writes only root files. It does not add target declarations to individual projects or create `project.json` files for projects inferred by other plugins.
 
-The generated policy file starts with `depConstraints: []`. **Configure your rules before running checks**: a project with outgoing project dependencies fails if no rule matches it.
-
-### Project discovery and additional markers
-
-By default, the plugin discovers projects from `project.json` and package-manager workspace `package.json` files. Package discovery follows Nx's workspace membership and exclusion rules, including pnpm workspace patterns; arbitrary nested `package.json` files are not included. Newly added matching projects acquire `check-boundaries` automatically, without rerunning init.
-
-For projects that another Nx plugin discovers through other files, extend the root registration:
-
-```json
-{
-  "plugins": [
-    {
-      "plugin": "@hao-nx-toolkit/project-boundary",
-      "options": {
-        "projectMarkers": ["**/go.mod", "**/inferred.marker"]
-      }
-    }
-  ]
-}
-```
-
-Keep your other plugin registrations in the same array. Each marker's containing directory is the project root; choose markers that align with the roots supplied by the language or framework plugin. `projectMarkers` is an optional array of nonempty workspace-relative glob strings. Absolute paths, parent traversal segments, and negated globs are not supported. Extra markers extend the defaults.
-
-The inference callback uses the root `nx.json` as its entry point and discovers matching files across the workspace. If you configure Nx's plugin `include` or `exclude` filters, they must allow `nx.json`; those filters do not select individual project roots for this plugin.
-
-### Coverage and Nx overrides
-
-Init and `check-boundaries-all` compare the complete Nx project graph against the configured discovery rules. An uncovered project fails init before any writes, or fails the full check with a configuration error naming the project and the marker setting to update. Ordinary graph queries, builds, covered project checks, and native affected commands remain available. An affected run can skip an uncovered project because it has no inferred target; run the full workspace check in CI to guarantee coverage.
-
-The inferred targets follow normal Nx precedence: `targetDefaults` and project configuration can override inferred settings, including a same-name target from another plugin. Init preserves authored targets and does not reject different executors or project selectors. Coverage checks discovery, not executor identity. Custom overrides control the resulting execution scope, inputs, caching, and report behavior.
-
-This is a **breaking change** from persisted per-project targets. No migration or legacy cleanup is provided. Existing target declarations remain in place and may override the inferred defaults; remove obsolete declarations manually when adopting inference.
+The generated policy file starts with `depConstraints: []`. Start with the [example rules](#configure-boundary-rules), then [run the workspace check](#run-checks) printed by initialization. A project with outgoing dependencies fails if no rule matches it.
 
 ## Configure boundary rules
 
@@ -245,6 +214,37 @@ Violations identify the source and its tags. Target violations also include the 
 
 Always check the command's exit code as well as the report. Configuration errors replace a previous success report with a failed report when writing succeeds; a report-writing failure may leave no report file.
 
+## Project discovery and additional markers
+
+By default, the plugin discovers projects from `project.json` and package-manager workspace `package.json` files. Package discovery follows Nx's workspace membership and exclusion rules, including pnpm workspace patterns; arbitrary nested `package.json` files are not included. Newly added matching projects acquire `check-boundaries` automatically, without rerunning init.
+
+For projects that another Nx plugin discovers through other files, extend the root registration:
+
+```json
+{
+  "plugins": [
+    {
+      "plugin": "@hao-nx-toolkit/project-boundary",
+      "options": {
+        "projectMarkers": ["**/go.mod", "**/inferred.marker"]
+      }
+    }
+  ]
+}
+```
+
+Keep your other plugin registrations in the same array. Each marker's containing directory is the project root; choose markers that align with the roots supplied by the language or framework plugin. `projectMarkers` is an optional array of nonempty workspace-relative glob strings. Absolute paths, parent traversal segments, and negated globs are not supported. Extra markers extend the defaults.
+
+The inference callback uses the root `nx.json` as its entry point and discovers matching files across the workspace. If you configure Nx's plugin `include` or `exclude` filters, they must allow `nx.json`; those filters do not select individual project roots for this plugin.
+
+### Coverage and Nx overrides
+
+Init and `check-boundaries-all` compare the complete Nx project graph against the configured discovery rules. An uncovered project fails init before any writes, or fails the full check with a configuration error naming the project and the marker setting to update. Ordinary graph queries, builds, covered project checks, and native affected commands remain available. An affected run can skip an uncovered project because it has no inferred target; run the full workspace check in CI to guarantee coverage.
+
+The inferred targets follow normal Nx precedence: `targetDefaults` and project configuration can override inferred settings, including a same-name target from another plugin. Init preserves authored targets and does not reject different executors or project selectors. Coverage checks discovery, not executor identity. Custom overrides control the resulting execution scope, inputs, caching, and report behavior.
+
+If you are upgrading from 0.1.0, the switch to inferred targets in 0.2.0 is a **breaking change**. No migration or legacy cleanup is provided. Existing target declarations remain in place and may override the inferred defaults; remove obsolete declarations manually when adopting inference.
+
 ## Advanced project selection
 
 You can select a source project through the workspace target:
@@ -261,16 +261,3 @@ The `--` separator before `--project` is required so Nx forwards the option to t
 - Allowed and denied rules evaluate direct targets. They do not walk transitive dependencies.
 - Dependency exceptions, project exclusions, cycle checks, buildable-project checks, and tag cardinality validation are not provided.
 - The plugin does not execute arbitrary Nx Conformance rules or claim complete behavioral equivalence with Nx Conformance.
-
-## Development verification
-
-From this repository's root:
-
-```bash
-pnpm nx run-many -p project-boundary -t lint test build typecheck
-TOOLKIT_E2E_NX_VERSION=24.0.0 pnpm nx e2e project-boundary-e2e
-```
-
-`TOOLKIT_E2E_NX_VERSION` defaults to `24.0.0` and accepts an exact stable version in `^23.2.0 || ^24.0.0`. CI runs installed-package tests against `23.2.0`, `23.2.1`, `23.3.0`, and `24.0.0` on every pull request and main-branch push. Strict peer installation and runtime assertions verify the selected Nx at the consumer root, plugin, devkit dependency, and CLI. Tests exercise root-only initialization, transactional coverage failures, workspace package membership and exclusions, newly discovered projects, custom markers, Nx defaults and explicit target overrides, native affected checks, isolated plugin workers, and reports.
-
-Discovery reuses Nx's package-manager workspace matching, workspace file search, and plugin registration filtering through the exported **`@nx/devkit/internal`** entry point. Target defaults and merging are handled by Nx itself. The internal discovery helpers carry no public API compatibility guarantee. The plugin pins `@nx/devkit` to the 24.0.0 baseline, and the installed-package matrix guards the currently verified consumer versions. Add future Nx 23.x or 24.x versions to the matrix and pass these checks before calling them verified.

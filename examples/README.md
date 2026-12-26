@@ -1,45 +1,56 @@
 # Contract examples
 
-## OpenAPI
+Run a demo in a temporary Nx 24.0.0 workspace. Each script installs published plugins and dependencies there. Your application stays unchanged.
 
-Use these examples with built package tarballs in a disposable Nx workspace. From the repository root, run the commands below with Node.js 24 and pnpm 11.20.0. Set an absolute output directory for the archives.
+## Choose an example
+
+| Example                           | What you can verify                                         | Extra tools on `PATH`                                       |
+| --------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| [OpenAPI](./openapi-only/)        | Lint a contract, bundle it, and compare it with a baseline  | pnpm 11.20.0, oasdiff 1.46.0                                |
+| [OpenAPI Go](./openapi-go/)       | Call a generated Go server with a generated client          | pnpm 11.20.0, Go 1.26.2, oapi-codegen 2.9.0                 |
+| [AsyncAPI](./asyncapi-only/)      | Compile a Go service with generated event models            | Go 1.26.2                                                   |
+| [Protobuf](./protobuf-only/)      | Reserve inventory over gRPC and check error responses       | Go 1.26.2 and the two Go generators listed in the example   |
+| [Checkout](./ecommerce-checkout/) | Reserve stock over gRPC in Go and process the event in Java | Go 1.26.2, JDK 21, protoc 35.1, protoc-gen-grpc-java 1.81.0 |
+
+See the [tool setup guide](../docs/contracts-tools.md) for installation commands. To add checks to a pipeline, see the [GitLab merge request examples](./gitlab/).
+
+## Prepare the example packages
+
+Use a shell with Node.js 24, npm and the tools for your example. If you do not have a checkout, get the scripts for this release. Use the commands on this page with the scripts from the tagged checkout.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm nx run-many -t build -p openapi,openapi-go
-artifacts=$(mktemp -d)
-pnpm --dir packages/openapi pack --pack-destination "$artifacts"
-pnpm --dir packages/openapi-go pack --pack-destination "$artifacts"
+git clone --depth 1 --branch v0.5.0 https://github.com/hao0731/hao-nx-toolkit.git
+cd hao-nx-toolkit
 ```
 
-- [Core alone](./openapi-only/) exercises lint, bundle, and artifact compatibility without a Go toolchain.
-- [Go code generation](./openapi-go/) builds a consumer from a clean workspace and requests a shipping quote with the generated HTTP client.
-- [GitLab merge requests](./gitlab/) checks contract removal, compatibility and committed generation drift before building.
-
-Both shell demos accept the absolute or current-directory-relative paths to the archives. They print where they created the demo workspace so you can inspect the result. The examples install third-party dependencies and need access to the configured npm and Go module registries.
-
-## AsyncAPI and Protobuf
-
-Choose a workflow and check its prerequisites. See the [tool versions and installation guide](../docs/contracts-tools.md) for setup details.
-
-- [AsyncAPI and Go](./asyncapi-only/) builds a consumer using generated event models.
-- [Protobuf and Go](./protobuf-only/) tests inventory reservations over gRPC.
-- [Checkout](./ecommerce-checkout/) connects a Go order service to inventory over gRPC and sends order events to a Java consumer.
-
-### Prepare the example packages
-
-The scripts install the plugins in temporary Nx workspaces. To try the examples
-with local builds, run these commands from a checkout of this
-repository with Node.js 24 and pnpm 11.20.0. Keep the same shell open so the
-example commands can find `$artifacts`.
+From the repository root, download the four small plugin archives directly from npm. This step needs no repository build or dependency installation.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm nx run-many -t build -p asyncapi,protobuf
 artifacts="$(mktemp -d)"
-pnpm --dir packages/asyncapi pack --out "$artifacts/asyncapi.tgz"
-pnpm --dir packages/protobuf pack --out "$artifacts/protobuf.tgz"
+for plugin in openapi openapi-go asyncapi protobuf; do
+  npm pack "@hao-nx-toolkit/$plugin@0.5.0" --pack-destination "$artifacts"
+done
 ```
 
-Return to your chosen example and run its script from the repository root.
-You can delete the directory printed by `echo "$artifacts"` when you finish.
+## Run a demo
+
+Pick one command and run it in the same shell so `$artifacts` still points to your downloads. The scripts need network access to install dependencies.
+
+```sh
+# OpenAPI
+sh examples/openapi-only/run.sh "$artifacts/hao-nx-toolkit-openapi-0.5.0.tgz"
+
+# OpenAPI Go
+sh examples/openapi-go/run.sh "$artifacts/hao-nx-toolkit-openapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-openapi-go-0.5.0.tgz"
+
+# AsyncAPI
+bash examples/asyncapi-only/smoke.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz"
+
+# Protobuf
+sh examples/protobuf-only/run.sh "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
+
+# Checkout
+bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
+```
+
+See each example above for expected results. You can delete the directory printed by `echo "$artifacts"` after the demos finish.

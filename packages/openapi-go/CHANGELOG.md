@@ -1,6 +1,6 @@
 # OpenAPI Go changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-23)
 
 - Generate from the original contract entry with workspace-local references and native import mappings.
 - Scaffold Echo v5 servers with strict or non-strict handlers.

@@ -96,7 +96,7 @@ In report mode, Protobuf also reports overlapping output directories for
 Protobuf and OpenAPI Go or AsyncAPI generation targets on the same project.
 Set a separate `outputDirectory` in the Protobuf manifest and update the Buf
 template to match before running either generation target.
-See [contract graph diagnostics](../../docs/contract-diagnostics.md) for the
+See [contract graph diagnostics](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/contract-diagnostics.md) for the
 workspace check and report format.
 
 Consumers can import `resolveProtobufContract`, `createBundleDependency`,
@@ -227,7 +227,7 @@ files outside the output directory. If you need to compare the result with
 direct Buf generation, use the same template and working directory, pass the
 contract image, and select a separate output base with `--output`.
 
-See [Node code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-node.md) for a Windows and POSIX example.
+See [TypeScript generation with Node](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-node.md) for a Windows and POSIX example.
 See [Docker code generation](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/protobuf-runtime.md) for the container
 workflow. Docker uses local bind mounts by default. Set `runtime.mode` to
 `build` to use Buildx with a remote builder and a client-side exporter.

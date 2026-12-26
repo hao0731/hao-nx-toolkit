@@ -1,35 +1,42 @@
 # OpenAPI Go for Nx
 
-Generate Chi, standard-library HTTP, or Echo v5 servers, clients, and standalone Go models from a Core contract. Install the matching Toolkit release of Core and Go adapter with stable Nx `^23.2.0 || ^24.0.0`. The compatibility workflow tests Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
+Generate Go clients, models, and Chi, standard HTTP, or Echo v5 servers from OpenAPI 3.0.x contracts.
 
-## Install and generate
+## Generate your first client
+
+Start at the root of a workspace with stable Nx `^23.2.0 || ^24.0.0`. Install Go and put `gofmt` and [oapi-codegen 2.9.0](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/contracts-tools.md#install-the-go-tools) on `PATH`. With npm, replace `pnpm nx` with `npx nx`.
+
+Install matching releases of OpenAPI and OpenAPI Go. Skip any plugins you already installed. If you already have an OpenAPI contract project, skip the contract generator and substitute your project name for `shipping-api`.
 
 ```sh
 pnpm nx add @hao-nx-toolkit/openapi
 pnpm nx add @hao-nx-toolkit/openapi-go
-pnpm nx g @hao-nx-toolkit/openapi-go:doctor
+pnpm nx g @hao-nx-toolkit/openapi:contract --name=shipping-api
+pnpm nx g @hao-nx-toolkit/openapi-go:client --contract=shipping-api --package=shippingclient
+pnpm nx run shipping-api-client-go:codegen
 ```
 
-For manual or tarball installation, run the two `init` generators in that order. Go `init` accepts `--skipFormat` (false by default). Use oapi-codegen 2.9.0 on PATH or pin its path or Go module as shown below. The tested fixture uses Go 1.26.2, oapi-codegen runtime 1.10.0, and chi 5.2.5. Put `gofmt` from your Go installation on PATH so the adapter can check generated Go syntax. Generated code belongs in a Go module. The adapter consumes OpenAPI 3.0.x documents.
+Nx lints and bundles the contract, then writes `libs/generated/go/shipping-api-client-go/generated/client.gen.go`. Edit the contract and rerun the last command to refresh the client. To compile it, include the package in a Go module and add the runtime with `go get github.com/oapi-codegen/runtime@v1.10.0`. See the [working server and client example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/openapi-go/).
 
-Go generators check that Nx can see every configuration file they plan to write. If Nx ignores a file, update the relevant ignore rule or choose another project directory. Ephemeral output can still be ignored.
+If you installed the packages manually, run `pnpm nx g @hao-nx-toolkit/openapi:init` followed by `pnpm nx g @hao-nx-toolkit/openapi-go:init`. Run `pnpm nx g @hao-nx-toolkit/openapi-go:doctor` to check your tools. If Nx ignores a configuration file, update the ignore rule or choose another directory. Ephemeral output can still be ignored.
 
-With an existing Core contract named `shipping-api` and Nx projects `shipping-service` and `storefront`, run the generators and then invoke the services' targets.
+## Connect generation to existing services
+
+If your workspace has a `shipping-service` and a `storefront` project with build and test targets, connect the client above and create a server for the service.
 
 ```sh
+pnpm nx g @hao-nx-toolkit/openapi-go:connect --consumer=storefront --generated=shipping-api-client-go
 pnpm nx g @hao-nx-toolkit/openapi-go:server --contract=shipping-api \
   --package=shippingserver --consumer=shipping-service
-pnpm nx g @hao-nx-toolkit/openapi-go:client --contract=shipping-api \
-  --package=shippingclient --consumer=storefront
-pnpm nx g @hao-nx-toolkit/openapi-go:models --contract=shipping-api --package=shippingmodels
-pnpm nx run-many -t codegen
 pnpm nx build shipping-service
 pnpm nx test storefront
 ```
 
+To generate just the model types in a separate project, run `pnpm nx g @hao-nx-toolkit/openapi-go:models --contract=shipping-api --package=shippingmodels` followed by `pnpm nx run shipping-api-models-go:codegen`.
+
 | Option            | Behavior                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `contract`        | Required Core project name.                                                                                                         |
+| `contract`        | Required OpenAPI contract project name.                                                                                             |
 | `name`            | Generated Nx project name, default `<contract>-<role>-go`.                                                                          |
 | `directory`       | Workspace-relative project root, default `libs/generated/go/<name>`.                                                                |
 | `package`         | Go package name, default derived from the project name.                                                                             |
@@ -52,7 +59,7 @@ After changing `codegenTargetName` or the native output filename, rerun `connect
 
 ## Generate an Echo v5 server
 
-With oapi-codegen v2.9.0 on PATH and an existing OpenAPI 3.0.x contract named `shipping-api`, run the following commands from the workspace root. Use a contract with an operation that references a schema to generate both the handlers and a model. The generator enables models and the strict wrapper by default. Pass `--strict=false` to generate the Echo handlers without the wrapper.
+Use this instead of the default Chi server command above. If you already created `shipping-api-server-go`, choose a different `--name` and adjust the target and paths below. Use a contract with an operation that references a schema to generate both the handlers and a model. The generator enables models and the strict wrapper by default. Pass `--strict=false` to generate the Echo handlers without the wrapper.
 
 ```sh
 pnpm nx g @hao-nx-toolkit/openapi-go:server --contract=shipping-api --framework=echo5
@@ -103,7 +110,7 @@ output-options:
 
 Keep template files visible to Nx. A change selects the generators that declare the shared project as a dependency and invalidates their codegen cache entries.
 
-Set `codegenTargetName` and `checkGeneratedTargetName` in the adapter's `nx.json` plugin options to customize the target names. They default to `codegen` and `check-generated`. The adapter follows Core's configured bundle target and bundle directory.
+Set `codegenTargetName` and `checkGeneratedTargetName` in the adapter's `nx.json` plugin options to customize the target names. They default to `codegen` and `check-generated`. The adapter follows the OpenAPI plugin's configured bundle target and bundle directory.
 
 ```json
 {

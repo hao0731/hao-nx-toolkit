@@ -6,19 +6,19 @@ For Handler, choose a framework-free skeleton, Gin, or Echo v5. The target direc
 
 ## Compatibility
 
-This version accepts **Nx `^23.2.0 || ^24.0.0`** (stable versions `>=23.2.0 <25.0.0`; prereleases excluded). Installed-package E2E tests verify **23.2.0, 23.2.1, 23.3.0, and 24.0.0**. Other versions in the range have not yet been verified. See the [toolkit version compatibility table](https://github.com/hao0731/hao-nx-toolkit#nx-version-compatibility) when choosing a version for your workspace.
+Use stable Nx `^23.2.0 || ^24.0.0`. See the [compatibility table](https://github.com/hao0731/hao-nx-toolkit#nx-version-compatibility) for supported releases.
 
 You do not need Go installed to run the generator. Install Go and the selected framework when you are ready to compile your application.
 
 ## Install
 
-Run this command in your existing Nx workspace:
+From the root of a pnpm workspace, run the following. If your Nx workspace has no `pnpm-workspace.yaml`, use `-D` in place of `-Dw`.
 
 ```bash
-pnpm add -D @hao-nx-toolkit/golang
+pnpm add -Dw @hao-nx-toolkit/golang
 ```
 
-When installing at the root of a pnpm workspace, use `pnpm add -Dw @hao-nx-toolkit/golang`. No initialization generator or Nx plugin configuration is required.
+With npm, use `npm install -D @hao-nx-toolkit/golang` and replace `pnpm nx` with `npx nx` below. You can generate files immediately.
 
 ## Generate a model
 
@@ -256,7 +256,7 @@ func (handler *UserHandler) Register(router *echo.Echo) {
 
 Pass the Echo v5 application instance to `Register`. This template does not accept `*echo.Group` or support Echo v4.
 
-For Gin and Echo, the struct, option type, and constructor have the same form as the default template. Ensure your Go module already has the selected framework, or install it from the module directory with `go get github.com/gin-gonic/gin` or `go get github.com/labstack/echo/v5`. The generator prints dependency guidance but never runs these commands or selects dependency versions.
+For Gin and Echo, the struct, option type, and constructor have the same form as the default template. Ensure your Go module already has the selected framework, or install it from the module directory with `go get github.com/gin-gonic/gin` or `go get github.com/labstack/echo/v5`. The examples were tested with Go 1.26.2, Gin v1.12.0 and Echo v5.0.0. The generator prints dependency guidance but never runs these commands or selects dependency versions.
 
 ## Naming and validation
 
@@ -277,20 +277,7 @@ An existing target file always causes an error, even if its content matches the 
 ## Scope and limitations
 
 - Generates only the requested Go skeleton file; does not modify `go.mod`, `go.sum`, Nx projects, or dependency declarations.
-- Does not run `go`, `gofmt`, or dependency installation. Templates are checked for `gofmt` formatting during plugin testing.
+- Does not run `go`, `gofmt`, or dependency installation. Run `gofmt` after editing the generated files.
 - Leaves route registration and config loading/validation for you to implement, with TODO comments in the relevant templates.
 - Does not create custom options, routers, endpoints, or application tests.
 - Checks the destination file and package clauses, but does not detect conflicting Go type declarations in other files.
-
-## Development verification
-
-From this repository's root, run:
-
-```bash
-pnpm nx run-many -p golang -t lint test build typecheck
-TOOLKIT_E2E_NX_VERSION=24.0.0 pnpm nx e2e golang-e2e
-```
-
-The E2E suite packs the plugin, installs it into a temporary consumer with strict peer checks, and runs the real CLI. `TOOLKIT_E2E_NX_VERSION` defaults to `24.0.0` and accepts an exact stable Nx version in `^23.2.0 || ^24.0.0`. CI runs `23.2.0`, `23.2.1`, `23.3.0`, and `24.0.0`; each run asserts that the consumer root, installed plugin, its devkit dependency, and CLI actually use the selected Nx version rather than a nested baseline installation. It checks the documented generation workflows, naming, package validation, refusal to overwrite, dry-run behavior, and preservation of dependency/configuration files.
-
-Go validation uses **Go 1.26.2**, **Gin v1.12.0**, and **Echo v5.0.0** (both pinned framework versions require Go 1.25 or later). It compiles the three Handler framework variants and the Model, Service, Repository, and Config templates, runs constructor option and registration tests, and checks generated files with `gofmt`. Config generation checks cover the emitted option loop and path assignment; external Go consumer tests use only public `Load` and `WithPath` APIs to check successful calls with zero or repeated options and nonexistent file paths. The loading state remains private, and actual loading remains a TODO. Negative controls temporarily duplicate Service and Repository constructor option calls in fixture artifacts to prove the Go behavior checks detect regressions; original artifacts are restored before the final compilation. The suite uses temporary pnpm and Go caches and cleans them up. Install the Go toolchain and allow network access to the npm registry and Go module proxy before running E2E tests; missing prerequisites cause failures rather than skipped checks. The CI compatibility matrix installs this Go version on pull requests and main-branch pushes.

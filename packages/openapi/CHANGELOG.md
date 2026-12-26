@@ -1,6 +1,6 @@
 # OpenAPI changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-23)
 
 - Report recoverable contract diagnostics and run a workspace-wide graph check.
 - Protect bundle inputs and outputs before Nx restores cached files.

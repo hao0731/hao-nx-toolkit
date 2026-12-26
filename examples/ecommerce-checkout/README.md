@@ -12,7 +12,7 @@ in its temporary workspace. The first run downloads npm, Go and Maven dependenci
 then run this command in the same shell.
 
 ```bash
-bash examples/ecommerce-checkout/run.sh "$artifacts/asyncapi.tgz" "$artifacts/protobuf.tgz"
+bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
 ```
 
 The script creates and cleans an isolated Nx 24.0.0 workspace. Set `TOOLKIT_E2E_NX_VERSION` to try a different supported Nx version. Set `TOOLKIT_CHECKOUT_KEEP_WORKSPACE=1` to retain it for inspection. In that workspace, rerun `npm exec -- nx run checkout-e2e:e2e` with the printed workspace's `tool-bin` directory on `PATH`. Remove the temporary workspace when finished.
@@ -25,4 +25,4 @@ The script creates and cleans an isolated Nx 24.0.0 workspace. Set `TOOLKIT_E2E_
 | EC02 | ORD-1002, 6 units       | FAILED_PRECONDITION | 5 → 5 | 0 / 0 / 0 / 0                              |
 | EC03 | ORD-1003, 0 or −1 units | INVALID_ARGUMENT    | 5 → 5 | 0 / 0 / 0 / 0                              |
 
-An additional successful call uses ORD-2001 and RES-2099 to confirm that the returned reservation ID travels through the generated Publisher to the shipment record. `inventory evidence` lines report separate Go and Java RPC calls, each against freshly initialized stock. `checkout evidence` lines report the end-to-end run. Failures still execute the Java reader with an empty file. This fixture demonstrates one publication per successful test call with local, in-memory inventory state and file-based delivery.
+An additional successful call uses ORD-2001 and RES-2099 to confirm that the returned reservation ID travels through the generated Publisher to the shipment record. `inventory evidence` lines report separate Go and Java RPC calls, each against freshly initialized stock. `checkout evidence` lines report the end-to-end run. Failures still execute the Java reader with an empty file. This example demonstrates one publication per successful test call with local, in-memory inventory state and file-based delivery.

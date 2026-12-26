@@ -1,4 +1,4 @@
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-23)
 
 ### Features
 
@@ -37,7 +37,7 @@ See the [upgrade and validation notes](./docs/releases/0.5.0.md).
 
 ## 0.3.0 (2026-10-23)
 
-Published to npm; both packages have `latest` set to `0.3.0`. See the [release notes](./docs/releases/0.3.0.md) for validation and dependency-audit limitations.
+See the [release notes](./docs/releases/0.3.0.md) for validation and dependency-audit limitations.
 
 ### 🚀 Features
 
@@ -49,7 +49,7 @@ Published to npm; both packages have `latest` set to `0.3.0`. See the [release n
 
 ## 0.2.0 (2026-10-18)
 
-Published to npm on 2026-10-18 (Asia/Taipei). Both packages have `latest` set to `0.2.0`; registry tarballs match the audited artifacts and the registry consumer smoke test passed. See the [release notes](./docs/releases/0.2.0.md) for the dependency-audit limitation.
+Published to npm on 2026-10-18 (Asia/Taipei). The registry tarballs match the audited artifacts and the registry consumer smoke test passed. See the [release notes](./docs/releases/0.2.0.md) for the dependency-audit limitation.
 
 ### 🚀 Features
 
@@ -67,7 +67,7 @@ Both packages share version `0.2.0`; Golang generator behavior is unchanged. See
 
 ## 0.1.0 (2026-10-17)
 
-Published to npm on 2026-10-17 (Asia/Taipei): [@hao-nx-toolkit/golang@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.1.0) and [@hao-nx-toolkit/project-boundary@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.1.0). Both packages have `latest` set to `0.1.0`.
+Published to npm on 2026-10-17 (Asia/Taipei): [@hao-nx-toolkit/golang@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/golang/v/0.1.0) and [@hao-nx-toolkit/project-boundary@0.1.0](https://www.npmjs.com/package/@hao-nx-toolkit/project-boundary/v/0.1.0).
 
 ### 🚀 Features
 

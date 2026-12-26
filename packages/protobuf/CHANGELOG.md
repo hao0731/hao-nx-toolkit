@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-23)
 
 - Generate through Docker Buildx with a local export, optional tool files and no host bind mounts.
 - Report malformed output declarations on their owners and retain known dependencies when generation is blocked.
