@@ -25,6 +25,22 @@
       "pattern": "\\S",
       "description": "Workspace-relative entry in the historical Git snapshot."
     },
+    "severityLevels": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Path to an oasdiff severity levels file. Relative to the contract root in project metadata and to the workspace root elsewhere."
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": ["enforce", "warn"],
+          "description": "Whether findings at the failing severity block the task. Defaults to enforce."
+        }
+      }
+    },
     "failOn": {
       "enum": ["error", "warning"],
       "description": "Minimum failing severity. Defaults to error."
@@ -41,7 +57,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S",
-      "description": "Workspace-relative path to the report. {projectName} expands to a unique project component. A multi-project invocation appends this component when the path has no placeholder."
+      "description": "Workspace-relative path to the report. {protocol} expands to openapi, and {projectName} expands to a portable project component. A multi-project OpenAPI invocation adds a project suffix when the path has no {projectName}."
     },
     "oasdiffBinary": {
       "type": "string",

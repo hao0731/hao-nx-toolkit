@@ -35,11 +35,28 @@ const manager = process.env.TOOLKIT_E2E_NPM === 'true' ? 'npm' : 'pnpm';
 const contract = 'contracts/shipping API';
 const entry = `${contract}/openapi.json`;
 const schema = `${contract}/quote-request.json`;
+const internalContract = 'contracts/internal-shipping';
+const internalSchema = `${internalContract}/quote-request.json`;
 const reports = 'reports/comparison.json';
 const bundle = 'dist/contracts/shipping-api/openapi.yaml';
 
 interface Comparison {
+  protocol: 'openapi';
+  project: string;
   result: 'pass' | 'breaking' | 'error' | 'skipped-new';
+  status: Comparison['result'];
+  engine: { name: string; version: string | null };
+  policy: { mode: 'enforce' | 'warn' };
+  decision: 'pass' | 'warn' | 'fail';
+  success: boolean;
+  findings: {
+    ruleId?: string;
+    classification: string;
+    severity?: string;
+    action: string;
+    location: string;
+    message: string;
+  }[];
   baseline: { sha?: string; entry?: string; file?: string };
   summary: string;
   changes: { rule: string; operation: string; path: string; summary: string }[];
@@ -97,8 +114,8 @@ const spec = {
   },
 };
 
-function request(property?: 'optional' | 'required') {
-  json(workspace, schema, {
+function request(property?: 'optional' | 'required', file = schema) {
+  json(workspace, file, {
     type: 'object',
     required:
       property === 'required'
@@ -302,6 +319,31 @@ beforeAll(async () => {
     '--layout=single',
     '--no-interactive',
   );
+  await nxSuccess(
+    'generate',
+    `${core}:contract`,
+    '--name=internal-shipping',
+    `--directory=${internalContract}`,
+    '--format=json',
+    '--layout=single',
+    '--no-interactive',
+  );
+  const internalProjectFile = `${internalContract}/project.json`;
+  const internalProject = read<
+    Record<string, unknown> & { metadata: { openapi: Record<string, unknown> } }
+  >(workspace, internalProjectFile);
+  json(workspace, internalProjectFile, {
+    ...internalProject,
+    metadata: {
+      ...internalProject.metadata,
+      openapi: {
+        ...internalProject.metadata.openapi,
+        breaking: { policy: { mode: 'warn' } },
+      },
+    },
+  });
+  json(workspace, `${internalContract}/openapi.json`, spec);
+  request(undefined, internalSchema);
   json(workspace, entry, spec);
   originalEntry = readFileSync(join(workspace, entry));
   brokenSnapshot = await commit('Record a revision missing its request schema');
@@ -335,14 +377,17 @@ it(
       'pass',
     );
     expect(archive.baseline.file).toBe('reports/archive.yaml');
-    expect(
-      (
-        await compare(
-          [`--against=${empty}`, '--onMissingBaseline=skip-new'],
-          'skipped-new',
-        )
-      ).baseline.sha,
-    ).toBe(empty);
+    const skipped = await compare(
+      [`--against=${empty}`, '--onMissingBaseline=skip-new'],
+      'skipped-new',
+    );
+    expect(skipped).toMatchObject({
+      baseline: { sha: empty },
+      status: 'skipped-new',
+      decision: 'pass',
+      success: true,
+      findings: [],
+    });
   },
   timeout,
 );
@@ -381,6 +426,170 @@ it(
 );
 
 it(
+  'reports equivalent breaks independently for affected strict and internal contracts',
+  async () => {
+    const previous = readFileSync(join(workspace, schema));
+    request('required');
+    request('required', internalSchema);
+    const finding = {
+      ruleId: 'new-required-request-property',
+      classification: 'breaking',
+      severity: 'error',
+      location: 'POST /shipping/quotes',
+      message: expect.stringContaining('deliveryMethod'),
+      section: 'paths',
+      fingerprint: expect.any(String),
+    };
+    try {
+      const result = await run(workspace, runtime, process.execPath, [
+        nx,
+        'affected',
+        '-t',
+        'breaking',
+        `--base=${sha}`,
+        `--against=${sha}`,
+        '--output-style=static',
+        '--format=json',
+        '--reportFile=dist/reports/{protocol}/{projectName}.json',
+      ]);
+      expect(result.code, result.message).toBe(1);
+      const shippingReport = 'dist/reports/openapi/shipping-api.json';
+      const internalReport = 'dist/reports/openapi/internal-shipping.json';
+      expect(existsSync(join(workspace, shippingReport)), result.message).toBe(
+        true,
+      );
+      expect(existsSync(join(workspace, internalReport)), result.message).toBe(
+        true,
+      );
+      const common = {
+        protocol: 'openapi',
+        baseline: { sha },
+        engine: { name: 'oasdiff', version: '1.46.0' },
+        status: 'breaking',
+      };
+      expect(read<Comparison>(workspace, shippingReport)).toMatchObject({
+        ...common,
+        project: 'shipping-api',
+        policy: { mode: 'enforce' },
+        decision: 'fail',
+        success: false,
+        findings: [expect.objectContaining({ ...finding, action: 'fail' })],
+      });
+      expect(read<Comparison>(workspace, internalReport)).toMatchObject({
+        ...common,
+        project: 'internal-shipping',
+        policy: { mode: 'warn' },
+        decision: 'warn',
+        success: true,
+        findings: [expect.objectContaining({ ...finding, action: 'warn' })],
+      });
+
+      const text = await nxSuccess(
+        'run',
+        'internal-shipping:breaking',
+        `--against=${sha}`,
+        '--output-style=static',
+      );
+      expect(text).toMatch(/breaking \(warn\)/);
+      expect(text).toMatch(/\[error\] \(warn\) POST \/shipping\/quotes/);
+      const override = await compare(
+        [`--against=${sha}`, '--policy.mode=enforce'],
+        'breaking',
+        workspace,
+        nx,
+        'internal-shipping',
+      );
+      expect(override).toMatchObject({
+        policy: { mode: 'enforce' },
+        decision: 'fail',
+        success: false,
+      });
+    } finally {
+      write(workspace, schema, previous);
+      request(undefined, internalSchema);
+    }
+  },
+  timeout,
+);
+
+it(
+  'uses native project severity levels and keeps invalid overrides blocking in warn mode',
+  async () => {
+    const projectFile = `${contract}/project.json`;
+    const originalConfig = readFileSync(join(workspace, projectFile));
+    const originalRequest = readFileSync(join(workspace, schema));
+    const project = read<
+      Record<string, unknown> & {
+        metadata: { openapi: Record<string, unknown> };
+      }
+    >(workspace, projectFile);
+    const levels = `${contract}/severity-levels.txt`;
+    const ruleId = 'new-required-request-property';
+    json(workspace, projectFile, {
+      ...project,
+      metadata: {
+        ...project.metadata,
+        openapi: {
+          ...project.metadata.openapi,
+          breaking: { severityLevels: 'severity-levels.txt' },
+        },
+      },
+    });
+    request('required');
+    try {
+      write(workspace, levels, `${ruleId} warn\n`);
+      const advisory = await compare(
+        [`--against=${sha}`, '--failOn=error'],
+        'pass',
+      );
+      expect(advisory).toMatchObject({
+        decision: 'warn',
+        success: true,
+        findings: [
+          expect.objectContaining({
+            severity: 'warning',
+            level: 2,
+            ruleId,
+            action: 'warn',
+          }),
+        ],
+      });
+      const blocking = await compare(
+        [`--against=${sha}`, '--failOn=warning'],
+        'breaking',
+      );
+      expect(blocking).toMatchObject({
+        decision: 'fail',
+        success: false,
+        findings: [
+          expect.objectContaining({
+            severity: 'warning',
+            level: 2,
+            ruleId,
+            action: 'fail',
+          }),
+        ],
+      });
+      write(workspace, levels, `${ruleId} invalid\n`);
+      const invalid = await compare(
+        [`--against=${sha}`, '--policy.mode=warn'],
+        'error',
+      );
+      expect(invalid).toMatchObject({
+        decision: 'fail',
+        success: false,
+        summary: expect.stringMatching(/severity.levels.*invalid level/s),
+      });
+    } finally {
+      write(workspace, projectFile, originalConfig);
+      write(workspace, schema, originalRequest);
+      rmSync(join(workspace, levels), { force: true });
+    }
+  },
+  timeout,
+);
+
+it(
   'rejects an unknown SHA, a corrupt artifact and a missing historical reference',
   async () => {
     for (const [source, diagnostic] of [
@@ -400,7 +609,7 @@ it(
         'this is not an OpenAPI document\n',
       );
       const { summary } = await compare(
-        [source, '--onMissingBaseline=skip-new'],
+        [source, '--onMissingBaseline=skip-new', '--policy.mode=warn'],
         'error',
       );
       expect(summary).toMatch(diagnostic);
@@ -1073,6 +1282,12 @@ it(
     expect(
       JSON.parse(await nxSuccess('show', 'projects', '--json')),
     ).not.toContain('shipping-api');
+    json(workspace, 'nx.json', {
+      ...nxJson,
+      plugins: [
+        { plugin: core, options: { breaking: { policy: { mode: 'warn' } } } },
+      ],
+    });
     const deletion = await run(workspace, runtime, process.execPath, [
       nx,
       'run',
