@@ -29,7 +29,7 @@ pnpm nx g @hao-nx-toolkit/openapi:adopt --name=shipping-api \
   --directory=services/shipping/api --entry=swagger.yaml --redoclyConfig=redocly.yaml
 ```
 
-Core generators check that Nx can see the project configuration and inputs they plan to write. If Nx ignores a file, update the relevant `.nxignore` or `.gitignore` rule to include it, or generate into a different directory.
+The generators check that Nx can see the project configuration and inputs they plan to write. If Nx ignores a file, update the relevant `.nxignore` or `.gitignore` rule to include it, or generate into a different directory.
 
 ## Nx project tags
 
@@ -39,7 +39,7 @@ Adopting an existing project preserves its tags.
 
 ## Project and workspace settings
 
-Core infers targets for projects with `metadata.openapi` in Nx project configuration. Set `entry` and optionally `redoclyConfig` (default `redocly.yaml`) as paths relative to the project. Add each project that owns a referenced schema to the contract's `implicitDependencies`. Keep referenced files and rule inputs visible to Nx. Remote references, missing files, and cross-project references without a declared dependency fail validation. Add positive `additionalInputs` filesets for custom JavaScript rule data when Nx cannot infer the input. For example, use `["{projectRoot}/rules/data/**/*.txt"]`. Disable caching for a customized lint or bundle target when its dynamic inputs cannot be enumerated.
+The plugin infers targets for projects with `metadata.openapi` in Nx project configuration. Set `entry` and optionally `redoclyConfig` (default `redocly.yaml`) as paths relative to the project. Add each project that owns a referenced schema to the contract's `implicitDependencies`. Keep referenced files and rule inputs visible to Nx. Remote references, missing files, and cross-project references without a declared dependency fail validation. Add positive `additionalInputs` filesets for custom JavaScript rule data when Nx cannot infer the input. For example, use `["{projectRoot}/rules/data/**/*.txt"]`. Disable caching for a customized lint or bundle target when its dynamic inputs cannot be enumerated.
 
 ```json
 {
@@ -54,7 +54,7 @@ Core infers targets for projects with `metadata.openapi` in Nx project configura
 }
 ```
 
-Register the plugin as an object in `nx.json` to customize target names, output location, breaking defaults, or discovery. The default names are `lint`, `bundle`, and `breaking`, with output under `dist/contracts/<name>/openapi.yaml`. Scoped and other nonportable names receive a unique filesystem-safe directory. Choose a workspace-relative bundle path that does not start with `!` or contain parentheses. Nx 23.2 cannot safely cache those paths. Set `include` to workspace-relative globs to opt in to conventional `openapi.yaml`, `openapi.yml`, and `openapi.json` discovery. Omit `include` or use an empty array to discover only explicitly registered contracts.
+Register the plugin as an object in `nx.json` to customize target names, output location, breaking defaults, or discovery. The default names are `lint`, `bundle`, and `breaking`, with output under `dist/contracts/<name>/openapi.yaml`. Scoped and other nonportable names receive a unique filesystem-safe directory. Choose a workspace-relative bundle path that does not start with `!` or contain parentheses. Nx 23.2 cannot safely cache those paths. Set the plugin’s `options.include` to workspace-relative globs to opt in to conventional `openapi.yaml`, `openapi.yml`, and `openapi.json` discovery. Omit `include` or use an empty array to discover only explicitly registered contracts.
 
 ```json
 {
@@ -73,18 +73,31 @@ Register the plugin as an object in `nx.json` to customize target names, output 
 }
 ```
 
+With the custom names above, run `pnpm nx run shipping-api:compare-spec`. The remaining examples use the default names and output directory.
+
 The bundle target depends on lint. It retains internal references by default and supports `--dereferenced`. Lint's `--format` defaults to `codeframe` and accepts `stylish`, `codeframe`, `json`, `checkstyle`, `codeclimate`, `summary`, `markdown`, `github-actions`, and `junit`.
 
 The workspace validates prerequisites after Nx merges target settings. Retain the same-project lint dependency on bundle and the bundle dependency on breaking if you extend `dependsOn`. Choose a bundle output outside contract entry points, referenced files, Redocly configuration, and declared extra inputs.
 
 ## Compare with a baseline
 
-For comparisons, install oasdiff 1.46.0 on `PATH` or pass `--oasdiffBinary=./tools/oasdiff`. Run `pnpm nx g @hao-nx-toolkit/openapi:doctor` to check your tools. Choose the Git command if the contract exists on `origin/main`, or the file command if you have saved a previous bundle. The [standalone example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/openapi-only/) shows how to create a baseline.
+For comparisons, install oasdiff 1.46.0 on `PATH` or pass `--oasdiffBinary=./tools/oasdiff`. Run `pnpm nx g @hao-nx-toolkit/openapi:doctor` to check your tools. If the contract exists on `origin/main`, run `pnpm nx run shipping-api:breaking --against=origin/main`. For a new project, save a copy of the quickstart bundle **before** editing your contract.
 
 ```sh
-pnpm nx run shipping-api:breaking --against=origin/main
+mkdir -p artifacts
+cp dist/contracts/shipping-api/openapi.yaml artifacts/shipping-api-v1.yaml
+```
+
+After editing the sources, compare against that saved copy. The task rebuilds the current bundle.
+
+```sh
 pnpm nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml \
   --format=json --reportFile=dist/reports/shipping-api.json
+```
+
+In CI, set `NX_BASE` to a fetched Git commit containing the contracts and run the affected checks.
+
+```sh
 pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
   --reportFile='dist/reports/{protocol}/{projectName}.json'
 ```
@@ -113,15 +126,14 @@ An internal contract can opt into warning mode in its project configuration.
     "openapi": {
       "entry": "openapi.yaml",
       "breaking": {
-        "policy": { "mode": "warn" },
-        "severityLevels": "oasdiff-levels.txt"
+        "policy": { "mode": "warn" }
       }
     }
   }
 }
 ```
 
-Use the [oasdiff severity file format](https://github.com/oasdiff/oasdiff/blob/main/docs/SEVERITY-LEVELS.md), for example `new-required-request-property warn`. The selected file is passed to `oasdiff --severity-levels`. With `failOn=error`, oasdiff warnings stay visible and remain advisory. With `failOn=warning`, they reach the threshold and fail in `enforce` mode. Configuration, missing baseline, comparison, and report write failures block the task in either mode.
+To adjust one rule while keeping enforcement for other errors, leave `policy.mode` at `enforce`. Create `oasdiff-levels.txt` beside the project's `openapi.yaml` with the line `new-required-request-property warn`. Set `"severityLevels": "oasdiff-levels.txt"` inside `metadata.openapi.breaking`. The plugin passes this [severity file](https://github.com/oasdiff/oasdiff/blob/main/docs/SEVERITY-LEVELS.md) to oasdiff. With `failOn=error`, oasdiff warnings stay visible and remain advisory. With `failOn=warning`, they reach the threshold and fail in `enforce` mode. Configuration, missing baseline, comparison, and report write failures block the task in either mode.
 
 JSON reports include `protocol`, `project`, the baseline and revision identities, the detected oasdiff version, the effective `policy`, and `findings` with severity, location, rule ID, message, and action. `status` records detection, `decision` records the policy outcome, and `success` matches the task result. A warned breaking change has `status: "breaking"`, `decision: "warn"`, and `success: true`. Existing consumers can continue reading `result`, `changes`, and `failOn`. Source positions refer to the analyzed bundles identified in the report. A report generated without running oasdiff, such as a verified `skipped-new`, records a null version.
 
@@ -138,4 +150,6 @@ pnpm nx run openapi-governance:check-deletions --against=origin/main
 
 Run the governance task independently of affected selection so it can detect projects absent from the current graph. An unexplained deletion fails governance in either content policy mode. It uses workspace `breaking.against` and `breaking.renames` by default and accepts overrides for both. See the [GitLab merge request example](https://github.com/hao0731/hao-nx-toolkit/tree/main/examples/gitlab/).
 
-Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project shipping-api --json` to inspect inferred targets and `pnpm nx run shipping-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation. The public `@hao-nx-toolkit/openapi/devkit` entry exposes the typed contract descriptor and bundle task helpers for other Nx plugins. An adapter that works with the entry can use `readOpenApiContractSources` to revalidate current document paths and ownership and enumerate files and references after Core has checked Nx file visibility.
+Run `doctor` to inspect available tools, target names, and baseline configuration. Use `pnpm nx show project shipping-api --json` to inspect inferred targets and `pnpm nx run shipping-api:bundle --graph` to inspect task order. Lint and bundle are cacheable. If results look stale, validate declared project dependencies and additional inputs, then use `--skip-nx-cache` to compare a fresh build. Breaking and deletion checks run on every invocation.
+
+If you build an Nx plugin that consumes OpenAPI contracts, import the contract descriptor and bundle helpers from `@hao-nx-toolkit/openapi/devkit`. Use `readOpenApiContractSources` to check ownership and list the entry document and its references.

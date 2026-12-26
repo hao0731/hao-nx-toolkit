@@ -33,6 +33,27 @@ Prefer a disposable workspace? The [runnable examples](./examples/README.md) use
 - [Diagnose contract errors](./docs/contract-diagnostics.md) while keeping unrelated Nx tasks available.
 - [Run checks in GitLab CI](./examples/gitlab/README.md), including checks for deleted contracts that affected tasks can miss.
 
+### Decide which contract changes block CI
+
+With the default target names, run `pnpm nx run shipping-api:breaking --against=origin/main` once the contract exists on that branch. To check a change to an internal API whose consumers deploy with it, try `--policy.mode=warn`. This keeps breaking findings in the report and lets the task succeed with a warning. The default is `enforce`.
+
+To keep the exception on one contract, set `"policy": { "mode": "warn" }` inside its `metadata.<protocol>.breaking` in `project.json`. CLI settings take precedence over project settings, then the plugin's `options.breaking` defaults in `nx.json`. Choose the native rules separately.
+
+| Contract                                                                       | How to change what gets reported                                                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| [OpenAPI](./packages/openapi/README.md#compare-with-a-baseline)                | Set rule severities in an oasdiff file and use `failOn` to select the threshold.                                         |
+| [AsyncAPI](./packages/asyncapi/README.md#native-asyncapi-classifications)      | Override classifications in an AsyncAPI Diff file. Use `policy.unclassified` to handle changes the tool cannot classify. |
+| [Protobuf](./packages/protobuf/README.md#compatibility-and-contract-inventory) | Select Buf rule categories and exclusions in the contract's `buf.yaml`.                                                  |
+
+In CI, set `NX_BASE` to the comparison commit and fetch its history. Run each plugin's `check-deletions` task separately to catch contracts missing from the current graph. Then run the affected checks.
+
+```sh
+pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
+  '--reportFile=dist/reports/{protocol}/{projectName}.json'
+```
+
+Read `status` for what changed, `decision` for the policy outcome and `success` for the task result. Warning mode still fails on invalid inputs, tool errors, missing required baselines or failed report writes. Unexplained deletions still fail the inventory check.
+
 ## Nx version compatibility
 
 Toolkit **[0.5.0](./docs/releases/0.5.0.md)** was published to npm on **2026-12-23** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.

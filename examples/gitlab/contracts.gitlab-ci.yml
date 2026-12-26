@@ -13,12 +13,12 @@ contracts-merge-request:
       test "$(git rev-parse HEAD)" = "$NX_HEAD"
       pnpm install --frozen-lockfile
       pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" \
-        --format=json --reportFile=dist/contract-reports/asyncapi/deletions.json --output-style=static
+        --format=json '--reportFile=dist/contract-reports/governance/{protocol}/{projectName}.json' --output-style=static
       pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE" \
-        --format=json --reportFile=dist/contract-reports/protobuf/deletions.json --output-style=static
+        --format=json '--reportFile=dist/contract-reports/governance/{protocol}/{projectName}.json' --output-style=static
       pnpm nx affected -t lint format-check --output-style=static
       pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
-        '--reportFile=dist/contract-reports/{projectName}.json' --output-style=static
+        '--reportFile=dist/contract-reports/{protocol}/{projectName}.json' --output-style=static
       pnpm nx affected -t check-generated --output-style=static
       pnpm nx affected -t build test --output-style=static
   artifacts:

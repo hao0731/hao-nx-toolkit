@@ -151,7 +151,7 @@
         },
         "reportFile": {
           "type": "string",
-          "description": "Workspace-relative JSON report path. Supports {protocol} and {projectName}."
+          "description": "Workspace-relative report path. Set format to json for JSON output. Supports {protocol} and {projectName}."
         }
       },
       "additionalProperties": false
