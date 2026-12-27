@@ -513,6 +513,109 @@ it(
 );
 
 it(
+  'uses the pinned Git policies for affected OpenAPI comparisons and reports their origins',
+  async () => {
+    const projects = [
+      {
+        name: 'shipping-api',
+        root: contract,
+        schema,
+        current: 'warn',
+        baseline: 'enforce',
+        origin: 'default',
+        decision: 'fail',
+        success: false,
+      },
+      {
+        name: 'internal-shipping',
+        root: internalContract,
+        schema: internalSchema,
+        current: 'enforce',
+        baseline: 'warn',
+        origin: 'project',
+        decision: 'warn',
+        success: true,
+      },
+    ] as const;
+    const files = projects.flatMap(({ root, schema }) => [
+      `${root}/project.json`,
+      schema,
+    ]);
+    const previous = files.map((file) => readFileSync(join(workspace, file)));
+    try {
+      for (const project of projects) {
+        const file = `${project.root}/project.json`;
+        const config = read<
+          Record<string, unknown> & {
+            metadata: { openapi: Record<string, unknown> };
+          }
+        >(workspace, file);
+        config.metadata.openapi.breaking = {
+          policy: { source: 'current', mode: project.current },
+        };
+        json(workspace, file, config);
+        request('required', project.schema);
+      }
+      const comparison = await run(workspace, runtime, process.execPath, [
+        nx,
+        'affected',
+        '-t',
+        'breaking',
+        '--base=HEAD',
+        `--against=${sha}`,
+        '--policy.source=baseline',
+        '--output-style=static',
+        '--format=json',
+        '--reportFile=reports/baseline-{projectName}.json',
+      ]);
+      expect(comparison.code, comparison.message).toBe(1);
+      for (const project of projects) {
+        const file = `reports/baseline-${project.name}.json`;
+        expect(existsSync(join(workspace, file)), comparison.message).toBe(
+          true,
+        );
+        const report = read<Comparison>(workspace, file);
+        expect(report).toMatchObject({
+          baseline: { sha },
+          project: project.name,
+          policy: { source: 'baseline', mode: project.baseline },
+          policyOrigin: {
+            revision: sha,
+            project: project.name,
+            fields: { mode: project.origin },
+          },
+          status: 'breaking',
+          decision: project.decision,
+          success: project.success,
+          findings: [
+            expect.objectContaining({
+              ruleId: 'new-required-request-property',
+              action: project.decision,
+            }),
+          ],
+        });
+        expect(comparison.stdout).toContain(JSON.stringify(report, null, 2));
+      }
+      const text = await nxSuccess(
+        'run',
+        'internal-shipping:breaking',
+        `--against=${sha}`,
+        '--policy.source=baseline',
+        '--output-style=static',
+      );
+      expect(text).toContain('breaking (warn)');
+      expect(text).toContain('Policy: warn.');
+      expect(text).toContain(
+        `Policy source: baseline. Revision: ${sha}. Historical project: internal-shipping. Mode origin: project.`,
+      );
+    } finally {
+      files.forEach((file, index) => write(workspace, file, previous[index]));
+    }
+  },
+  timeout,
+);
+
+it(
   'uses native project severity levels and keeps invalid overrides blocking in warn mode',
   async () => {
     const projectFile = `${contract}/project.json`;

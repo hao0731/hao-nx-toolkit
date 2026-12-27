@@ -95,10 +95,10 @@ pnpm nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml 
   --format=json --reportFile=dist/reports/shipping-api.json
 ```
 
-In CI, set `NX_BASE` to a fetched Git commit containing the contracts and run the affected checks.
+In protected CI, set `NX_BASE` to a fetched Git commit containing the contracts and pin the policy selector and comparison commit in the job.
 
 ```sh
-pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
+pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --format=json \
   --reportFile='dist/reports/{protocol}/{projectName}.json'
 ```
 
@@ -107,6 +107,7 @@ pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
 | `against`           | Git commit, branch, or ref. Defaults to `origin/main` when no source is configured.                                                                   |
 | `baselineFile`      | Workspace-relative path to a trusted, self-contained bundle, mutually exclusive with `against` at the same setting level.                             |
 | `baselineEntry`     | Workspace-relative path in the selected historical commit. Useful for older history that predates Core adoption.                                      |
+| `policy.source`     | `current` (default) applies current settings. `baseline` applies the mode recorded in the selected Git snapshot.                                      |
 | `policy.mode`       | `enforce` (default) fails when the oasdiff threshold is reached. `warn` records the same finding and succeeds with a warning.                         |
 | `severityLevels`    | Optional oasdiff severity file. Project metadata paths are relative to the contract root. Workspace and CLI paths are relative to the workspace root. |
 | `failOn`            | `error` (default) sets the threshold at oasdiff errors. `warning` includes oasdiff warnings.                                                          |
@@ -116,7 +117,11 @@ pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
 | `oasdiffBinary`     | Optional executable override. Defaults to `oasdiff` on PATH.                                                                                          |
 | `renames`           | Optional one-to-one object mapping historical project names to current project names.                                                                 |
 
-Set workspace defaults under the OpenAPI plugin's `options.breaking` in `nx.json`. Project `metadata.openapi.breaking` overrides individual defaults, and CLI options such as `--policy.mode=warn` override the project. A source override replaces the previous baseline source. `against` selects the contract baseline. Nx's `--base` selects affected projects.
+Set workspace defaults under the OpenAPI plugin's `options.breaking` in `nx.json`. Project `metadata.openapi.breaking` overrides individual defaults, and CLI options override the project. `against` and `baselineFile` select the comparison input. Nx's `--base` selects affected projects independently.
+
+`policy.source=baseline` reads the mode from the tracked historical contract declaration in `project.json` or `package.json`, then the applicable OpenAPI plugin registration in historical `nx.json`, then the plugin default `enforce`. The comparison uses the same pinned Git snapshot for both the contract and policy, including after a directory move or verified project rename. An explicit `baselineEntry` must match the registered historical entry. Use `policy.source=current` for standalone `baselineFile` artifacts or explicit `--policy.mode` overrides. A verified new contract uses `enforce` and still needs `--onMissingBaseline=skip-new` to pass when there is no historical entry.
+
+Protect the CI definition and where it gets the selector and commit. Baseline policy fixes only `policy.mode`. Protect task selection, `failOn`, `severityLevels`, tool binaries, and rule changes separately.
 
 An internal contract can opt into warning mode in its project configuration.
 
@@ -135,7 +140,7 @@ An internal contract can opt into warning mode in its project configuration.
 
 To adjust one rule while keeping enforcement for other errors, leave `policy.mode` at `enforce`. Create `oasdiff-levels.txt` beside the project's `openapi.yaml` with the line `new-required-request-property warn`. Set `"severityLevels": "oasdiff-levels.txt"` inside `metadata.openapi.breaking`. The plugin passes this [severity file](https://github.com/oasdiff/oasdiff/blob/main/docs/SEVERITY-LEVELS.md) to oasdiff. With `failOn=error`, oasdiff warnings stay visible and remain advisory. With `failOn=warning`, they reach the threshold and fail in `enforce` mode. Configuration, missing baseline, comparison, and report write failures block the task in either mode.
 
-JSON reports include `protocol`, `project`, the baseline and revision identities, the detected oasdiff version, the effective `policy`, and `findings` with severity, location, rule ID, message, and action. `status` records detection, `decision` records the policy outcome, and `success` matches the task result. A warned breaking change has `status: "breaking"`, `decision: "warn"`, and `success: true`. Existing consumers can continue reading `result`, `changes`, and `failOn`. Source positions refer to the analyzed bundles identified in the report. A report generated without running oasdiff, such as a verified `skipped-new`, records a null version.
+JSON reports include `protocol`, `project`, the baseline and revision identities, the detected oasdiff version, the effective `policy` with its `source`, and `findings` with severity, location, rule ID, message, and action. `status` records detection, `decision` records the policy outcome, and `success` matches the task result. A warned breaking change has `status: "breaking"`, `decision: "warn"`, and `success: true`. Existing consumers can continue reading `result`, `changes`, and `failOn`. Baseline policy reports include `policyOrigin` with the Git revision, historical project name when present, and whether the mode came from the project, workspace, or default. A verified new project records `reason: "new-project"`. Text output shows the same policy provenance. Source positions refer to the analyzed bundles identified in the report. A report generated without running oasdiff, such as a verified `skipped-new`, records a null version.
 
 The `{protocol}` placeholder expands to `openapi`. The `{projectName}` placeholder uses the literal name for simple portable names such as `shipping-api` and a filesystem-safe component for other names. Consumers that previously read hashed OpenAPI report filenames should use the new paths or the report's `project` field. If multiple OpenAPI tasks specify a shared path without `{projectName}`, the plugin appends a project-specific suffix.
 

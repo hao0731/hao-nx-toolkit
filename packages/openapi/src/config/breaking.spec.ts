@@ -11,7 +11,7 @@ describe('OpenAPI breaking options', () => {
 
     expect(resolved).toEqual({
       baselineFile: 'artifacts/API v1.yaml',
-      policy: { mode: 'enforce' },
+      policy: { mode: 'enforce', source: 'current' },
       format: 'json',
       failOn: 'warning',
       reportFile: 'reports/result.json',

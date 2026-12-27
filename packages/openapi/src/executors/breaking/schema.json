@@ -35,6 +35,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "source": {
+          "enum": ["current", "baseline"],
+          "description": "Apply the current settings or read the mode from the selected Git baseline. Defaults to current."
+        },
         "mode": {
           "enum": ["enforce", "warn"],
           "description": "Whether findings at the failing severity block the task. Defaults to enforce."

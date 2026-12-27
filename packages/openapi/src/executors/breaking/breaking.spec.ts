@@ -260,6 +260,123 @@ describe('breaking executor', () => {
     });
   });
 
+  it('enforces the tracked baseline policy when the project now requests warnings', async () => {
+    git('init', '-q');
+    registerCore({ breaking: { policy: { mode: 'enforce' } } });
+    installFixtureRedocly();
+    declareContract(projectRoot, name);
+    write(projectRoot + '/openapi.json', oldDocument);
+    const sha = commit();
+    compare.mockReturnValue({
+      status: 'breaking',
+      stderr: '',
+      changes: [
+        {
+          id: 'new-required-request-property',
+          level: 3,
+          text: 'deliveryMethod became required',
+        },
+      ],
+    });
+
+    const result = await breaking(
+      {
+        against: sha,
+        policy: { source: 'baseline' },
+        format: 'json',
+        reportFile: 'report.json',
+      },
+      context({ policy: { source: 'current', mode: 'warn' } }),
+    );
+
+    expect(result).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      status: 'breaking',
+      decision: 'fail',
+      success: false,
+      baseline: { sha },
+      policy: { source: 'baseline', mode: 'enforce' },
+      policyOrigin: {
+        revision: sha,
+        project: name,
+        fields: { mode: 'workspace' },
+      },
+    });
+  });
+
+  it('starts enforcing after the release revision becomes the selected baseline', async () => {
+    git('init', '-q');
+    installFixtureRedocly();
+    declareContract(projectRoot, name);
+    write(projectRoot + '/openapi.json', oldDocument);
+    registerCore({ breaking: { policy: { mode: 'warn' } } });
+    const preRelease = commit();
+    registerCore({ breaking: { policy: { mode: 'enforce' } } });
+    const release = commit();
+    compare.mockReturnValue({
+      status: 'breaking',
+      stderr: '',
+      changes: [
+        {
+          id: 'new-required-request-property',
+          level: 3,
+          text: 'deliveryMethod became required',
+        },
+      ],
+    });
+    const cli = {
+      policy: { source: 'baseline' },
+      format: 'json',
+      reportFile: 'report.json',
+    } as const;
+    expect(
+      await breaking(
+        { ...cli, against: preRelease },
+        context({ policy: { mode: 'enforce' } }),
+      ),
+    ).toEqual({ success: true });
+    expect(read('report.json')).toMatchObject({
+      baseline: { sha: preRelease },
+      policy: { mode: 'warn', source: 'baseline' },
+      status: 'breaking',
+      decision: 'warn',
+    });
+    expect(
+      await breaking(
+        { ...cli, against: release },
+        context({ policy: { mode: 'warn' } }),
+      ),
+    ).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      baseline: { sha: release },
+      policy: { mode: 'enforce', source: 'baseline' },
+      status: 'breaking',
+      decision: 'fail',
+    });
+  });
+
+  it('rejects an invocation that tries to read baseline policy from a standalone artifact', async () => {
+    await expect(
+      breaking(
+        { baselineFile: before, policy: { source: 'baseline' } },
+        context(),
+      ),
+    ).rejects.toThrow(
+      /policy.source=baseline requires a Git baseline.*against/,
+    );
+    expect(compare).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invocation mode override when workspace settings select baseline policy', async () => {
+    await expect(
+      breaking(
+        { against: 'main', policy: { mode: 'warn' } },
+        context(undefined, { policy: { source: 'baseline' } }),
+      ),
+    ).rejects.toThrow(/policy.mode.*policy.source=baseline/);
+    expect(compare).not.toHaveBeenCalled();
+  });
+
   it('uses the project-native severity override and retains its warning at both thresholds', async () => {
     const severity = 'policy/levels.txt';
     const rule = 'request-property-became-required';
@@ -310,29 +427,103 @@ describe('breaking executor', () => {
 
   it('reports a verified new contract as skipped-new when the registered baseline inventory is empty', async () => {
     git('init', '-q');
-    registerCore();
+    registerCore({ breaking: { policy: { mode: 'warn' } } });
     git('add', 'nx.json');
     git('commit', '-qm', 'Register Core before adopting the first contract');
     const sha = git('rev-parse', 'HEAD');
 
+    const cli = {
+      against: sha,
+      format: 'json',
+      reportFile: 'report.json',
+    } as const;
+    const executorContext = context({
+      policy: { mode: 'warn', source: 'baseline' },
+    });
+    expect(await breaking(cli, executorContext)).toEqual({ success: false });
+    expect(read('report.json')).toMatchObject({
+      status: 'error',
+      summary: expect.stringContaining('No historical OpenAPI contract'),
+    });
     expect(
       await breaking(
-        {
-          against: sha,
-          onMissingBaseline: 'skip-new',
-          format: 'json',
-          reportFile: 'report.json',
-        },
-        context(),
+        { ...cli, onMissingBaseline: 'skip-new' },
+        executorContext,
       ),
     ).toEqual({ success: true });
     expect(read('report.json')).toMatchObject({
       baseline: { kind: 'git', sha },
       result: 'skipped-new',
+      status: 'skipped-new',
+      decision: 'pass',
+      success: true,
+      policy: { source: 'baseline', mode: 'enforce' },
+      policyOrigin: {
+        revision: sha,
+        fields: { mode: 'default' },
+        reason: 'new-project',
+      },
       changes: [],
     });
     expect(compare).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      'invalid policy',
+      JSON.stringify({
+        plugins: [
+          {
+            plugin: '@hao-nx-toolkit/openapi',
+            options: { breaking: { policy: { mode: 'allow' } } },
+          },
+        ],
+      }),
+      /policy.mode/,
+    ],
+    ['unreadable inventory', '{ invalid JSON', /Invalid JSON/],
+    [
+      'ambiguous registration',
+      JSON.stringify({
+        plugins: ['@hao-nx-toolkit/openapi', '@hao-nx-toolkit/openapi'],
+      }),
+      /multiple .* plugin registrations/,
+    ],
+    [
+      'unexplained removal',
+      JSON.stringify({ plugins: ['@hao-nx-toolkit/openapi'] }),
+      /historical OpenAPI contracts disappeared: old-api/,
+    ],
+  ] as const)(
+    'fails skip-new in baseline mode with %s',
+    async (_, nxJson, diagnostic) => {
+      git('init', '-q');
+      write('nx.json', nxJson);
+      declareContract(projectRoot, 'old-api');
+      write(projectRoot + '/openapi.json', oldDocument);
+      const against = commit();
+      expect(
+        await breaking(
+          {
+            against,
+            policy: { source: 'baseline' },
+            onMissingBaseline: 'skip-new',
+            format: 'json',
+            reportFile: 'report.json',
+          },
+          context({ policy: { mode: 'warn' } }),
+        ),
+      ).toEqual({ success: false });
+      expect(read('report.json')).toMatchObject({
+        baseline: { sha: against },
+        policy: { source: 'baseline' },
+        status: 'error',
+        decision: 'fail',
+        summary: expect.stringMatching(diagnostic),
+      });
+      expect(read('report.json').policy).not.toHaveProperty('mode');
+    },
+  );
 
   it('compares a moved contract with the historical entry of the same project name', async () => {
     git('init', '-q');
@@ -352,6 +543,7 @@ describe('breaking executor', () => {
       await breaking(
         {
           against: 'HEAD',
+          policy: { source: 'baseline' },
           format: 'json',
           reportFile: 'report.json',
         },
@@ -361,6 +553,12 @@ describe('breaking executor', () => {
     expect(read('report.json')).toMatchObject({
       baseline: { kind: 'git', entry },
       result: 'pass',
+      policy: { source: 'baseline', mode: 'enforce' },
+      policyOrigin: {
+        revision: git('rev-parse', 'HEAD'),
+        project: name,
+        fields: { mode: 'default' },
+      },
     });
   });
 
@@ -444,12 +642,26 @@ describe('breaking executor', () => {
     },
   );
 
-  it('compares a renamed contract against its predecessor even with skip-new enabled', async () => {
+  it("applies its predecessor's package.json policy to a renamed contract", async () => {
     git('init', '-q');
-    registerCore();
+    registerCore({ breaking: { policy: { mode: 'enforce' } } });
     installFixtureRedocly();
     const entry = 'old-contract/spec.json';
-    declareContract('old-contract', 'shipping-v1', 'spec.json');
+    write('old-contract/redocly.yaml', '{}');
+    write(
+      'old-contract/package.json',
+      JSON.stringify({
+        name: 'shipping-v1',
+        nx: {
+          metadata: {
+            openapi: {
+              entry: 'spec.json',
+              breaking: { policy: { source: 'current', mode: 'warn' } },
+            },
+          },
+        },
+      }),
+    );
     write(entry, oldDocument);
     git('add', 'nx.json', 'old-contract');
     git('commit', '-qm', 'Record the pre-rename contract');
@@ -473,16 +685,25 @@ describe('breaking executor', () => {
       await breaking(
         {
           against: 'HEAD',
+          policy: { source: 'baseline' },
           onMissingBaseline: 'skip-new',
           format: 'json',
           reportFile: 'report.json',
         },
         context(undefined, { renames: { 'shipping-v1': name } }),
       ),
-    ).toEqual({ success: false });
+    ).toEqual({ success: true });
     expect(read('report.json')).toMatchObject({
       baseline: { kind: 'git', entry },
       result: 'breaking',
+      project: name,
+      policy: { source: 'baseline', mode: 'warn' },
+      policyOrigin: {
+        revision: git('rev-parse', 'HEAD'),
+        project: 'shipping-v1',
+        fields: { mode: 'project' },
+      },
+      decision: 'warn',
       changes: [{ rule: 'new-required-request-property' }],
     });
   });
@@ -548,6 +769,7 @@ describe('breaking executor', () => {
       reportFile,
       format: 'json',
       onMissingBaseline: 'skip-new',
+      policy: { source: 'baseline' },
     } as const;
     expect(
       await breaking({ ...cli, against: 'missing-ref' }, context()),
@@ -559,15 +781,22 @@ describe('breaking executor', () => {
     });
     expect(compare).not.toHaveBeenCalled();
 
+    registerCore({ breaking: { policy: { mode: 'warn' } } });
+    installFixtureRedocly();
+    declareContract(projectRoot, name);
+    write(projectRoot + '/openapi.json', oldDocument);
+    const against = commit();
     compare.mockImplementation(() => {
       throw new Error('oasdiff failed (exit 102).');
     });
-    expect(await breaking({ ...cli, baselineFile: before }, context())).toEqual(
-      { success: false },
-    );
+    expect(await breaking({ ...cli, against }, context())).toEqual({
+      success: false,
+    });
     expect(read(reportFile)).toMatchObject({
       result: 'error',
       error: { phase: 'comparison' },
+      policy: { source: 'baseline', mode: 'warn' },
+      decision: 'fail',
       summary: expect.stringContaining('oasdiff failed (exit 102)'),
     });
   });
@@ -632,6 +861,12 @@ describe('breaking executor', () => {
   });
 
   it('reports warned changes and fails if the requested report would overwrite another protocol', async () => {
+    git('init', '-q');
+    registerCore({ breaking: { policy: { mode: 'warn' } } });
+    installFixtureRedocly();
+    declareContract(projectRoot, name);
+    write(projectRoot + '/openapi.json', oldDocument);
+    const against = commit();
     compare.mockReturnValue({
       status: 'breaking',
       stderr: '',
@@ -657,8 +892,8 @@ describe('breaking executor', () => {
     write(reportFile, JSON.stringify(foreignReport));
     expect(
       await breaking(
-        { baselineFile: before, format: 'json', reportFile },
-        context(undefined, { policy: { mode: 'warn' } }),
+        { against, format: 'json', reportFile, policy: { source: 'baseline' } },
+        context(),
       ),
     ).toEqual({ success: false });
     expect(read(reportFile)).toEqual(foreignReport);
@@ -671,7 +906,7 @@ describe('breaking executor', () => {
     expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({
       protocol: 'openapi',
       project: name,
-      policy: { mode: 'warn' },
+      policy: { mode: 'warn', source: 'baseline' },
       status: 'error',
       result: 'error',
       decision: 'fail',
