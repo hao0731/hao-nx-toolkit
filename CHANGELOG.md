@@ -1,4 +1,4 @@
-## 0.6.0
+## 0.6.0 (2026-12-27)
 
 - **Compatibility checks** — Choose whether breaking findings block CI or produce warnings for OpenAPI, AsyncAPI and Protobuf. Reports include the effective policy, decision and task outcome ([#22](https://github.com/hao0731/hao-nx-toolkit/issues/22)).
 - **AsyncAPI migration** — Rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init` to install `@asyncapi/diff@0.6.1`. Native classifications and paths replace the previous comparator's rule IDs. Unclassified changes fail by default.

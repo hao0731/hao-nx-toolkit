@@ -58,10 +58,11 @@ Read `status` for what changed, `decision` for the policy outcome and `success` 
 
 See the [0.6.0 upgrade guide](./docs/releases/0.6.0.md) before switching AsyncAPI comparisons to the official diff engine.
 
-Toolkit **[0.5.0](./docs/releases/0.5.0.md)** was published to npm on **2026-12-23** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
+Toolkit **[0.6.0](./docs/releases/0.6.0.md)** was published to npm on **2026-12-27** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 
 | Toolkit                                | Published on npm (Asia/Taipei) | Supported stable Nx versions |
 | -------------------------------------- | ------------------------------ | ---------------------------- |
+| [0.6.0](./docs/releases/0.6.0.md)      | 2026-12-27                     | `>=23.2.0 <25.0.0`           |
 | [0.5.0](./docs/releases/0.5.0.md)      | 2026-12-23                     | `>=23.2.0 <25.0.0`           |
 | [0.4.0](./docs/releases/0.4.0.md)      | 2026-12-22                     | `>=23.2.0 <25.0.0`           |
 | [0.3.1](./CHANGELOG.md#031-2026-11-22) | 2026-11-22                     | `>=23.2.0 <25.0.0`           |

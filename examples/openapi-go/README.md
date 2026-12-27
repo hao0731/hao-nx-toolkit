@@ -4,8 +4,8 @@ Put Go 1.26.2 and oapi-codegen 2.9.0 on PATH. [Download the example packages](..
 
 ```sh
 sh examples/openapi-go/run.sh \
-  "$artifacts/hao-nx-toolkit-openapi-0.5.0.tgz" \
-  "$artifacts/hao-nx-toolkit-openapi-go-0.5.0.tgz"
+  "$artifacts/hao-nx-toolkit-openapi-0.6.0.tgz" \
+  "$artifacts/hao-nx-toolkit-openapi-go-0.6.0.tgz"
 ```
 
 The script prints the temporary workspace path. The storefront requests a shipping quote from `shipping-service` using `POST /shipping/quotes`. The demo adopts a single contract and generates a chi Strict Server and HTTP client in ephemeral mode.
