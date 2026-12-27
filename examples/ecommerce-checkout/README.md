@@ -12,7 +12,7 @@ in its temporary workspace. The first run downloads npm, Go and Maven dependenci
 then run this command in the same shell.
 
 ```bash
-bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
+bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.6.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.6.0.tgz"
 ```
 
 The script creates and cleans an isolated Nx 24.0.0 workspace. Set `TOOLKIT_E2E_NX_VERSION` to try a different supported Nx version. Set `TOOLKIT_CHECKOUT_KEEP_WORKSPACE=1` to retain it for inspection. In that workspace, rerun `npm exec -- nx run checkout-e2e:e2e` with the printed workspace's `tool-bin` directory on `PATH`. Remove the temporary workspace when finished.

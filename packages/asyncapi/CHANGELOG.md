@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0
+## 0.6.0 (2026-12-27)
 
 - Rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init` after upgrading to install the official `@asyncapi/diff@0.6.1` comparison engine.
 - Check native classifications, edit kinds and paths in reports. These replace the previous comparator's rule IDs. Unclassified changes fail by default.

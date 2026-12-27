@@ -1,6 +1,6 @@
 # OpenAPI changelog
 
-## 0.6.0
+## 0.6.0 (2026-12-27)
 
 - Use `severityLevels` to configure oasdiff rules and `failOn` to select the threshold. Set `policy.mode` to `warn` to keep findings without blocking the task.
 - Read `decision` and `success` to distinguish a warning from a failed comparison.

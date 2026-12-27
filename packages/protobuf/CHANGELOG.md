@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0
+## 0.6.0 (2026-12-27)
 
 - Keep choosing rules in `buf.yaml`. Set `policy.mode` to `warn` for contracts where Buf findings should be advisory, including comparisons of declared renames.
 - Read `decision` and `success` to distinguish warnings from failures. Inventory and configuration reviews still block the task.

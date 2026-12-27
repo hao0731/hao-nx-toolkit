@@ -34,6 +34,10 @@ For future releases, use `pnpm pack` for all six packages so the published expor
 
 After publication, check each package against the public registry. For example, run `npm view @hao-nx-toolkit/openapi dist-tags time --json --registry=https://registry.npmjs.org/`. Use the version's own timestamp in `time`, converted to Asia/Taipei. Update the [compatibility table](../README.md#nx-version-compatibility), release notes and changelogs for the packages released. Keep older entries tied to their publication dates.
 
+## 0.6.0 release
+
+All six plugins were published to npm on **2026-12-27 (Asia/Taipei)**. Each registry archive matched the SHA-256 digest in [PR #25](https://github.com/hao0731/hao-nx-toolkit/pull/25) and the corresponding local archive byte for byte. See the [0.6.0 release notes](./releases/0.6.0.md) for upgrade guidance and validation.
+
 ## 0.5.0 release
 
 All six plugins were published to npm on **2026-12-23 (Asia/Taipei)**. The registry archives matched the recorded SHA-256 checksums in `tmp/releases/0.5.0/SHA256SUMS`. See the [0.5.0 release notes](./releases/0.5.0.md) for upgrade guidance and validation.

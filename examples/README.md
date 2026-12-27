@@ -16,11 +16,12 @@ See the [tool setup guide](../docs/contracts-tools.md) for installation commands
 
 ## Prepare the example packages
 
-Use a shell with Node.js 24, npm and the tools for your example. If you do not have a checkout, get the scripts for this release. Use the commands on this page with the scripts from the tagged checkout.
+Use a shell with Node.js 24, npm and the tools for your example. If you do not have a checkout, get the scripts for this release. Use the commands on this page with the scripts from the release commit.
 
 ```sh
-git clone --depth 1 --branch v0.5.0 https://github.com/hao0731/hao-nx-toolkit.git
+git clone https://github.com/hao0731/hao-nx-toolkit.git
 cd hao-nx-toolkit
+git switch --detach 00e3bea410535e07fa6686e91a053b752d6d73e6
 ```
 
 From the repository root, download the four small plugin archives directly from npm. This step needs no repository build or dependency installation.
@@ -28,7 +29,7 @@ From the repository root, download the four small plugin archives directly from 
 ```sh
 artifacts="$(mktemp -d)"
 for plugin in openapi openapi-go asyncapi protobuf; do
-  npm pack "@hao-nx-toolkit/$plugin@0.5.0" --pack-destination "$artifacts"
+  npm pack "@hao-nx-toolkit/$plugin@0.6.0" --pack-destination "$artifacts"
 done
 ```
 
@@ -38,19 +39,19 @@ Pick one command and run it in the same shell so `$artifacts` still points to yo
 
 ```sh
 # OpenAPI
-sh examples/openapi-only/run.sh "$artifacts/hao-nx-toolkit-openapi-0.5.0.tgz"
+sh examples/openapi-only/run.sh "$artifacts/hao-nx-toolkit-openapi-0.6.0.tgz"
 
 # OpenAPI Go
-sh examples/openapi-go/run.sh "$artifacts/hao-nx-toolkit-openapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-openapi-go-0.5.0.tgz"
+sh examples/openapi-go/run.sh "$artifacts/hao-nx-toolkit-openapi-0.6.0.tgz" "$artifacts/hao-nx-toolkit-openapi-go-0.6.0.tgz"
 
 # AsyncAPI
-bash examples/asyncapi-only/smoke.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz"
+bash examples/asyncapi-only/smoke.sh "$artifacts/hao-nx-toolkit-asyncapi-0.6.0.tgz"
 
 # Protobuf
-sh examples/protobuf-only/run.sh "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
+sh examples/protobuf-only/run.sh "$artifacts/hao-nx-toolkit-protobuf-0.6.0.tgz"
 
 # Checkout
-bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.5.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.5.0.tgz"
+bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-0.6.0.tgz" "$artifacts/hao-nx-toolkit-protobuf-0.6.0.tgz"
 ```
 
 See each example above for expected results. You can delete the directory printed by `echo "$artifacts"` after the demos finish.
