@@ -9,6 +9,11 @@ import {
   historicalInventory,
 } from '../baseline/inventory';
 import { buildHistoricalImage, checkPolicy } from '../baseline/image';
+import { resolveHistoricalPolicies } from '../baseline/policy';
+import {
+  assertBaselinePolicyOptions,
+  readPolicy,
+} from '../config/breaking-policy';
 import {
   compareImages,
   emitReport,
@@ -26,7 +31,7 @@ import { assertGovernanceTarget } from '../config/contract-inputs';
 
 type GovernanceOptions = Pick<
   CompatibilityOptions,
-  'against' | 'renames' | 'format' | 'reportFile'
+  'against' | 'renames' | 'format' | 'reportFile' | 'policy'
 >;
 
 export const hashCheckDeletions: CustomHasher = (task, context) => {
@@ -56,10 +61,20 @@ export default async function checkDeletions(
   report.revision = tryGitRevision(context.root);
   report.baseline = options.against ?? 'origin/main';
   try {
+    report.policy.source =
+      readPolicy(options.policy, 'Protobuf check-deletions target options')
+        ?.source ?? 'current';
+    if (report.policy.source === 'baseline')
+      assertBaselinePolicyOptions(options.policy);
     if (!context.projectGraph) throw new Error('Missing Nx project graph.');
     const snapshot = resolveGitSnapshot(context.root, report.baseline);
     report.baseline = snapshot.sha;
-    const historical = historicalInventory(snapshot);
+    const inventory = historicalInventory(snapshot);
+    const historical = inventory.projects;
+    let historicalPolicies =
+      report.policy.source === 'baseline'
+        ? resolveHistoricalPolicies(snapshot.sha, inventory)
+        : undefined;
     const current = currentInventory(context.projectGraph);
     const scope = changedInventoryScope(snapshot, context.root);
     if (scope) {
@@ -87,27 +102,49 @@ export default async function checkDeletions(
           classification: 'breaking',
           action: 'fail',
           severity: 'error',
-          location: historical.get(name) ?? name,
+          location: historical.get(name)?.root ?? name,
           message: `Protobuf contract "${name}" disappeared. Restore its declaration or map it with renames and verify its compatibility.`,
         });
       }
     }
     for (const [name, root] of current) {
       const renamed = renamedFrom.has(name);
-      const oldRoot = historical.get(renamedFrom.get(name) ?? name);
-      if (!oldRoot) continue;
+      const oldName = renamedFrom.get(name) ?? name;
+      const old = historical.get(oldName);
+      if (!old) continue;
+      const oldRoot = old.root;
       const config = safePath(context.root, root + '/buf.yaml');
       const item: Report = {
         ...report,
         project: name,
-        policy: { mode: 'enforce' },
+        policy: { mode: 'enforce', source: 'current' },
         status: 'pass',
         findings: [],
       };
+      const contract = { ...context, projectName: name };
+      if (renamed) {
+        const { policy } = resolveBreakingOptions(
+          { against: snapshot.sha, policy: options.policy },
+          contract,
+        );
+        if (policy?.source === 'baseline') {
+          historicalPolicies ??= resolveHistoricalPolicies(
+            snapshot.sha,
+            inventory,
+          );
+          Object.assign(item, historicalPolicies.get(oldName));
+        } else {
+          item.policy.mode = policy?.mode ?? 'enforce';
+        }
+        (report.projectPolicies ??= []).push({
+          project: name,
+          policy: item.policy,
+          policyOrigin: item.policyOrigin,
+        });
+      } else if (report.policy.source === 'baseline') {
+        Object.assign(item, historicalPolicies?.get(oldName));
+      }
       if (checkPolicy(snapshot, oldRoot, config, item) && renamed) {
-        const contract = { ...context, projectName: name };
-        const { policy } = resolveBreakingOptions({}, contract);
-        item.policy.mode = policy?.mode ?? 'enforce';
         recordBuf(context.root, report);
         withStaging((cwd) => {
           buildHistoricalImage(context.root, cwd, snapshot, oldRoot);
@@ -141,6 +178,7 @@ export default async function checkDeletions(
             ...finding,
             project: name,
             policy: item.policy,
+            policyOrigin: item.policyOrigin,
             location: name + ':' + finding.location,
           })),
         );

@@ -6,7 +6,11 @@ import {
 } from '@nx/devkit';
 import { posix } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { registrations, scansManifest } from '../config/plugin';
+import {
+  registrations,
+  scansManifest,
+  workspaceProtobufRegistration,
+} from '../config/plugin';
 import { safePath } from '../executors/contract';
 import { protobufBundleExecutor } from '../devkit/contract';
 import { checkProjectName } from '../generators/locations';
@@ -62,8 +66,15 @@ export function changedInventoryScope(snapshot: Snapshot, workspace: string) {
   return undefined;
 }
 
+export interface HistoricalProject {
+  root: string;
+  breaking?: unknown;
+  workspaceRegistration: () => ReturnType<typeof workspaceProtobufRegistration>;
+}
+
 export function historicalInventory(snapshot: Snapshot) {
-  const entries = registrations(snapshotConfig(snapshot));
+  const config = snapshotConfig(snapshot);
+  const entries = registrations(config);
   if (!entries.length)
     throw new Error(
       'The Git baseline does not contain a tracked Protobuf plugin registration. Choose a baseline with a complete inventory or use baselineFile.',
@@ -89,7 +100,8 @@ export function historicalInventory(snapshot: Snapshot) {
     else pair.package = parseJson(snapshot.read(file).toString('utf8'));
     manifests.set(root, pair);
   }
-  const result = new Map<string, string>();
+  const result = new Map<string, HistoricalProject>();
+  const tracked = new Set(snapshot.paths);
   for (const [root, { project, package: pkg }] of manifests) {
     const projectMetadata = project?.metadata?.protobuf;
     const packageMetadata = pkg?.nx?.metadata?.protobuf;
@@ -110,13 +122,22 @@ export function historicalInventory(snapshot: Snapshot) {
       );
     }
     snapshot.read(posix.join(root, 'buf.yaml'));
-    result.set(name, root);
+    result.set(name, {
+      root,
+      breaking: metadata.breaking,
+      workspaceRegistration() {
+        const files = ['project.json', 'package.json'].filter((file) =>
+          tracked.has(posix.join(root, file)),
+        );
+        return workspaceProtobufRegistration(config, root, files);
+      },
+    });
   }
-  return result;
+  return { projects: result, registrations: entries };
 }
 
 export function compareInventories(
-  historical: Map<string, string>,
+  historical: ReadonlyMap<string, HistoricalProject>,
   current: Map<string, string>,
   renames: Record<string, string> = {},
 ) {

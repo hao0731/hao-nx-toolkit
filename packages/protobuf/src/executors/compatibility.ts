@@ -18,10 +18,11 @@ import { readBufVersion, resolveBuf } from '../tools/buf';
 import { safePath } from './contract';
 
 type Mode = 'enforce' | 'warn';
+type PolicySource = 'current' | 'baseline';
 type Decision = 'pass' | 'warn' | 'fail';
 
 export interface CompatibilityOptions {
-  policy?: { mode?: Mode };
+  policy?: { mode?: Mode; source?: PolicySource };
   against?: string;
   baselineFile?: string;
   baselineEntry?: string;
@@ -33,6 +34,7 @@ export interface CompatibilityOptions {
 export interface Finding {
   project?: string;
   policy?: Report['policy'];
+  policyOrigin?: PolicyOrigin;
   ruleId: string;
   severity: 'error' | 'warning';
   classification: 'breaking' | 'review-required' | 'error';
@@ -41,6 +43,13 @@ export interface Finding {
   location: string;
   message: string;
 }
+export interface PolicyOrigin {
+  revision: string;
+  project?: string;
+  fields: { mode: 'project' | 'workspace' | 'default' };
+  reason?: 'new-project';
+}
+
 export interface Report {
   protocol: 'protobuf';
   project: string;
@@ -48,7 +57,9 @@ export interface Report {
   revision: string;
   toolVersions: Record<string, string>;
   engine: { name: 'buf'; version: string };
-  policy: { mode: Mode };
+  policy: { mode: Mode; source: PolicySource };
+  policyOrigin?: PolicyOrigin;
+  projectPolicies?: Pick<Report, 'project' | 'policy' | 'policyOrigin'>[];
   status: 'pass' | 'skipped-new' | 'breaking' | 'review-required' | 'error';
   findings: Finding[];
 }
@@ -61,7 +72,7 @@ export function reportFor(context: ExecutorContext): Report {
     revision: 'unavailable',
     toolVersions: {},
     engine: { name: 'buf', version: 'unavailable' },
-    policy: { mode: 'enforce' },
+    policy: { mode: 'enforce', source: 'current' },
     status: 'pass',
     findings: [],
   };
@@ -79,6 +90,20 @@ export function errorFinding(report: Report, cause: unknown) {
   });
 }
 
+function renderPolicySource(
+  policy: Report['policy'],
+  origin: PolicyOrigin | undefined,
+) {
+  if (!origin) return `Policy source: ${policy.source}.`;
+  const details = [
+    `revision: ${origin.revision}`,
+    origin.project && `project: ${origin.project}`,
+    `mode: ${origin.fields.mode}`,
+    origin.reason && `reason: ${origin.reason}`,
+  ].filter(Boolean);
+  return `Policy source: ${policy.source} (${details.join(', ')}).`;
+}
+
 function renderReport(report: Report, format: CompatibilityOptions['format']) {
   const decision: Decision = report.findings.some(
     ({ action }) => action === 'fail',
@@ -94,11 +119,16 @@ function renderReport(report: Report, format: CompatibilityOptions['format']) {
       ? json
       : [
           `protobuf:${report.project}: ${report.status} against ${report.baseline} (decision: ${decision}, policy: ${report.policy.mode})`,
+          renderPolicySource(report.policy, report.policyOrigin),
           `Revision: ${report.revision}. Tools: ${
             Object.entries(report.toolVersions)
               .map(([tool, version]) => tool + ' ' + version)
               .join(', ') || 'unavailable'
           }.`,
+          ...(report.projectPolicies ?? []).map(
+            ({ project, policy, policyOrigin }) =>
+              `${project}: policy ${policy.mode}. ${renderPolicySource(policy, policyOrigin)}`,
+          ),
           ...report.findings.map(
             ({ action, ruleId, location, message }) =>
               `${location}: [${ruleId}] ${action}: ${message}`,

@@ -2989,3 +2989,191 @@ exports.createNodesV2 = ['**/project.json', files => files
   },
   360_000,
 );
+
+it('applies baseline-policy through the installed Nx CLI', async () => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'protobuf-policy-')));
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith('NX_') && name !== 'NODE_PATH',
+    ),
+  );
+  Object.assign(env, {
+    NX_DAEMON: 'false',
+    NX_ISOLATE_PLUGINS: 'false',
+    NX_NO_CLOUD: 'true',
+    NX_SKIP_LOG_GROUPING: 'true',
+    FORCE_COLOR: '0',
+  });
+  const run = (program: string, args: string[], directory = cwd) =>
+    execa(program, args, {
+      cwd: directory,
+      env,
+      extendEnv: false,
+      timeout: 120_000,
+    });
+  try {
+    await run(
+      'pnpm',
+      ['pack', '--out', join(cwd, 'protobuf.tgz')],
+      join(repository, 'packages/protobuf'),
+    );
+    const manifest = join(cwd, 'package.json');
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        name: 'protobuf-policy-fixture',
+        private: true,
+        devDependencies: {
+          nx: nxVersion,
+          [packageName]: 'file:./protobuf.tgz',
+          '@bufbuild/buf': '1.76.0',
+        },
+      }),
+    );
+    await run('npm', [
+      'install',
+      '--prefer-offline',
+      '--no-audit',
+      '--no-fund',
+    ]);
+    const local = createRequire(manifest);
+    await writeFile(
+      join(cwd, 'nx.json'),
+      JSON.stringify({
+        neverConnectToCloud: true,
+        plugins: [{ plugin: packageName }],
+      }),
+    );
+    const contract = join(cwd, 'contracts/status');
+    await mkdir(join(contract, 'proto/status/v1'), { recursive: true });
+    await writeFile(
+      join(contract, 'buf.yaml'),
+      'version: v2\nmodules:\n  - path: proto\n',
+    );
+    const declaration = join(contract, 'project.json');
+    const declarePolicy = (mode: 'enforce' | 'warn') =>
+      writeFile(
+        declaration,
+        JSON.stringify({
+          name: 'status-api',
+          metadata: {
+            protobuf: { config: 'buf.yaml', breaking: { policy: { mode } } },
+          },
+        }),
+      );
+    const source = 'contracts/status/proto/status/v1/status.proto';
+    const schema =
+      'syntax = "proto3";\npackage status.v1;\nmessage Status { string code = 1; }\n';
+    const git = (...args: string[]) => run('git', args);
+    const commit = async (message: string) => {
+      await git('add', '--', 'nx.json', 'contracts');
+      await git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.test',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-qm',
+        message,
+      );
+      return (await git('rev-parse', 'HEAD')).stdout;
+    };
+    await git('init', '-q');
+    await writeFile(join(cwd, source), schema);
+    await declarePolicy('warn');
+    const warningBaseline = await commit('Commit the warning policy');
+    await declarePolicy('enforce');
+    await writeFile(
+      join(cwd, source),
+      schema.replace('string code', 'int32 code'),
+    );
+
+    const compare = (against: string, ...args: string[]) =>
+      execa(
+        process.execPath,
+        [
+          local.resolve('nx/bin/nx.js'),
+          'affected',
+          '-t',
+          'breaking',
+          '--files=' + source,
+          '--against=' + against,
+          '--output-style=static',
+          ...args,
+        ],
+        { cwd, env, extendEnv: false, timeout: 120_000, reject: false },
+      );
+    const result = await compare(
+      warningBaseline,
+      '--policy.source=baseline',
+      '--format=json',
+      '--reportFile=report.json',
+    );
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    const saved = (await readFile(join(cwd, 'report.json'), 'utf8')).trim();
+    expect(result.stdout).toContain(saved);
+    expect(JSON.parse(saved)).toMatchObject({
+      project: 'status-api',
+      baseline: warningBaseline,
+      policy: { source: 'baseline', mode: 'warn' },
+      policyOrigin: {
+        revision: warningBaseline,
+        project: 'status-api',
+        fields: { mode: 'project' },
+      },
+      status: 'breaking',
+      findings: [
+        expect.objectContaining({ ruleId: 'FIELD_SAME_TYPE', action: 'warn' }),
+      ],
+      decision: 'warn',
+      success: true,
+    });
+    const text = await compare(warningBaseline, '--policy.source=baseline');
+    expect(text.exitCode, text.stdout + text.stderr).toBe(0);
+    expect(text.stdout).toContain(
+      `protobuf:status-api: breaking against ${warningBaseline} (decision: warn, policy: warn)`,
+    );
+    expect(text.stdout).toContain(
+      `Policy source: baseline (revision: ${warningBaseline}, project: status-api, mode: project).`,
+    );
+    const current = await compare(warningBaseline, '--policy.source=current');
+    expect(current.exitCode, current.stdout + current.stderr).toBe(1);
+    expect(current.stdout).toContain('(decision: fail, policy: enforce)');
+    expect(current.stdout).toContain('Policy source: current.');
+
+    const override = await compare(
+      warningBaseline,
+      '--policy.source=baseline',
+      '--policy.mode=warn',
+    );
+    expect(override.exitCode, override.stdout + override.stderr).toBe(1);
+    expect(override.stdout).toContain('policy.mode cannot be overridden');
+
+    await writeFile(join(cwd, source), schema);
+    const enforcedBaseline = await commit('Release with policy enforce');
+    await declarePolicy('warn');
+    await writeFile(
+      join(cwd, source),
+      schema.replace('string code', 'int32 code'),
+    );
+
+    const omitted = await compare(enforcedBaseline);
+    expect(omitted.exitCode, omitted.stdout + omitted.stderr).toBe(0);
+    expect(omitted.stdout).toContain('(decision: warn, policy: warn)');
+    expect(omitted.stdout).toContain('Policy source: current.');
+
+    const enforced = await compare(
+      enforcedBaseline,
+      '--policy.source=baseline',
+    );
+    expect(enforced.exitCode, enforced.stdout + enforced.stderr).toBe(1);
+    expect(enforced.stdout).toContain('(decision: fail, policy: enforce)');
+    expect(enforced.stdout).toContain(
+      `Policy source: baseline (revision: ${enforcedBaseline}, project: status-api, mode: project).`,
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 180_000);
