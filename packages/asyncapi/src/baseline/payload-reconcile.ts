@@ -5,6 +5,7 @@ import type {
 } from './payload-analyzer';
 import {
   indexPayloadSchemas,
+  isSchemaIdPath,
   matchPayloadUses,
   pathsRelativeTo,
 } from './payload-uses';
@@ -56,6 +57,21 @@ function representative(edits: NativePayloadEdit[]) {
     edits.find(({ path }) => path.startsWith('/channels/')) ??
     edits.find(({ path }) => path.startsWith('/operations/')) ??
     edits[0]
+  );
+}
+
+const anonymousSchemaId = /^<anonymous-schema-[1-9]\d*>$/;
+
+function isSchemaIdRenumbering(edit: NativePayloadEdit) {
+  return (
+    edit.override === undefined &&
+    edit.type === 'unclassified' &&
+    edit.action === 'edit' &&
+    typeof edit.before === 'string' &&
+    typeof edit.after === 'string' &&
+    anonymousSchemaId.test(edit.before) &&
+    anonymousSchemaId.test(edit.after) &&
+    isSchemaIdPath(edit.path)
   );
 }
 
@@ -170,13 +186,24 @@ export function reconcilePayloadEdits(
     }
   }
   return [
-    ...edits.flatMap((edit) => {
+    ...edits.flatMap<EffectiveEdit>((edit) => {
       const evidence = authoritative.get(edit);
       if (evidence)
         return [{ ...nativeDecision(edit), nativeEdits: [...evidence] }];
-      if (!consumed.has(edit) || unresolved.has(edit))
-        return [nativeDecision(edit)];
-      return [];
+      if (consumed.has(edit) && !unresolved.has(edit)) return [];
+      if (isSchemaIdRenumbering(edit)) {
+        return [
+          {
+            classification: 'non-breaking',
+            classificationSource: 'payload-analyzer',
+            native: edit,
+            analyzer: { name: analyzer.name, version: analyzer.version },
+            ruleId: 'parser-schema-id-renumbered',
+            reason: 'The parser renumbered an anonymous schema ID.',
+          },
+        ];
+      }
+      return [nativeDecision(edit)];
     }),
     ...results,
   ];

@@ -179,3 +179,15 @@ export function pathsRelativeTo(
   }
   return relatives;
 }
+
+// The parser annotates schema objects, including branches the analyzer does not
+// interpret. Match schema positions so lookalike keys in data remain evidence.
+const schemaRoot =
+  /^(?:\/components\/schemas\/[^/]*|\/(?:components\/)?(?:messages|channels\/[^/]*\/messages|operations\/[^/]*\/(?:messages|channel\/messages))\/[^/]*\/(?:payload|headers))/;
+const schemaIdSuffix =
+  /^(?:\/schema)?(?:\/(?:(?:properties|patternProperties|definitions|dependencies)\/[^/]*|(?:oneOf|anyOf|allOf)\/\d+|items(?:\/\d+)?|additionalProperties|additionalItems|propertyNames|contains|not|if|then|else))*\/x-parser-schema-id$/;
+
+export function isSchemaIdPath(path: string) {
+  const root = schemaRoot.exec(path);
+  return root !== null && schemaIdSuffix.test(path.slice(root[0].length));
+}

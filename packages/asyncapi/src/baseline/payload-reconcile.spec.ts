@@ -255,3 +255,112 @@ it('retains review when a selected message or operation direction is ambiguous',
     ]);
   }
 });
+
+it.each([
+  builtinPayloadAnalyzer,
+  { name: 'fixture', version: '2', analyze: () => [] },
+])(
+  'treats anonymous schema renumbering as compatible with $name while preserving material edits and overrides',
+  (analyzer) => {
+    const id = 'x-parser-schema-id';
+    const anonymous = (number: number) => `<anonymous-schema-${number}>`;
+    function revision(offset: number) {
+      const channel = {
+        messages: {
+          other: {
+            payload: {
+              [id]: anonymous(1 + offset),
+              type: 'object',
+              properties: { [id]: { type: offset ? 'integer' : 'string' } },
+              oneOf: [{ type: 'object', [id]: anonymous(2 + offset) }],
+              examples: [{ [id]: anonymous(3 + offset) }],
+            },
+          },
+        },
+      };
+      return {
+        channels: { events: channel },
+        operations: { publish: { action: 'send', channel, messages: [] } },
+        components: {
+          schemas: {
+            Spare: {
+              type: 'object',
+              properties: {
+                nested: { type: 'string', [id]: anonymous(4 + offset) },
+              },
+            },
+          },
+        },
+      };
+    }
+    const unselected = '/channels/events/messages/other/payload';
+    const renumberings: NativePayloadEdit[] = [
+      unselected + '/' + id,
+      unselected + '/oneOf/0/' + id,
+      unselected + '/examples/0/' + id,
+      '/components/schemas/Spare/properties/nested/' + id,
+    ].map((path, index) => ({
+      path,
+      type: 'unclassified',
+      action: 'edit',
+      before: anonymous(1 + index),
+      after: anonymous(2 + index),
+    }));
+    const override: NativePayloadEdit = {
+      ...renumberings[0],
+      path: '/operations/publish/channel/messages/other/payload/' + id,
+      override: 'unclassified',
+    };
+    const dataEdit: NativePayloadEdit = {
+      path: unselected + '/properties/' + id + '/type',
+      type: 'unclassified',
+      action: 'edit',
+      before: 'string',
+      after: 'integer',
+    };
+    const results = reconcilePayloadEdits(
+      revision(0),
+      revision(1),
+      [...renumberings, override, dataEdit],
+      analyzer,
+    );
+    expect(
+      results.map(({ native, classification, classificationSource }) => ({
+        path: native.path,
+        classification,
+        classificationSource,
+      })),
+    ).toEqual([
+      {
+        path: renumberings[0].path,
+        classification: 'non-breaking',
+        classificationSource: 'payload-analyzer',
+      },
+      {
+        path: renumberings[1].path,
+        classification: 'non-breaking',
+        classificationSource: 'payload-analyzer',
+      },
+      {
+        path: renumberings[2].path,
+        classification: 'unclassified',
+        classificationSource: 'native',
+      },
+      {
+        path: renumberings[3].path,
+        classification: 'non-breaking',
+        classificationSource: 'payload-analyzer',
+      },
+      {
+        path: override.path,
+        classification: 'unclassified',
+        classificationSource: 'override',
+      },
+      {
+        path: dataEdit.path,
+        classification: 'unclassified',
+        classificationSource: 'native',
+      },
+    ]);
+  },
+);

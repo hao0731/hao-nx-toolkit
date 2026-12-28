@@ -654,6 +654,143 @@ it(
 );
 
 it(
+  'passes a compatible send with anonymous schema renumbering outside its selection',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const name = 'shipping-events';
+      const directory = join(workspace, 'contracts/asyncapi', name);
+      const entry = join(directory, 'asyncapi.json');
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, 'package.json'),
+        JSON.stringify({
+          name,
+          nx: { metadata: { asyncapi: { entry: 'asyncapi.json' } } },
+        }),
+      );
+      const document = {
+        ...shippingDocument(),
+        operations: {
+          publish: {
+            action: 'send',
+            channel: { $ref: '#/channels/events' },
+            messages: [{ $ref: '#/channels/events/messages/updated' }],
+          },
+        },
+        components: {
+          schemas: {
+            Spare: {
+              type: 'object',
+              properties: { flag: { type: 'boolean' } },
+            },
+          },
+        },
+      };
+      Object.assign(document.channels.events.messages, {
+        other: { name: 'Other', payload: { oneOf: [{ type: 'string' }] } },
+      });
+      await writeFile(entry, JSON.stringify(document));
+      await nx(['run', name + ':bundle', '--output-style=static']);
+      await cp(
+        join(workspace, 'dist/contracts/asyncapi', name, 'asyncapi.yaml'),
+        join(workspace, 'archive.yaml'),
+      );
+      Object.assign(
+        document.channels.events.messages.updated.payload.properties,
+        {
+          note: { type: 'string' },
+        },
+      );
+      await writeFile(entry, JSON.stringify(document));
+      const compare = (...options: string[]) =>
+        nx([
+          'run',
+          name + ':breaking',
+          '--baselineFile=archive.yaml',
+          '--format=json',
+          '--reportFile=reports/{protocol}/{projectName}.json',
+          '--output-style=static',
+          ...options,
+        ]);
+      const readReport = async () =>
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', name + '.json'),
+            'utf8',
+          ),
+        );
+      const metadataPaths = [
+        '/channels/events/messages/other/payload/oneOf/0/x-parser-schema-id',
+        '/components/schemas/Spare/properties/flag/x-parser-schema-id',
+      ];
+      await compare();
+      const report = await readReport();
+      expect(report).toMatchObject({
+        status: 'pass',
+        decision: 'pass',
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/channels/events/messages/updated/payload/properties/note',
+            classification: 'non-breaking',
+            classificationSource: 'payload-analyzer',
+            operation: 'publish',
+            direction: 'send',
+          }),
+          ...metadataPaths.map((path) =>
+            expect.objectContaining({
+              path,
+              classification: 'non-breaking',
+              classificationSource: 'payload-analyzer',
+              nativeClassification: 'unclassified',
+              nativeAction: 'edit',
+              ruleId: 'parser-schema-id-renumbered',
+              before: expect.stringMatching(/^<anonymous-schema-\d+>$/),
+              after: expect.stringMatching(/^<anonymous-schema-\d+>$/),
+            }),
+          ),
+        ]),
+      });
+
+      await expect(compare('--payloadAnalyzer=none')).rejects.toThrow();
+      expect(await readReport()).toMatchObject({
+        decision: 'fail',
+        findings: expect.arrayContaining(
+          metadataPaths.map((path) =>
+            expect.objectContaining({
+              path,
+              classification: 'unclassified',
+              classificationSource: 'native',
+            }),
+          ),
+        ),
+      });
+
+      await writeFile(
+        join(workspace, 'override.json'),
+        JSON.stringify({
+          '/channels/*/messages/*/payload/x-parser-schema-id': {
+            add: 'unclassified',
+            remove: 'unclassified',
+            edit: 'unclassified',
+          },
+        }),
+      );
+      await expect(compare('--overrideFile=override.json')).rejects.toThrow();
+      expect(await readReport()).toMatchObject({
+        decision: 'fail',
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/channels/events/messages/other/payload/x-parser-schema-id',
+            classification: 'unclassified',
+            classificationSource: 'override',
+          }),
+        ]),
+      });
+    }),
+  420_000,
+);
+
+it(
   'reconciles shared payload edits for selected operations across Git, artifacts and a verified rename',
   () =>
     withInstalledWorkspace('tarball', async ({ workspace, nx, run, local }) => {
