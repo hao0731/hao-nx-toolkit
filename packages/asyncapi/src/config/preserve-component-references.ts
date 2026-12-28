@@ -19,8 +19,50 @@ function get(root: Node, path: (string | number)[]): unknown {
   }, root);
 }
 
+function pureReference(value: Node): string | undefined {
+  return !Array.isArray(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.$ref === 'string'
+    ? value.$ref
+    : undefined;
+}
+
+function localPointer(ref: string): string[] | undefined {
+  if (!ref.startsWith('#/')) return undefined;
+  try {
+    const pointer = decodeURIComponent(ref.slice(2));
+    if (/~(?![01])/.test(pointer)) return undefined;
+    return pointer
+      .split('/')
+      .map((segment) => segment.replaceAll('~1', '/').replaceAll('~0', '~'));
+  } catch {
+    return undefined;
+  }
+}
+
+function expandedTarget(
+  original: Node,
+  expanded: Node,
+  ref: string,
+): Node | undefined {
+  const seen = new Set<Node>();
+  let next: string | undefined = ref;
+  while (next !== undefined) {
+    const segments = localPointer(next);
+    // A target underneath an original pure reference can disappear when
+    // that reference is restored, even if it exists in the flattened bundle.
+    if (!segments || !node(get(original, segments))) return undefined;
+    const target = node(get(expanded, segments));
+    if (!target || seen.has(target)) return undefined;
+    next = pureReference(target);
+    if (next === undefined) return target;
+    seen.add(target);
+  }
+  return undefined;
+}
+
 /**
- * The bundler expands local component references, so parsing the flattened
+ * The bundler expands local references, so parsing the flattened
  * document loses the identity needed to recognize duplicate native edits.
  * Restore a reference only where the original document proves it existed and
  * the bundle still contains the exact expanded target.
@@ -37,18 +79,11 @@ export function preserveComponentReferences(
   function visit(value: Node, path: (string | number)[], ancestors: Node[]) {
     if (ancestors.includes(value)) return;
     const next = [...ancestors, value];
-    if (
-      !Array.isArray(value) &&
-      Object.keys(value).length === 1 &&
-      typeof value.$ref === 'string' &&
-      /^#\/components\/(messages|schemas)\/.+/.test(value.$ref)
-    ) {
-      const segments = decodeURIComponent(value.$ref.slice(2))
-        .split('/')
-        .map((segment) => segment.replaceAll('~1', '/').replaceAll('~0', '~'));
-      const target = get(expanded, segments);
-      if (node(target) && isDeepStrictEqual(target, get(expanded, path))) {
-        references.push({ path, ref: value.$ref });
+    const ref = pureReference(value);
+    if (ref !== undefined) {
+      const target = expandedTarget(original, expanded, ref);
+      if (target && isDeepStrictEqual(target, get(expanded, path))) {
+        references.push({ path, ref });
       }
       return;
     }
