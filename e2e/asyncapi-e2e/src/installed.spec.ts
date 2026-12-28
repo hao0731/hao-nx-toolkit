@@ -822,6 +822,164 @@ it(
 );
 
 it(
+  'scopes installed component overrides to the referenced schema occurrences',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const name = 'order-events';
+      const directory = join(workspace, 'contracts/asyncapi', name);
+      const entry = join(directory, 'asyncapi.json');
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, 'package.json'),
+        JSON.stringify({
+          name,
+          nx: { metadata: { asyncapi: { entry: 'asyncapi.json' } } },
+        }),
+      );
+      const schemaRef = (schema: string) => ({
+        $ref: '#/components/schemas/' + schema,
+      });
+      const document = {
+        asyncapi: '3.0.0',
+        info: { title: 'Order events', version: '1.0.0' },
+        channels: {
+          orders: {
+            address: 'orders',
+            messages: {
+              done: { name: 'OrderDone', payload: schemaRef('Wrapper') },
+            },
+          },
+          public: {
+            address: 'public',
+            messages: {
+              event: { name: 'PublicEvent', payload: schemaRef('Emit') },
+            },
+          },
+        },
+        operations: {
+          consume: {
+            action: 'receive',
+            channel: { $ref: '#/channels/orders' },
+            messages: [{ $ref: '#/channels/orders/messages/done' }],
+          },
+          emit: {
+            action: 'send',
+            channel: { $ref: '#/channels/public' },
+            messages: [{ $ref: '#/channels/public/messages/event' }],
+          },
+        },
+        components: {
+          schemas: {
+            Id: { type: 'string' },
+            Done: { type: 'object', properties: { orderId: schemaRef('Id') } },
+            Emit: { type: 'object', properties: { eventId: schemaRef('Id') } },
+            Wrapper: {
+              type: 'object',
+              properties: {
+                first: schemaRef('Done'),
+                list: { type: 'array', items: schemaRef('Done') },
+                backup: schemaRef('Id'),
+              },
+            },
+          },
+        },
+      };
+      await writeFile(entry, JSON.stringify(document));
+      await nx(['run', name + ':bundle', '--output-style=static']);
+      await cp(
+        join(workspace, 'dist/contracts/asyncapi', name, 'asyncapi.yaml'),
+        join(workspace, 'archive.yaml'),
+      );
+      document.components.schemas.Id.type = 'integer';
+      await writeFile(entry, JSON.stringify(document));
+
+      const compare = async (paths: string[]) => {
+        const rule = {
+          add: 'non-breaking',
+          remove: 'non-breaking',
+          edit: 'non-breaking',
+        };
+        await writeFile(
+          join(workspace, 'rules.json'),
+          JSON.stringify(Object.fromEntries(paths.map((path) => [path, rule]))),
+        );
+        return nx([
+          'run',
+          name + ':breaking',
+          '--baselineFile=archive.yaml',
+          '--overrideFile=rules.json',
+          '--format=json',
+          '--reportFile=reports/{protocol}/{projectName}.json',
+          '--output-style=static',
+        ]);
+      };
+      const readReport = async () =>
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', name + '.json'),
+            'utf8',
+          ),
+        );
+      const nested = '/components/schemas/Done/properties/orderId/type';
+      await expect(
+        compare([
+          '/components/schemas',
+          '/components/schemas/Done',
+          '/components/schemas/Done/properties',
+          '/components/schemas/Done/properties/orderId',
+          nested,
+        ]),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport()).toMatchObject({
+        decision: 'fail',
+        success: false,
+        findings: [
+          {
+            path: nested,
+            classification: 'non-breaking',
+            classificationSource: 'override',
+            nativeAction: 'edit',
+          },
+          {
+            path: '/channels/orders/messages/done/payload/properties/backup/type',
+            operation: 'consume',
+            direction: 'receive',
+            classification: 'breaking',
+            classificationSource: 'payload-analyzer',
+            nativeAction: 'edit',
+            action: 'fail',
+          },
+          {
+            path: '/channels/public/messages/event/payload/properties/eventId/type',
+            operation: 'emit',
+            direction: 'send',
+            classification: 'breaking',
+            classificationSource: 'payload-analyzer',
+            nativeAction: 'edit',
+            action: 'fail',
+          },
+        ],
+      });
+
+      const shared = '/components/schemas/Id/type';
+      await compare(['/components/schemas', '/components/schemas/Id', shared]);
+      expect(await readReport()).toMatchObject({
+        decision: 'pass',
+        success: true,
+        findings: [
+          {
+            path: shared,
+            classification: 'non-breaking',
+            classificationSource: 'override',
+            nativeAction: 'edit',
+          },
+        ],
+      });
+    }),
+  420_000,
+);
+
+it(
   'reconciles shared payload edits for selected operations across Git, artifacts and a verified rename',
   () =>
     withInstalledWorkspace('tarball', async ({ workspace, nx, run, local }) => {

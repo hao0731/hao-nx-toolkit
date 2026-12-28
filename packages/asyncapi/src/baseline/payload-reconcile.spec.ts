@@ -764,3 +764,80 @@ it('honors an override on a shared schema across both channels', () => {
     }),
   ]);
 });
+
+it('scopes a nested override to each occurrence of its component schema', () => {
+  function document(type: string) {
+    const Id = { type };
+    const Done = { type: 'object', properties: { orderId: Id } };
+    const Emit = { type: 'object', properties: { eventId: Id } };
+    const wrapper = {
+      type: 'object',
+      properties: {
+        first: Done,
+        list: { type: 'array', items: Done },
+        backup: Id,
+      },
+    };
+    const orders = { messages: { done: { payload: wrapper } } };
+    const publicEvents = { messages: { emit: { payload: Emit } } };
+    return {
+      channels: { orders, public: publicEvents },
+      operations: {
+        publish: { action: 'receive', channel: orders },
+        emit: { action: 'send', channel: publicEvents },
+      },
+      components: { schemas: { Done, Emit, Id } },
+    };
+  }
+
+  const nested: NativePayloadEdit = {
+    ...typeEdit('/components/schemas/Done/properties/orderId/type'),
+    override: 'non-breaking',
+  };
+  const backup = typeEdit(
+    '/channels/orders/messages/done/payload/properties/backup/type',
+  );
+  const eventId = typeEdit(
+    '/channels/public/messages/emit/payload/properties/eventId/type',
+  );
+  const native = [
+    nested,
+    backup,
+    eventId,
+    typeEdit('/components/schemas/Id/type'),
+    typeEdit(
+      '/channels/orders/messages/done/payload/properties/first/properties/orderId/type',
+    ),
+    typeEdit(
+      '/channels/orders/messages/done/payload/properties/list/items/properties/orderId/type',
+    ),
+  ];
+  expect(
+    reconcilePayloadEdits(
+      document('string'),
+      document('integer'),
+      native,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: nested,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      operation: 'publish',
+      schemaPath: '/properties/backup/type',
+      native: backup,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      operation: 'emit',
+      schemaPath: '/properties/eventId/type',
+      native: eventId,
+    }),
+  ]);
+});

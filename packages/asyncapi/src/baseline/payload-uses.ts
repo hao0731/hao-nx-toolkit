@@ -218,24 +218,34 @@ export function pathsRelativeTo(
         (role === 'channel' &&
           collection[3] === 'messages' &&
           aliasedField === 'payload')));
-  if (!component && !messagePayload) return [];
+  if (!component && !messagePayload) return { evidence: [], scope: [] };
 
   let cursor: unknown = document;
-  let relatives: string[] = [];
+  let evidence: string[] = [];
+  let componentScope: string[] = [];
   for (let index = 0; index <= segments.length; index++) {
     const suffix =
       index < segments.length ? '/' + segments.slice(index).join('/') : '';
-    if (cursor === root) return [suffix];
     const schema = record(cursor);
     if (schema && component) {
-      const aliases = schemas.get(schema);
-      if (aliases) relatives = aliases.map((relative) => relative + suffix);
+      const occurrences = schemas.get(schema);
+      const paths = occurrences?.map((relative) => relative + suffix);
+      // Only the named component scopes its decision. Deeper shared schema
+      // objects can supply evidence for other paths without inheriting it.
+      if (index === 3) componentScope = paths ?? [];
+      if (paths) evidence = paths;
+    }
+    if (cursor === root) {
+      return {
+        evidence: [suffix],
+        scope: component ? componentScope : [suffix],
+      };
     }
     cursor = (cursor as Document | undefined)?.[
       pointerSegment(segments[index] ?? '')
     ];
   }
-  return relatives;
+  return { evidence, scope: componentScope };
 }
 
 // Start at the schema roots visited by the parser's anonymous naming pass.

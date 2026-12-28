@@ -93,7 +93,7 @@ export function reconcilePayloadEdits(
   for (const use of matchPayloadUses(before, after)) {
     const priorSchemas = indexPayloadSchemas(use.before);
     const currentSchemas = indexPayloadSchemas(use.after);
-    const occurrences = new Map<string, NativePayloadEdit[]>();
+    const occurrences = new Map<string, Map<NativePayloadEdit, boolean>>();
     for (const edit of edits) {
       const prior = pathsRelativeTo(
         before,
@@ -107,36 +107,42 @@ export function reconcilePayloadEdits(
         use.after,
         currentSchemas,
       );
-      for (const relative of prior.filter((path) => current.includes(path))) {
-        const group = occurrences.get(relative) ?? [];
-        group.push(edit);
+      const applies = use.applies(edit.path);
+      for (const relative of prior.evidence) {
+        if (!current.evidence.includes(relative)) continue;
+        const group = occurrences.get(relative) ?? new Map();
+        group.set(
+          edit,
+          applies &&
+            prior.scope.includes(relative) &&
+            current.scope.includes(relative),
+        );
         occurrences.set(relative, group);
       }
     }
-    const applies = ({ path }: NativePayloadEdit) => use.applies(path);
-    const related = new Map<NativePayloadEdit, Set<string>>();
+    const related = new Map<NativePayloadEdit, Map<string, boolean>>();
     for (const [relative, group] of occurrences) {
-      const applicable = group.filter(applies);
+      const applicable = [...group.keys()].filter((edit) => group.get(edit));
       const overrides = applicable.filter(
         ({ override }) => override !== undefined,
       );
       const native = applicable.filter(({ type }) => type !== 'unclassified');
       const winners = overrides.length ? overrides : native;
-      const undecided = group.filter(isUndecided);
+      const undecided = [...group.keys()].filter(isUndecided);
       if (winners.length) {
         for (const winner of winners) {
           const evidence =
             authoritative.get(winner) ?? new Set<NativePayloadEdit>();
-          for (const edit of group) evidence.add(edit);
+          for (const edit of group.keys()) evidence.add(edit);
           authoritative.set(winner, evidence);
         }
         for (const edit of undecided) consumed.add(edit);
         if (overrides.length) for (const edit of native) consumed.add(edit);
       } else if (undecided.length) {
         // The decision is local to this use, but its evidence includes every alias.
-        for (const edit of group) {
-          const paths = related.get(edit) ?? new Set();
-          paths.add(relative);
+        for (const [edit, applicable] of group) {
+          const paths = related.get(edit) ?? new Map();
+          paths.set(relative, applicable);
           related.set(edit, paths);
         }
       }
@@ -158,10 +164,15 @@ export function reconcilePayloadEdits(
     for (const finding of findings) {
       if (finding.result === 'unknown') continue;
       const nativeEdits: NativePayloadEdit[] = [];
+      const applicableEdits: NativePayloadEdit[] = [];
       for (const [edit, relatives] of related) {
-        const paths = [...relatives].filter((path) => covers(finding, path));
+        const paths = [...relatives.keys()].filter((path) =>
+          covers(finding, path),
+        );
         if (!paths.length) continue;
         nativeEdits.push(edit);
+        if (paths.some((path) => relatives.get(path)))
+          applicableEdits.push(edit);
         if (isUndecided(edit)) consumed.add(edit);
         const previous = covered.get(edit) ?? new Set();
         for (const path of paths) previous.add(path);
@@ -169,7 +180,7 @@ export function reconcilePayloadEdits(
       }
       if (!nativeEdits.length) continue;
       const native =
-        representative(nativeEdits.filter(applies)) ??
+        representative(applicableEdits) ??
         representative(nativeEdits.filter(isUndecided));
       if (!native) continue;
       results.push({
