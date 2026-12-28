@@ -1,5 +1,15 @@
 import { readWorkspaceFile } from '../config/files';
 import { resolveAsyncApiTool } from '../tools/resolve';
+import {
+  builtinPayloadAnalyzer,
+  type PayloadAnalyzer,
+} from './payload-analyzer';
+import {
+  nativeDecision,
+  reconcilePayloadEdits,
+  type EffectiveEdit,
+  type NativePayloadEdit,
+} from './payload-reconcile';
 
 const nativeClassifications = [
   'breaking',
@@ -25,15 +35,6 @@ const contentAction = (
   return warns ? 'warn' : 'fail';
 };
 
-type NativeEdit = {
-  action: 'add' | 'remove' | 'edit';
-  path: string;
-  type: NativeClassification;
-  isArrayIndex?: boolean;
-  before?: unknown;
-  after?: unknown;
-};
-
 export interface Finding {
   classification: Classification;
   action: Decision;
@@ -44,7 +45,15 @@ export interface Finding {
   path?: string;
   project?: string;
   policy?: CompatibilityPolicy;
-  nativeAction?: NativeEdit['action'];
+  nativeAction?: NativePayloadEdit['action'];
+  nativeClassification?: NativeClassification;
+  classificationSource?: EffectiveEdit['classificationSource'];
+  nativeEdits?: ReturnType<typeof nativeEvidence>[];
+  analyzer?: EffectiveEdit['analyzer'];
+  operation?: string;
+  direction?: EffectiveEdit['direction'];
+  messageName?: string;
+  schemaPath?: string;
   isArrayIndex?: boolean;
   before?: unknown;
   after?: unknown;
@@ -54,7 +63,7 @@ type Document = Record<string, unknown>;
 
 type NativeOverride = Record<
   string,
-  Record<NativeEdit['action'], NativeClassification>
+  Record<NativePayloadEdit['action'], NativeClassification>
 >;
 
 export function readOverride(
@@ -96,6 +105,56 @@ export function readOverride(
   }
 }
 
+function nativeEvidence({
+  type,
+  action,
+  override,
+  ...evidence
+}: NativePayloadEdit) {
+  return {
+    ...evidence,
+    nativeClassification: type,
+    nativeAction: action,
+    ...(override === undefined ? {} : { overrideClassification: override }),
+  };
+}
+
+function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
+  const { native, nativeEdits, classification, reason, ...metadata } = edit;
+  const evidence = nativeEvidence(native);
+  return {
+    ...evidence,
+    ...metadata,
+    ...(nativeEdits === undefined
+      ? {}
+      : { nativeEdits: nativeEdits.map(nativeEvidence) }),
+    classification,
+    action: contentAction(classification, policy),
+    severity:
+      classification === 'unclassified' ? 'review-required' : classification,
+    location: native.path,
+    message:
+      reason ??
+      `AsyncAPI ${native.action} at ${native.path || '/'} classified as ${classification}.`,
+  };
+}
+
+const differentClassification = (value: NativeClassification) =>
+  value === 'breaking' ? 'non-breaking' : 'breaking';
+
+function probeOverrides(overrides: NativeOverride): NativeOverride {
+  return Object.fromEntries(
+    Object.entries(overrides).map(([path, rules]) => [
+      path,
+      {
+        add: differentClassification(rules.add),
+        remove: differentClassification(rules.remove),
+        edit: differentClassification(rules.edit),
+      },
+    ]),
+  );
+}
+
 export function resolveComparisonEngine(root: string) {
   const tool = resolveAsyncApiTool(root, '@asyncapi/diff');
   const { diff } = tool.load() as {
@@ -104,7 +163,7 @@ export function resolveComparisonEngine(root: string) {
       after: Document,
       config: { override?: NativeOverride },
     ) => {
-      getOutput(): { changes: NativeEdit[] };
+      getOutput(): { changes: NativePayloadEdit[] };
     };
   };
   return {
@@ -114,26 +173,47 @@ export function resolveComparisonEngine(root: string) {
       after: Document,
       policy: CompatibilityPolicy,
       override?: NativeOverride,
+      analyzer: PayloadAnalyzer | null = builtinPayloadAnalyzer,
     ): Finding[] {
+      let native: NativePayloadEdit[];
       try {
-        return diff(before, after, { override })
-          .getOutput()
-          .changes.map(({ action, path, type, ...details }) => ({
-            ...details,
-            classification: type,
-            action: contentAction(type, policy),
-            severity: type === 'unclassified' ? 'review-required' : type,
-            nativeAction: action,
-            location: path,
-            path,
-            message: `AsyncAPI ${action} at ${path || '/'} classified as ${type}.`,
-          }));
+        native = diff(before, after, {}).getOutput().changes;
+        if (override && Object.keys(override).length) {
+          const effective = diff(before, after, { override }).getOutput()
+            .changes;
+          // The native engine exposes classification but not the matched rule.
+          // Change every override's classification while retaining all patterns.
+          // Only edits that match an override can change classification.
+          const probe = diff(before, after, {
+            override: probeOverrides(override),
+          }).getOutput().changes;
+          native = native.map((edit, index) => {
+            const selected = effective[index];
+            const alternate = probe[index];
+            if (
+              selected?.path !== edit.path ||
+              selected.action !== edit.action ||
+              alternate?.path !== edit.path ||
+              alternate.action !== edit.action
+            )
+              throw new Error(
+                'Override classification returned different native edits.',
+              );
+            return selected.type === alternate.type
+              ? edit
+              : { ...edit, override: selected.type };
+          });
+        }
       } catch (cause) {
         throw new Error(
           `@asyncapi/diff could not compare the AsyncAPI bundles: ${cause instanceof Error ? cause.message : String(cause)}`,
           { cause },
         );
       }
+      const effective = analyzer
+        ? reconcilePayloadEdits(before, after, native, analyzer)
+        : native.map(nativeDecision);
+      return effective.map((edit) => toFinding(edit, policy));
     },
   };
 }

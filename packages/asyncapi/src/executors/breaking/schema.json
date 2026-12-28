@@ -25,6 +25,10 @@
       "pattern": "\\S",
       "description": "Workspace-relative entry in the historical Git snapshot."
     },
+    "payloadAnalyzer": {
+      "enum": ["builtin", "none"],
+      "description": "Direction-aware payload analyzer. Defaults to builtin when omitted at all levels."
+    },
     "overrideFile": {
       "type": "string",
       "minLength": 1,

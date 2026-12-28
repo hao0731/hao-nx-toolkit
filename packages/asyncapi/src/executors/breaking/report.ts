@@ -216,8 +216,11 @@ export async function emitReport(
       `Policy ${report.policy.mode} (unclassified: ${report.policy.unclassified}). Revision ${report.revision ?? 'unavailable'}. Engine ${report.engine.name}${report.engine.version ? '@' + report.engine.version : ''}.`,
     );
     for (const finding of report.findings) {
+      const context = finding.analyzer
+        ? ` [${finding.analyzer.name}@${finding.analyzer.version} ${finding.operation} ${finding.direction} ${finding.schemaPath || '/'}; native: ${finding.nativeClassification}]`
+        : '';
       console.log(
-        `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}: ${finding.message}`,
+        `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
     }
   }

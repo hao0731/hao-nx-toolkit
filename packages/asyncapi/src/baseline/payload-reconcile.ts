@@ -1,0 +1,183 @@
+import type {
+  PayloadAnalyzer,
+  PayloadDirection,
+  PayloadFinding,
+} from './payload-analyzer';
+import {
+  indexPayloadSchemas,
+  matchPayloadUses,
+  pathsRelativeTo,
+} from './payload-uses';
+import { pointer } from './pointer';
+
+export interface NativePayloadEdit {
+  path: string;
+  type: 'breaking' | 'non-breaking' | 'unclassified';
+  action: 'add' | 'remove' | 'edit';
+  before?: unknown;
+  after?: unknown;
+  isArrayIndex?: boolean;
+  override?: NativePayloadEdit['type'];
+}
+
+export interface EffectiveEdit {
+  classification: NativePayloadEdit['type'];
+  classificationSource: 'native' | 'override' | 'payload-analyzer';
+  native: NativePayloadEdit;
+  nativeEdits?: NativePayloadEdit[];
+  analyzer?: { name: string; version: string };
+  operation?: string;
+  messageName?: string;
+  direction?: PayloadDirection;
+  schemaPath?: string;
+  ruleId?: string;
+  reason?: string;
+}
+
+export function nativeDecision(native: NativePayloadEdit): EffectiveEdit {
+  return {
+    classification: native.override ?? native.type,
+    classificationSource: native.override === undefined ? 'native' : 'override',
+    native,
+  };
+}
+
+type Document = Record<string, unknown>;
+
+const within = (path: string, parent: string) =>
+  path === parent || path.startsWith(parent + '/');
+
+function covers(finding: PayloadFinding, path: string) {
+  return finding.coveredPaths.some((covered) => within(path, covered));
+}
+
+function representative(edits: NativePayloadEdit[]) {
+  return (
+    edits.find(({ path }) => path.startsWith('/channels/')) ??
+    edits.find(({ path }) => path.startsWith('/operations/')) ??
+    edits[0]
+  );
+}
+
+export function reconcilePayloadEdits(
+  before: Document,
+  after: Document,
+  edits: NativePayloadEdit[],
+  analyzer: PayloadAnalyzer,
+): EffectiveEdit[] {
+  const results: EffectiveEdit[] = [];
+  const consumed = new Set<NativePayloadEdit>();
+  const authoritative = new Map<NativePayloadEdit, Set<NativePayloadEdit>>();
+  const unresolved = new Set<NativePayloadEdit>();
+  for (const use of matchPayloadUses(before, after)) {
+    const priorSchemas = indexPayloadSchemas(use.before);
+    const currentSchemas = indexPayloadSchemas(use.after);
+    const occurrences = new Map<string, NativePayloadEdit[]>();
+    for (const edit of edits) {
+      const prior = pathsRelativeTo(
+        before,
+        edit.path,
+        use.before,
+        priorSchemas,
+      );
+      const current = pathsRelativeTo(
+        after,
+        edit.path,
+        use.after,
+        currentSchemas,
+      );
+      for (const relative of prior.filter((path) => current.includes(path))) {
+        const group = occurrences.get(relative) ?? [];
+        group.push(edit);
+        occurrences.set(relative, group);
+      }
+    }
+    const related = new Map<NativePayloadEdit, Set<string>>();
+    for (const [relative, group] of occurrences) {
+      const applicable = group.filter(
+        ({ path }) =>
+          !path.startsWith('/operations/') ||
+          path.startsWith('/operations' + pointer(use.operation) + '/'),
+      );
+      const overrides = applicable.filter(
+        ({ override }) => override !== undefined,
+      );
+      const native = applicable.filter(({ type }) => type !== 'unclassified');
+      const winners = overrides.length ? overrides : native;
+      const undecided = group.filter(
+        ({ type, override }) =>
+          type === 'unclassified' && override === undefined,
+      );
+      if (winners.length) {
+        for (const winner of winners) {
+          const evidence =
+            authoritative.get(winner) ?? new Set<NativePayloadEdit>();
+          for (const edit of group) evidence.add(edit);
+          authoritative.set(winner, evidence);
+        }
+        for (const edit of undecided) consumed.add(edit);
+        if (overrides.length) for (const edit of native) consumed.add(edit);
+      } else {
+        for (const edit of undecided) {
+          const paths = related.get(edit) ?? new Set();
+          paths.add(relative);
+          related.set(edit, paths);
+        }
+      }
+    }
+    if (!related.size) continue;
+    if (!use.direction) {
+      for (const edit of related.keys()) unresolved.add(edit);
+      continue;
+    }
+    const findings = analyzer.analyze({
+      before: use.before,
+      after: use.after,
+      schemaFormat: use.schemaFormat,
+      direction: use.direction,
+    });
+    const covered = new Map<NativePayloadEdit, Set<string>>();
+    for (const finding of findings) {
+      if (finding.result === 'unknown') continue;
+      const nativeEdits: NativePayloadEdit[] = [];
+      for (const [edit, relatives] of related) {
+        const paths = [...relatives].filter((path) => covers(finding, path));
+        if (!paths.length) continue;
+        nativeEdits.push(edit);
+        consumed.add(edit);
+        const previous = covered.get(edit) ?? new Set();
+        for (const path of paths) previous.add(path);
+        covered.set(edit, previous);
+      }
+      if (!nativeEdits.length) continue;
+      results.push({
+        classification:
+          finding.result === 'compatible' ? 'non-breaking' : 'breaking',
+        classificationSource: 'payload-analyzer',
+        native: representative(nativeEdits),
+        nativeEdits,
+        analyzer: { name: analyzer.name, version: analyzer.version },
+        operation: use.operation,
+        messageName: use.message,
+        direction: use.direction,
+        schemaPath: finding.path,
+        ruleId: finding.ruleId,
+        reason: finding.reason,
+      });
+    }
+    for (const [edit, relatives] of related) {
+      if (covered.get(edit)?.size !== relatives.size) unresolved.add(edit);
+    }
+  }
+  return [
+    ...edits.flatMap((edit) => {
+      const evidence = authoritative.get(edit);
+      if (evidence)
+        return [{ ...nativeDecision(edit), nativeEdits: [...evidence] }];
+      if (!consumed.has(edit) || unresolved.has(edit))
+        return [nativeDecision(edit)];
+      return [];
+    }),
+    ...results,
+  ];
+}

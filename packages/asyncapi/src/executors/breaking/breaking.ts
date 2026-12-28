@@ -63,6 +63,7 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
         current.document,
         report.policy,
         override,
+        resolved.payloadAnalyzer === 'none' ? null : undefined,
       );
       finishReport(report);
     } else {
@@ -103,6 +104,7 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
             current.document,
             report.policy,
             override,
+            resolved.payloadAnalyzer === 'none' ? null : undefined,
           ),
         );
         finishReport(report);

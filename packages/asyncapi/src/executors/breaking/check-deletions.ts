@@ -86,7 +86,13 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
         );
         report.findings.push(
           ...engine
-            .compare(before, after, renameOptions.policy, override)
+            .compare(
+              before,
+              after,
+              renameOptions.policy,
+              override,
+              renameOptions.payloadAnalyzer === 'none' ? null : undefined,
+            )
             .map((finding) => ({
               ...finding,
               location: '/projects/' + name + finding.location,

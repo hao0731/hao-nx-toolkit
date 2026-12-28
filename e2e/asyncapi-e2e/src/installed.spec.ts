@@ -326,7 +326,14 @@ it(
       };
       await mkdir(directory, { recursive: true });
       await writeFile(projectPath, JSON.stringify(project));
-      const document = shippingDocument();
+      const document = {
+        ...shippingDocument(),
+        operations: {
+          publish: { action: 'send', channel: { $ref: '#/channels/events' } },
+        },
+      };
+      const other = { name: 'Other', payload: { oneOf: [{ type: 'string' }] } };
+      Object.assign(document.channels.events.messages, { other });
       await writeFile(entry, JSON.stringify(document));
       await nx(['run', name + ':bundle', '--output-style=static']);
       await cp(
@@ -371,7 +378,13 @@ it(
             after: 'shipping-v2',
           }),
           expect.objectContaining({
-            classification: 'unclassified',
+            classification: 'breaking',
+            nativeClassification: 'unclassified',
+            classificationSource: 'payload-analyzer',
+            nativeAction: 'edit',
+            ruleId: 'payload-type-changed',
+            direction: 'send',
+            analyzer: { name: 'builtin', version: '1' },
             action: 'fail',
             location:
               '/channels/events/messages/updated/payload/properties/id/type',
@@ -386,7 +399,10 @@ it(
       const configPath = join(workspace, 'nx.json');
       const config = JSON.parse(await readFile(configPath, 'utf8'));
       config.plugins[0].options = {
-        breaking: { policy: { unclassified: 'error' } },
+        breaking: {
+          payloadAnalyzer: 'none',
+          policy: { unclassified: 'error' },
+        },
       };
       await writeFile(configPath, JSON.stringify(config));
       const metadata = {
@@ -395,6 +411,7 @@ it(
           breaking: {
             policy: { mode: 'warn' },
             overrideFile: undefined as string | undefined,
+            payloadAnalyzer: undefined as 'builtin' | undefined,
           },
         },
         asyncapiBreaking: { baselineFile: 'archive.yaml' },
@@ -426,12 +443,12 @@ it(
         policy: { mode: 'warn', unclassified: 'error' },
         decision: 'fail',
         success: false,
-        findings: [
+        findings: expect.arrayContaining([
           expect.objectContaining({
             classification: 'unclassified',
             action: 'fail',
           }),
-        ],
+        ]),
       });
       await compare('--policy.unclassified=warn');
       expect(await readReport()).toMatchObject({
@@ -439,13 +456,102 @@ it(
         policy: { mode: 'warn', unclassified: 'warn' },
         decision: 'warn',
         success: true,
-        findings: [
+        findings: expect.arrayContaining([
           expect.objectContaining({
             classification: 'unclassified',
             action: 'warn',
           }),
+        ]),
+      });
+
+      metadata.asyncapi.breaking.payloadAnalyzer = 'builtin';
+      await writeFile(projectPath, JSON.stringify({ name, nx: { metadata } }));
+      await compare();
+      expect(await readReport()).toMatchObject({
+        status: 'breaking',
+        decision: 'warn',
+        findings: [
+          expect.objectContaining({
+            ruleId: 'payload-type-changed',
+            action: 'warn',
+          }),
         ],
       });
+      await expect(compare('--payloadAnalyzer=none')).rejects.toThrow();
+      expect(await readReport()).toMatchObject({ status: 'review-required' });
+      await expect(compare('--payloadAnalyzer=foreign')).rejects.toThrow(
+        /payloadAnalyzer/,
+      );
+      await expect(
+        nx([
+          'run',
+          name + ':breaking',
+          '--payloadAnalyzer=builtin',
+          '--policy.mode=enforce',
+          '--format=text',
+          '--output-style=static',
+        ]),
+      ).rejects.toThrow(
+        /payload-type-changed[^\n]*builtin@1 publish send[^\n]*native: unclassified/,
+      );
+
+      const unclassified = {
+        add: 'unclassified',
+        remove: 'unclassified',
+        edit: 'unclassified',
+      };
+      const prefix = '/channels/*/messages/*/payload/properties';
+      await writeFile(
+        join(workspace, 'payload-rules.json'),
+        JSON.stringify({
+          [prefix]: unclassified,
+          [prefix + '/*']: unclassified,
+          [prefix + '/*/type']: unclassified,
+        }),
+      );
+      await expect(
+        compare('--overrideFile=payload-rules.json'),
+      ).rejects.toThrow();
+      expect(await readReport()).toMatchObject({
+        status: 'review-required',
+        decision: 'fail',
+        findings: [
+          expect.objectContaining({
+            classificationSource: 'override',
+            classification: 'unclassified',
+          }),
+        ],
+      });
+
+      other.payload.oneOf[0].type = 'integer';
+      await writeFile(entry, JSON.stringify(document));
+      await expect(compare()).rejects.toThrow();
+      expect(await readReport()).toMatchObject({
+        decision: 'fail',
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            ruleId: 'payload-type-changed',
+            classification: 'breaking',
+            action: 'warn',
+          }),
+          expect.objectContaining({
+            path: '/channels/events/messages/other/payload/oneOf/0/type',
+            classification: 'unclassified',
+            action: 'fail',
+          }),
+        ]),
+      });
+      await writeFile(join(workspace, 'invalid.yaml'), 'asyncapi: [');
+      await expect(
+        compare('--baselineFile=invalid.yaml', '--policy.mode=warn'),
+      ).rejects.toThrow(/invalid\.yaml/);
+      expect(await readReport()).toMatchObject({
+        status: 'error',
+        decision: 'fail',
+        success: false,
+      });
+      other.payload.oneOf[0].type = 'string';
+      metadata.asyncapi.breaking.payloadAnalyzer = undefined;
 
       // Compare the same address edit with a project-relative native override.
       document.channels.events.address = 'shipping-v2';
@@ -543,6 +649,186 @@ it(
         stdout: expect.stringContaining('"success": false'),
       });
       expect(await readFile(templatedPath, 'utf8')).toBe(unrelated);
+    }),
+  120_000,
+);
+
+it(
+  'reconciles shared payload edits for selected operations across Git, artifacts and a verified rename',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run, local }) => {
+      const project = 'shared-events';
+      const directory = 'contracts/asyncapi/' + project;
+      const entry = join(workspace, directory, 'asyncapi.json');
+      const projectPath = join(workspace, directory, 'project.json');
+      await nx(governanceArgs);
+      await nx([
+        'generate',
+        pluginName + ':contract',
+        '--name=' + project,
+        '--format=json',
+        '--no-interactive',
+      ]);
+      const channel = { $ref: '#/channels/events' };
+      const selects = (name: string) => [
+        { $ref: '#/channels/events/messages/' + name },
+      ];
+      const values = ['published'];
+      const document = {
+        asyncapi: '3.0.0',
+        info: { title: 'Shared events', version: '1.0.0' },
+        channels: {
+          events: {
+            address: 'shared-events',
+            messages: {
+              shared: { $ref: '#/components/messages/Shared' },
+              other: { name: 'Other', payload: { type: 'boolean' } },
+            },
+          },
+        },
+        operations: {
+          publish: { action: 'send', channel, messages: selects('shared') },
+          consume: { action: 'receive', channel, messages: selects('shared') },
+          skip: { action: 'send', channel, messages: selects('other') },
+        },
+        components: {
+          messages: {
+            Shared: {
+              name: 'Shared',
+              payload: { $ref: '#/components/schemas/Payload' },
+            },
+          },
+          schemas: {
+            Payload: {
+              type: 'object',
+              properties: { 'note/type~': { type: 'string', enum: values } },
+            },
+          },
+        },
+      };
+      await writeFile(entry, JSON.stringify(document));
+      await nx(['run', project + ':bundle']);
+      await cp(
+        join(workspace, 'dist/contracts/asyncapi', project, 'asyncapi.yaml'),
+        join(workspace, 'archived.yaml'),
+      );
+      const flattened = await local('@asyncapi/bundler')([entry]);
+      await writeFile(join(workspace, 'flattened.yaml'), flattened.yml());
+      const git = (args: string[]) => run('git', args);
+      await git(['init', '-q']);
+      await git(['add', 'nx.json', directory]);
+      await git([
+        '-c',
+        'user.name=Contract Fixture',
+        '-c',
+        'user.email=fixture@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-qm',
+        'Enroll shared event contract',
+      ]);
+      const base = (await git(['rev-parse', 'HEAD'])).stdout;
+      values.push('draft');
+      await writeFile(entry, JSON.stringify(document));
+
+      async function verify(name: string, target: string, baseline: string) {
+        await expect(
+          nx([
+            'run',
+            name + ':' + target,
+            baseline,
+            '--format=json',
+            '--output-style=static',
+            '--reportFile=reports/{protocol}/{projectName}.json',
+          ]),
+        ).rejects.toThrow();
+        const report = JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', name + '.json'),
+            'utf8',
+          ),
+        );
+        expect(report).toMatchObject({
+          status: 'breaking',
+          decision: 'fail',
+          success: false,
+        });
+        expect(
+          report.findings,
+          JSON.stringify(
+            report.findings.map(
+              (finding: { path: string; classification: string }) => [
+                finding.path,
+                finding.classification,
+              ],
+            ),
+          ),
+        ).toHaveLength(2);
+        expect(report.findings).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              operation: 'publish',
+              direction: 'send',
+              classification: 'breaking',
+              action: 'fail',
+            }),
+            expect.objectContaining({
+              operation: 'consume',
+              direction: 'receive',
+              classification: 'non-breaking',
+              action: 'pass',
+            }),
+          ]),
+        );
+        for (const finding of report.findings) {
+          expect(finding).toMatchObject({
+            schemaPath: '/properties/note~1type~0/enum',
+            ruleId: 'payload-enum-changed',
+            nativeEdits: expect.arrayContaining([
+              expect.objectContaining({
+                path: '/components/schemas/Payload/properties/note~1type~0/enum/1',
+              }),
+              expect.objectContaining({
+                path: '/operations/skip/channel/messages/shared/payload/properties/note~1type~0/enum/1',
+              }),
+            ]),
+          });
+        }
+      }
+
+      await verify(project, 'breaking', '--against=' + base);
+      await verify(project, 'breaking', '--baselineFile=archived.yaml');
+
+      await expect(
+        nx([
+          'run',
+          project + ':breaking',
+          '--baselineFile=flattened.yaml',
+          '--format=json',
+          '--output-style=static',
+        ]),
+      ).rejects.toMatchObject({
+        stdout: expect.stringContaining('"classification": "unclassified"'),
+      });
+
+      const renamed = 'renamed-shared-events';
+      const contract = JSON.parse(await readFile(projectPath, 'utf8'));
+      await writeFile(
+        projectPath,
+        JSON.stringify({ ...contract, name: renamed }),
+      );
+      const nxPath = join(workspace, 'nx.json');
+      const config = JSON.parse(await readFile(nxPath, 'utf8'));
+      config.plugins[0].options = {
+        breaking: { renames: { [project]: renamed } },
+      };
+      await writeFile(nxPath, JSON.stringify(config));
+      await verify(
+        'asyncapi-governance',
+        'check-deletions',
+        '--against=' + base,
+      );
     }),
   120_000,
 );
@@ -3324,6 +3610,7 @@ async function verifyAddresslessCompatibility(
       'run',
       project + ':breaking',
       '--baselineFile=' + baseline,
+      '--payloadAnalyzer=none',
       '--format=json',
       '--output-style=static',
     ]);

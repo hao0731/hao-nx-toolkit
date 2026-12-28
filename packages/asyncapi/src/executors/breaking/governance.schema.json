@@ -10,6 +10,10 @@
       "pattern": "\\S",
       "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
     },
+    "payloadAnalyzer": {
+      "enum": ["builtin", "none"],
+      "description": "Direction-aware payload analyzer. Defaults to builtin when omitted at all levels."
+    },
     "overrideFile": {
       "type": "string",
       "minLength": 1,

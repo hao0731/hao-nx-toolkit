@@ -4,6 +4,7 @@ import { dirname, join, posix } from 'node:path';
 import { validateDocument, withStagedDocuments } from '../../tools/parser';
 import { resolveAsyncApiTool } from '../../tools/resolve';
 import { assertBundleOutputPath, relativePath } from '../../generators/paths';
+import { preserveComponentReferences } from '../../config/preserve-component-references';
 import { collectLocalDocuments } from '../../config/sources';
 import { contractFiles, workspacePath } from '../contract';
 
@@ -50,10 +51,14 @@ const bundle: PromiseExecutor<BundleOptions> = async ({ output }, context) => {
   const build = resolveAsyncApiTool(context.root, '@asyncapi/bundler').load();
   const yaml = await withStagedDocuments(documents, async (root) => {
     const result = await build([join(root, entry)]);
-    const text: unknown = result.yml();
-    if (typeof text !== 'string' || !text.trim()) {
+    const bundled: unknown = result.yml();
+    if (typeof bundled !== 'string' || !bundled.trim()) {
       throw new Error(`AsyncAPI bundler did not produce YAML for "${entry}".`);
     }
+    const source = documents.get(entry);
+    if (source === undefined)
+      throw new Error(`Missing AsyncAPI document "${entry}".`);
+    const text = preserveComponentReferences(source, bundled, entry);
     collectLocalDocuments(relative, (file) => {
       if (file === relative) return text;
       throw new Error(

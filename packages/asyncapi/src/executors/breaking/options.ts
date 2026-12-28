@@ -10,6 +10,7 @@ export interface BreakingOptions {
   format?: 'text' | 'json';
   reportFile?: string;
   overrideFile?: string;
+  payloadAnalyzer?: 'builtin' | 'none';
   policy?: Partial<CompatibilityPolicy>;
   renames?: Record<string, string>;
 }
@@ -52,6 +53,12 @@ export function resolveBreakingOptions(
       delete result.baselineFile;
       delete result.baselineEntry;
     }
+    if (
+      layerOptions.payloadAnalyzer !== undefined &&
+      layerOptions.payloadAnalyzer !== 'builtin' &&
+      layerOptions.payloadAnalyzer !== 'none'
+    )
+      throw new Error('Set payloadAnalyzer to builtin or none.');
     if (layerOptions.policy !== undefined) {
       const layerPolicy = layerOptions.policy;
       if (
