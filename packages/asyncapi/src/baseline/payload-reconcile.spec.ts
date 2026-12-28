@@ -620,9 +620,7 @@ it('keeps an explicit operation selection override local when message aliases sh
         consume: {
           action: 'receive',
           channel: raw ? ref('/channels/events') : channel,
-          messages: [
-            raw ? ref('/channels/events/messages/done~1~0') : message,
-          ],
+          messages: [raw ? ref('/channels/events/messages/done~1~0') : message],
         },
         emit: {
           action: 'send',
