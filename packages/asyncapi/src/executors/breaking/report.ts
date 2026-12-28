@@ -3,6 +3,7 @@ import { link, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { readWorkspaceFile, workspacePath } from '../../config/files';
 import type { Decision, Finding, PreviewFinding } from '../../baseline/compare';
+import type { CounterexampleEvidence } from '../../baseline/witness/counterexample';
 import {
   completePolicy,
   type PolicyOrigin,
@@ -208,6 +209,27 @@ function describeSchemaFormats(formats: Finding['schemaFormats']) {
     : `; formats: ${before} -> ${after}`;
 }
 
+function printCounterexample(finding: Finding & CounterexampleEvidence) {
+  const { changedConstraint, counterexample, counterexampleReason, direction } =
+    finding;
+  if (changedConstraint) {
+    const before = JSON.stringify(changedConstraint.before) ?? 'absent';
+    const after = JSON.stringify(changedConstraint.after) ?? 'absent';
+    console.log(`  Constraint changed from ${before} to ${after}.`);
+  }
+  if (counterexample !== undefined) {
+    const result =
+      direction === 'send'
+        ? 'current accepts, baseline rejects'
+        : 'baseline accepts, current rejects';
+    console.log(
+      `  Validated counterexample (${result}) ${JSON.stringify(counterexample)}`,
+    );
+  } else if (counterexampleReason) {
+    console.log(`  ${counterexampleReason}`);
+  }
+}
+
 export async function emitReport(
   context: ExecutorContext,
   report: Report,
@@ -277,6 +299,7 @@ export async function emitReport(
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
+      printCounterexample(finding as Finding & CounterexampleEvidence);
     }
     if (report.shadow) {
       console.log(

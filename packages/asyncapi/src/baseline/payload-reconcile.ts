@@ -9,6 +9,10 @@ import type { SchemaFormats } from './formats/registry';
 import type { PayloadReferenceDocuments } from './payload-references';
 import { observePayloadChanges } from './semantic/preview';
 import { pointer, pointerSegment } from './pointer';
+import {
+  counterexampleEvidence,
+  type CounterexampleEvidence,
+} from './witness/counterexample';
 import { indexDocumentSchemas, isSchemaIdPath } from './payload-uses';
 
 export interface NativePayloadEdit {
@@ -21,7 +25,7 @@ export interface NativePayloadEdit {
   override?: NativePayloadEdit['type'];
 }
 
-export interface EffectiveEdit {
+export interface EffectiveEdit extends CounterexampleEvidence {
   classification: NativePayloadEdit['type'];
   classificationSource: 'native' | 'override' | 'payload-analyzer';
   native?: NativePayloadEdit;
@@ -238,6 +242,15 @@ export function reconcilePayloadEdits(
       native: winner,
       ...(winner === undefined ? { path: payloadPath + verdict.path } : {}),
       schemaPath: verdict.path,
+      ...(/^(payload|message-headers)-/.test(verdict.ruleId) &&
+      classification !== 'non-breaking'
+        ? counterexampleEvidence(
+            observation.before,
+            observation.after,
+            direction,
+            verdict,
+          )
+        : {}),
       reason: conflicting
         ? `Native classified this change as breaking, but semantic analysis proved it compatible. ${verdict.reason}`
         : override
