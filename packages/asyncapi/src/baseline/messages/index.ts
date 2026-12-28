@@ -14,6 +14,7 @@ import {
   type SelectionMatch,
 } from './selection-evidence';
 import { parserAliasEvidence, permutedAliasEvidence } from './aliases';
+import { matchUniqueMessageIdentities } from './identity';
 import { messageAnnotations } from './annotations';
 import { observeMetadataChanges, observeUnusedDefaultChange } from './metadata';
 import {
@@ -133,6 +134,10 @@ function matchedSelections(
 }
 
 function stableSelectionScopes(source: Operation, target: Operation) {
+  const matches = matchUniqueMessageIdentities(
+    target.messageIdentities,
+    source.messageIdentities,
+  );
   const selected = source.selection
     ? source.selection.flatMap(({ index, names }) =>
         names.length === 1 ? [[index, names[0]]] : [],
@@ -140,6 +145,7 @@ function stableSelectionScopes(source: Operation, target: Operation) {
     : [...source.messageIdentities.keys()].map((name) => [name, name]);
 
   return selected.flatMap(([slot, name]) =>
+    matches.has(name) ||
     source.messageIdentities.get(name) === target.messageIdentities.get(name)
       ? [pointer(slot)]
       : [],
@@ -180,27 +186,36 @@ function observeSelections(
       before: baseline.references,
       after: revision.references,
     };
+    const aliasEvidence = resolved
+      ? permutedAliasEvidence(
+          references,
+          before,
+          after,
+          operation,
+          reply,
+          native.filter((edit) => !positional.includes(edit)),
+        )
+      : [];
+    const explainedAliases = new Set(aliasEvidence.map(({ edit }) => edit));
+    const channelEvidence = channelSelectionEvidence(
+      before,
+      after,
+      previous,
+      current,
+      native.filter((edit) => !explainedAliases.has(edit)),
+    );
     const evidence = [
       ...positional.map((edit) => ({
         edit,
         applicable: true,
         scopedPaths: [edit.path.slice(path.length)],
       })),
-      ...channelSelectionEvidence(before, after, previous, current, native),
+      ...channelEvidence,
       ...(components.get(after) ?? []),
       ...(equivalent && resolved
         ? parserAliasEvidence(references, before, after, native)
         : []),
-      ...(resolved
-        ? permutedAliasEvidence(
-            references,
-            before,
-            after,
-            operation,
-            reply,
-            native.filter((edit) => !positional.includes(edit)),
-          )
-        : []),
+      ...aliasEvidence,
     ];
     if (
       !evidence.length &&
@@ -269,7 +284,13 @@ function observeSelections(
       (ambiguous ||
         (observation.selectionListScopes &&
           positional.some(({ path: nativePath }) => nativePath === path)))
-        ? partitionSelection(observation, oldSelection, newSelection, overlaps)
+        ? partitionSelection(
+            observation,
+            oldSelection,
+            newSelection,
+            overlaps,
+            channelEvidence,
+          )
         : [observation]),
     );
   }

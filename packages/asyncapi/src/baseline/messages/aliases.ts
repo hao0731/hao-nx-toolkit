@@ -23,17 +23,12 @@ function hasUniqueSelection(
   return aliases.length === 1 && aliases[0] === name;
 }
 
-function inAliasRotation(
+function isMovedAlias(
   matches: ReadonlyMap<string, string>,
   oldName: string,
   newName: string,
 ) {
-  if (oldName === newName || matches.get(newName) !== oldName) return false;
-  // The matches are one-to-one, so following the old aliases either closes
-  // this cycle or reaches an alias that has no unique match.
-  let alias: string | undefined = oldName;
-  while (alias !== undefined && alias !== newName) alias = matches.get(alias);
-  return alias === newName;
+  return oldName !== newName && matches.get(newName) === oldName;
 }
 
 function generatedAliasEvidence(
@@ -95,8 +90,8 @@ export function parserAliasEvidence(
     references,
     native,
     (oldName, newName, component) =>
-      // Closed rotations are handled with the other channel alias evidence.
-      !inAliasRotation(channelAliases, oldName, newName) &&
+      // Unique channel aliases are handled with the other channel evidence.
+      !isMovedAlias(channelAliases, oldName, newName) &&
       hasUniqueSelection(before, oldName, component) &&
       hasUniqueSelection(after, newName, component),
   );
@@ -124,45 +119,61 @@ export function permutedAliasEvidence(
   reply: boolean,
   native: readonly NativePayloadEdit[],
 ): ChangeObservation['native'] {
-  const oldOrigins = new Map<string, string>();
-  const newOrigins = new Map<string, string>();
-  // The native diff exposes the full channel even for an operation that
-  // selects just one message. Prove both identities at each reused alias
-  // using the channel, without widening the operation's semantic selection.
+  function componentOrigins(
+    document: PayloadReferenceDocuments['before'],
+    use: ResolvedOperation,
+  ) {
+    const origins = new Map<string, string>();
+    for (const [name, identity] of use.messageIdentities) {
+      if (!identity.startsWith('/components/messages/')) continue;
+      for (const path of messageAttributePaths(
+        document,
+        use,
+        operation,
+        name,
+        '',
+        reply,
+      ))
+        origins.set(path, identity);
+    }
+    return origins;
+  }
+
+  // The native diff exposes the full channel even when the operation selects
+  // just one member. Prove alias movement from the channel references.
   const channelAliases = matchUniqueMessageIdentities(
     before.messageIdentities,
     after.messageIdentities,
   );
-  for (const [name, oldName] of channelAliases) {
-    const identity = after.messageIdentities.get(name);
-    if (!identity?.startsWith('/components/messages/')) continue;
-    for (const path of messageAttributePaths(
-      references.before,
-      before,
-      operation,
-      oldName,
-      '',
-      reply,
-    ))
-      oldOrigins.set(path, identity);
-    for (const path of messageAttributePaths(
-      references.after,
-      after,
-      operation,
-      name,
-      '',
-      reply,
-    ))
-      newOrigins.set(path, identity);
-  }
+  const retainedComponents = new Set(
+    [...channelAliases.keys()].map((name) => after.messageIdentities.get(name)),
+  );
+  const oldOrigins = componentOrigins(references.before, before);
+  const newOrigins = componentOrigins(references.after, after);
   const permutations = [...oldOrigins].flatMap(([path, previous]) => {
     const current = newOrigins.get(path);
-    return current !== undefined && previous !== current
+    return current !== undefined &&
+      previous !== current &&
+      (retainedComponents.has(previous) || retainedComponents.has(current))
       ? [{ path, previous, current }]
       : [];
   });
   const positions: ChangeObservation['native'] = native.flatMap((edit) => {
     if (edit.override !== undefined) return [];
+    const [origins, otherOrigins, otherDocument] =
+      edit.action === 'add'
+        ? [newOrigins, oldOrigins, references.before]
+        : [oldOrigins, newOrigins, references.after];
+    if (
+      edit.action !== 'edit' &&
+      retainedComponents.has(origins.get(edit.path)) &&
+      !otherOrigins.has(edit.path) &&
+      atPath(otherDocument, edit.path) === undefined
+    ) {
+      // A proven identity moved to a different alias. The membership edit
+      // changes the representation of the channel, even if the use changes.
+      return [{ edit, applicable: true, scopedPaths: [] }];
+    }
     const position = permutations.find(({ path }) =>
       edit.path.startsWith(path + '/'),
     );
@@ -182,8 +193,8 @@ export function permutedAliasEvidence(
       )
         return [];
     }
-    // The native path compares two distinct definitions. The unchanged
-    // component paths still retain any native edits to either definition.
+    // This position compares different definitions. Their component paths
+    // still retain real membership and constraint changes.
     return [{ edit, applicable: true, scopedPaths: [] }];
   });
   return [
@@ -193,7 +204,7 @@ export function permutedAliasEvidence(
       native,
       (oldName, newName, component) =>
         after.messageIdentities.get(newName) === component &&
-        inAliasRotation(channelAliases, oldName, newName),
+        isMovedAlias(channelAliases, oldName, newName),
     ),
   ];
 }

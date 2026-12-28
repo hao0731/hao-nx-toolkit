@@ -96,6 +96,7 @@ type Identity = string | undefined;
 export function overlappingChanges(before: Variants, after: Variants) {
   const removed = new Set<Identity>();
   const added = new Set<Identity>();
+  const possibleReplacements = new Set<Identity>();
   for (const [oldId, oldMessage] of before) {
     for (const [newId, newMessage] of after) {
       if (oldId === newId || (after.has(oldId) && before.has(newId))) continue;
@@ -105,9 +106,12 @@ export function overlappingChanges(before: Variants, after: Variants) {
         !distinctTag(oldMessage.headers, newMessage.headers)
       ) {
         if (!after.has(oldId)) removed.add(oldId);
-        if (!before.has(newId)) added.add(newId);
+        if (!before.has(newId)) {
+          added.add(newId);
+          if (!after.has(oldId)) possibleReplacements.add(oldId);
+        }
       }
     }
   }
-  return { removed, added };
+  return { removed, added, possibleReplacements };
 }

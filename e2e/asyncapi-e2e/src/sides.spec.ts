@@ -1036,3 +1036,303 @@ it('honors both sides when explicitly covered for an unresolved schema replaceme
     ]),
   );
 }, 120_000);
+
+function patternSelection(
+  direction: Direction,
+  reply: boolean,
+  members: readonly string[],
+  selection?: readonly string[],
+): Document {
+  const contract = taggedSelection(direction, false, reply, members);
+  const { exchange } = contract.operations as Record<string, Document>;
+  const use = reply ? (exchange.reply as Document) : exchange;
+  if (selection)
+    use.messages = selection.map((name) =>
+      ref('/channels/events/messages/' + name),
+    );
+  return {
+    ...contract,
+    components: {
+      messages: Object.fromEntries(
+        members.map((name) => [
+          name,
+          {
+            payload:
+              name === 'C'
+                ? { type: 'number' }
+                : { type: 'string', pattern: '^' + name.toLowerCase() },
+          },
+        ]),
+      ),
+    },
+  };
+}
+
+it('retains an independent native removal alongside a compatible list transition', async () => {
+  const path = '/operations/exchange/messages';
+  const member = '/channels/events/messages/B';
+  const { rows, details } = await compare(
+    patternSelection('receive', false, ['A', 'B', 'C'], ['A', 'B']),
+    patternSelection('receive', false, ['A', 'C']),
+    'receive',
+    ['/operations', '/operations/exchange', path],
+    { unclassified: 'warn' },
+  );
+
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        path: member,
+        direction: 'receive',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'unknown',
+        classificationSource: 'native',
+        nativeClassification: 'breaking',
+        nativeAction: 'remove',
+        action: 'fail',
+      }),
+    ]),
+  );
+  expect(details.artifact.decision).toBe('fail');
+}, 120_000);
+
+function aliasSelection(
+  direction: Direction,
+  reply: boolean,
+  aliases: readonly [string, string],
+  explicit: boolean,
+): Document {
+  const selection = explicit ? [aliases[0]] : undefined;
+  const contract = patternSelection(direction, reply, aliases, selection);
+  const channels = contract.channels as Record<string, Document>;
+  channels.events.messages = {
+    [aliases[0]]: ref('/components/messages/A'),
+    [aliases[1]]: ref('/components/messages/B'),
+  };
+  return {
+    ...contract,
+    components: {
+      messages: {
+        A: { payload: { type: 'string', const: 'A' } },
+        B: { payload: { type: 'number' } },
+      },
+    },
+  };
+}
+
+it('narrows an implicit sender across an alias swap without parser reviews', async () => {
+  const { rows, details } = await compare(
+    aliasSelection('send', false, ['A', 'B'], false),
+    aliasSelection('send', false, ['B', 'A'], true),
+    'send',
+    [],
+  );
+
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        direction: 'send',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'compatible',
+        action: 'pass',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/channels/events/messages/A/payload/type',
+          }),
+        ]),
+      }),
+    ]),
+  );
+  expect(rows[0].findings.every(({ action }) => action === 'pass')).toBe(true);
+}, 120_000);
+
+it('applies a whole-list override to outgoing replies after an alias swap', async () => {
+  const path = '/operations/exchange/reply/messages';
+  const { rows, details } = await compare(
+    aliasSelection('send', true, ['A', 'B'], true),
+    aliasSelection('send', true, ['B', 'A'], false),
+    'send',
+    ['/operations', '/operations/exchange', '/operations/exchange/reply', path],
+    { unclassified: 'warn' },
+  );
+
+  expect(
+    rows[0].findings.filter(
+      ({ ruleId }) => ruleId === 'operation-message-selection',
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      path,
+      classificationSource: 'override',
+      nativeAction: 'remove',
+      semanticResult: 'incompatible',
+      action: 'pass',
+    }),
+  ]);
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].preview).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        location: path,
+        direction: 'send',
+        proposed: { classification: 'breaking', action: 'fail' },
+        active: [
+          expect.objectContaining({
+            path,
+            classificationSource: 'override',
+            action: 'pass',
+          }),
+        ],
+        native: expect.arrayContaining([
+          expect.objectContaining({
+            path,
+            overrideClassification: 'non-breaking',
+          }),
+          expect.objectContaining({
+            path: '/channels/events/messages/A/payload/type',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('keeps a proven channel alias rename compatible during sender narrowing', async () => {
+  const { rows, details } = await compare(
+    aliasSelection('send', false, ['A', 'B'], false),
+    aliasSelection('send', false, ['First', 'Second'], true),
+    'send',
+    [],
+  );
+
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        ruleId: 'operation-message-selection',
+        semanticResult: 'compatible',
+        action: 'pass',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/channels/events/messages/A',
+            nativeAction: 'remove',
+          }),
+          expect.objectContaining({
+            path: '/channels/events/messages/First',
+            nativeAction: 'add',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+function addedAliasSelection() {
+  const contract = aliasSelection('send', false, ['B', 'C'], false);
+  const channels = contract.channels as Record<string, Document>;
+  const components = contract.components as {
+    messages: Record<string, Document>;
+  };
+  (channels.events.messages as Document).A = ref('/components/messages/C');
+  components.messages.C = { payload: { type: 'boolean' } };
+  return contract;
+}
+
+it('honors a separate component override for a newly occupied alias', async () => {
+  const path = '/operations/exchange/messages';
+  const component = '/components/messages/C';
+  const { rows, details } = await compare(
+    aliasSelection('send', false, ['A', 'B'], true),
+    addedAliasSelection(),
+    'send',
+    [
+      '/operations',
+      '/operations/exchange',
+      path,
+      '/components/messages',
+      component,
+    ],
+    { unclassified: 'warn' },
+  );
+
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        path: component,
+        ruleId: 'operation-message-selection',
+        classificationSource: 'override',
+        nativeAction: 'add',
+        action: 'pass',
+      }),
+    ]),
+  );
+}, 120_000);
+
+it.each([
+  { name: 'unchanged aliases', aliases: ['A', 'B'] },
+  { name: 'swapped aliases', aliases: ['B', 'A'] },
+] as const)(
+  'rejects narrowing incoming replies with $name',
+  async ({ aliases }) => {
+    const path = '/operations/exchange/reply/messages';
+    const { rows, details } = await compare(
+      aliasSelection('receive', true, ['A', 'B'], false),
+      aliasSelection('receive', true, aliases, true),
+      'receive',
+      [],
+      { unclassified: 'warn', shadow: false },
+    );
+
+    expect(details.artifact.decision).toBe('fail');
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          location: path,
+          direction: 'receive',
+          ruleId: 'operation-message-selection',
+          semanticResult: 'incompatible',
+          classification: 'breaking',
+          action: 'fail',
+        }),
+      ]),
+    );
+  },
+  120_000,
+);
+
+it('rejects a newly occupied alias when only the sender list is overridden', async () => {
+  const path = '/operations/exchange/messages';
+  const { rows, details } = await compare(
+    aliasSelection('send', false, ['A', 'B'], true),
+    addedAliasSelection(),
+    'send',
+    ['/operations', '/operations/exchange', path],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings.filter(({ action }) => action === 'fail')).toEqual([
+    expect.objectContaining({
+      direction: 'send',
+      ruleId: 'operation-message-selection',
+      semanticResult: 'incompatible',
+      nativeEdits: expect.arrayContaining([
+        expect.objectContaining({
+          path: '/components/messages/C',
+          nativeAction: 'add',
+        }),
+      ]),
+    }),
+  ]);
+}, 120_000);
