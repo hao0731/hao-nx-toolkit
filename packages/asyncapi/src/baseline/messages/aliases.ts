@@ -2,9 +2,12 @@ import type { NativePayloadEdit } from '../payload-reconcile';
 import type { PayloadReferenceDocuments } from '../payload-references';
 import { pointer, pointerSegment } from '../pointer';
 import type { ChangeObservation } from '../semantic/preview';
+import { messageAttributePaths } from './annotations';
+import { matchedMessages } from './identity';
 import { record, type ResolvedOperation } from './uses';
 
 const parserId = 'x-parser-unique-object-id';
+const parserName = 'x-parser-message-name';
 
 function hasUniqueSelection(
   use: ResolvedOperation,
@@ -66,4 +69,87 @@ export function parserAliasEvidence(
     }
   }
   return evidence;
+}
+
+function atPath(document: PayloadReferenceDocuments['before'], path: string) {
+  return path
+    .slice(1)
+    .split('/')
+    .map(pointerSegment)
+    .reduce<unknown>(
+      (parent, key) =>
+        parent && typeof parent === 'object' && Object.hasOwn(parent, key)
+          ? (parent as Record<string, unknown>)[key]
+          : undefined,
+      document,
+    );
+}
+
+export function permutedAliasEvidence(
+  references: PayloadReferenceDocuments,
+  before: ResolvedOperation,
+  after: ResolvedOperation,
+  operation: string,
+  reply: boolean,
+  native: readonly NativePayloadEdit[],
+): ChangeObservation['native'] {
+  const oldOrigins = new Map<string, string>();
+  const newOrigins = new Map<string, string>();
+  for (const { name, oldName } of matchedMessages(before, after)) {
+    const identity = after.messageIdentities.get(name);
+    if (
+      !identity?.startsWith('/components/messages/') ||
+      before.messageIdentities.get(oldName) !== identity
+    )
+      continue;
+    for (const path of messageAttributePaths(
+      references.before,
+      before,
+      operation,
+      oldName,
+      '',
+      reply,
+    ))
+      oldOrigins.set(path, identity);
+    for (const path of messageAttributePaths(
+      references.after,
+      after,
+      operation,
+      name,
+      '',
+      reply,
+    ))
+      newOrigins.set(path, identity);
+  }
+  const permutations = [...oldOrigins].flatMap(([path, previous]) => {
+    const current = newOrigins.get(path);
+    return current !== undefined && previous !== current
+      ? [{ path, previous, current }]
+      : [];
+  });
+  return native.flatMap((edit) => {
+    if (edit.override !== undefined) return [];
+    const position = permutations.find(({ path }) =>
+      edit.path.startsWith(path + '/'),
+    );
+    if (!position) return [];
+    const { path, previous, current } = position;
+    if (edit.path === path + '/' + parserName) {
+      const authored = [
+        [references.before, previous],
+        [references.after, current],
+      ] as const;
+      if (
+        authored.some(([document, component]) =>
+          [path, component].some((source) =>
+            Object.hasOwn(record(atPath(document, source)) ?? {}, parserName),
+          ),
+        )
+      )
+        return [];
+    }
+    // The native path compares two distinct definitions. The unchanged
+    // component paths still retain any native edits to either definition.
+    return [{ edit, applicable: true, scopedPaths: [] }];
+  });
 }

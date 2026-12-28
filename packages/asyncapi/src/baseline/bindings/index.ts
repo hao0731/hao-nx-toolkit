@@ -1,3 +1,4 @@
+import { matchedMessages } from '../messages/identity';
 import type { ComparisonBundle } from '../bundle';
 import {
   operationUses,
@@ -18,48 +19,6 @@ import {
   type Route,
   type Source,
 } from './observations';
-
-function selectedMessages(use: Operation) {
-  const definitions = new Map(use.messages);
-  const selected = use.selection?.flatMap(({ names }) =>
-    names.length === 1 ? names : [],
-  ) ?? [...definitions.keys()];
-  return new Map(selected.map((name) => [name, definitions.get(name)]));
-}
-
-function* matchedMessages(before: Operation, after: Operation) {
-  const oldMessages = selectedMessages(before);
-  const newMessages = selectedMessages(after);
-  const oldAliases = [...oldMessages.keys()].filter(
-    (name) => !newMessages.has(name),
-  );
-  const newAliases = [...newMessages.keys()].filter(
-    (name) => !oldMessages.has(name),
-  );
-
-  for (const [name, definition] of newMessages) {
-    let oldName = name;
-    if (!oldMessages.has(name)) {
-      const identity = after.messageIdentities.get(name);
-      if (identity === undefined) continue;
-      const matches = oldAliases.filter(
-        (alias) => before.messageIdentities.get(alias) === identity,
-      );
-      if (
-        matches.length !== 1 ||
-        newAliases.some(
-          (alias) =>
-            alias !== name && after.messageIdentities.get(alias) === identity,
-        )
-      )
-        continue;
-      oldName = matches[0];
-    }
-    const oldDefinition = oldMessages.get(oldName);
-    if (oldDefinition && definition)
-      yield { name, oldName, definition, oldDefinition };
-  }
-}
 
 function exchangeOrigin(operation: string, reply: boolean) {
   return reply ? ['operations', operation, 'reply'] : ['operations', operation];

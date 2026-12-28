@@ -6,6 +6,7 @@ import { pointer, pointerSegment } from '../pointer';
 import type { ChangeObservation } from '../semantic/preview';
 import { schemaValuesEqual } from '../schema/equality';
 import { messageAttributePaths } from './annotations';
+import { matchedMessages } from './identity';
 import {
   operationReplies,
   record,
@@ -26,17 +27,6 @@ function mediaType(value: unknown) {
   } catch {
     return undefined;
   }
-}
-
-function selectedMessages(use: ResolvedOperation) {
-  const selected = use.selection?.flatMap(({ names }) =>
-    names.length === 1 ? names : [],
-  );
-  return use.messages.filter(
-    (entry): entry is readonly [string, Document] =>
-      entry[1] !== undefined &&
-      (selected === undefined || selected.includes(entry[0])),
-  );
 }
 
 function aliasOf(
@@ -245,20 +235,18 @@ export function observeMetadataChanges(
       after.selectedChannels.length !== 1
     )
       continue;
-    const priorMessages = selectedMessages(before);
-    for (const [name, message] of selectedMessages(after)) {
-      const identity = after.messageIdentities.get(name);
-      const matches = priorMessages.filter(
-        ([oldName]) => before.messageIdentities.get(oldName) === identity,
-      );
-      const prior =
-        priorMessages.find(
-          ([oldName]) =>
-            name === oldName &&
-            before.selectedChannels[0] === after.selectedChannels[0],
-        ) ?? (matches.length === 1 ? matches[0] : undefined);
-      if (!prior) continue;
-      const [oldName, oldMessage] = prior;
+    for (const {
+      name,
+      oldName,
+      definition: message,
+      oldDefinition: oldMessage,
+    } of matchedMessages(before, after)) {
+      if (
+        before.selectedChannels[0] !== after.selectedChannels[0] &&
+        before.messageIdentities.get(oldName) !==
+          after.messageIdentities.get(name)
+      )
+        continue;
       const primary = '/channels' + pointer(after.selectedChannels[0]);
       const messagePath =
         (reply
@@ -287,24 +275,25 @@ export function observeMetadataChanges(
         const { suffix, alsoMatch = [], verdict, ...values } = change;
         const suffixes = [suffix, ...alsoMatch];
         const aliases = new Set(
-          suffixes.flatMap((attribute) => [
-            ...messageAttributePaths(
+          suffixes.flatMap((attribute) => {
+            const oldPaths = messageAttributePaths(
               baseline.references,
               before,
               operation,
               oldName,
               attribute,
               reply,
-            ),
-            ...messageAttributePaths(
+            );
+            const newPaths = messageAttributePaths(
               revision.references,
               after,
               operation,
               name,
               attribute,
               reply,
-            ),
-          ]),
+            );
+            return [...oldPaths].filter((path) => newPaths.has(path));
+          }),
         );
         if (
           suffix === '/contentType' &&

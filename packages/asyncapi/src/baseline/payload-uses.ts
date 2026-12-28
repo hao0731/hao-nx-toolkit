@@ -13,6 +13,8 @@ import {
   resolveSchema,
 } from './messages/uses';
 
+import { matchMessageIdentities } from './messages/identity';
+
 type Document = Record<string, unknown>;
 
 type SchemaField = 'payload' | 'headers';
@@ -36,7 +38,7 @@ function documentUses(
   references: Document,
   field: SchemaField,
 ) {
-  const uses = new Map<string, PayloadUse>();
+  const uses = new Map<string, Map<string, PayloadUse>>();
   const exchanges = [
     [false, operationUses(document, references)],
     [true, replyUses(document, references)],
@@ -46,6 +48,8 @@ function documentUses(
       operation,
       { direction, selectedChannels, messages, messageIdentities, selection },
     ] of operations) {
+      const exchangeUses = new Map<string, PayloadUse>();
+      uses.set(JSON.stringify([operation, reply]), exchangeUses);
       for (const [message, definitionMessage] of messages) {
         const selected = selection?.filter(({ names }) =>
           names.includes(message),
@@ -66,7 +70,7 @@ function documentUses(
           selectedChannels.length !== 1 ||
           selected?.some(({ names }) => names.length > 1);
         for (const channelName of selectedChannels) {
-          uses.set(JSON.stringify([operation, reply, channelName, message]), {
+          exchangeUses.set(JSON.stringify([channelName, message]), {
             field,
             operation,
             reply,
@@ -151,6 +155,32 @@ function referenceOccurrences(
   };
 }
 
+function* pairedPayloadUses(
+  previous: ReturnType<typeof documentUses>,
+  latest: ReturnType<typeof documentUses>,
+) {
+  const identities = (uses: Map<string, PayloadUse>) =>
+    new Map(
+      [...uses].map(([key, use]) => [
+        key,
+        use.direction ? use.identity : undefined,
+      ]),
+    );
+  for (const [exchange, current] of latest) {
+    const old = previous.get(exchange);
+    if (!old) continue;
+    const matches = matchMessageIdentities(
+      identities(old),
+      identities(current),
+    );
+    for (const [key, use] of current) {
+      const oldKey = matches.get(key);
+      const prior = oldKey === undefined ? undefined : old.get(oldKey);
+      if (prior) yield [prior, use] as const;
+    }
+  }
+}
+
 export function matchPayloadUses(
   before: Document,
   after: Document,
@@ -160,20 +190,7 @@ export function matchPayloadUses(
   const previous = documentUses(before, references.before, field);
   const latest = documentUses(after, references.after, field);
   const pairs = [];
-  for (const [key, current] of latest) {
-    const aliases =
-      current.identity === undefined || previous.has(key)
-        ? []
-        : [...previous].filter(
-            ([oldKey, candidate]) =>
-              !latest.has(oldKey) &&
-              candidate.operation === current.operation &&
-              candidate.reply === current.reply &&
-              candidate.identity === current.identity,
-          );
-    const prior =
-      previous.get(key) ?? (aliases.length === 1 ? aliases[0][1] : undefined);
-    if (!prior) continue;
+  for (const [prior, current] of pairedPayloadUses(previous, latest)) {
     const priorScope = referenceScope(references.before, prior);
     const currentScope = referenceScope(references.after, current);
     const priorSchemas = indexPayloadSchemas(prior.schema);

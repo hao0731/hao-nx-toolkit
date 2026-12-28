@@ -12,7 +12,7 @@ import {
   channelSelectionEvidence,
   componentSelectionEvidence,
 } from './selection-evidence';
-import { parserAliasEvidence } from './aliases';
+import { parserAliasEvidence, permutedAliasEvidence } from './aliases';
 import { messageAnnotations } from './annotations';
 import { observeMetadataChanges, observeUnusedDefaultChange } from './metadata';
 import {
@@ -169,6 +169,16 @@ function observeSelections(
       ),
       ...(equivalent && resolved
         ? parserAliasEvidence(references, before, after, native)
+        : []),
+      ...(resolved
+        ? permutedAliasEvidence(
+            references,
+            before,
+            after,
+            operation,
+            reply,
+            native.filter((edit) => !positional.includes(edit)),
+          )
         : []),
     ];
     if (
