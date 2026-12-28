@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
 - The default `builtin` analyzer classifies supported payload edits by `send` or `receive`. Reports preserve native evidence. Set `payloadAnalyzer=none` for 0.6.0 classifications.
 - Overrides on referenced paths apply to uses that reach them in both revisions.

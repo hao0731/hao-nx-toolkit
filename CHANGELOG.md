@@ -1,4 +1,4 @@
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
 - **AsyncAPI** — Check payload changes by operation direction. The built-in analyzer is on by default. Use `payloadAnalyzer=none` to keep 0.6.0 classifications ([#27](https://github.com/hao0731/hao-nx-toolkit/issues/27)).
 - **Contract policy** — Pin `--policy.source=baseline` in protected CI for OpenAPI, AsyncAPI and Protobuf. Reports show where each policy value came from. The default is `current` ([#28](https://github.com/hao0731/hao-nx-toolkit/issues/28)).

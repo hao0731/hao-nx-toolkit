@@ -18,20 +18,20 @@ See the [tool setup guide](../docs/contracts-tools.md) for installation commands
 
 Use Node.js 24, npm and the tools for your example. Pick **one** source for all archives. For an unpublished build, skip the npm downloads and [use local archives](#test-local-archives).
 
-### Try the published 0.6.0 release
+### Try the published 0.7.0 release
 
 If you need a checkout, get the scripts that match the published packages.
 
 ```sh
 git clone https://github.com/hao0731/hao-nx-toolkit.git
 cd hao-nx-toolkit
-git switch --detach a87352ae0c010b96345a83e95d8db498dadbb4c5
+git switch --detach v0.7.0
 ```
 
 From the repository root, download the four small plugin archives directly from npm. This step needs no repository build or dependency installation.
 
 ```sh
-toolkit_version=0.6.0
+toolkit_version=0.7.0
 artifacts="$(mktemp -d)"
 for plugin in openapi openapi-go asyncapi protobuf; do
   npm pack "@hao-nx-toolkit/$plugin@$toolkit_version" --pack-destination "$artifacts"
@@ -40,10 +40,10 @@ done
 
 ### Test local archives
 
-For 0.7.0, use a checkout of the preparation branch and follow the [build and pack steps](../docs/releasing.md#current-fixed-release-group). Keep `artifacts` set to the absolute path of the directory containing the tarballs. In that same shell, select the version and verify the checksums.
+To test a local build, follow the [build and pack steps](../docs/releasing.md#current-fixed-release-group). Keep `artifacts` set to the absolute path of the directory containing the tarballs. In that same shell, select the version and verify the checksums.
 
 ```sh
-toolkit_version=0.7.0
+toolkit_version=$(node -p "require('./packages/openapi/package.json').version")
 (cd "$artifacts" && shasum -a 256 -c SHA256SUMS)
 ```
 

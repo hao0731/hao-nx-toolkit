@@ -1,6 +1,6 @@
 # OpenAPI Go changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
 - Upgrade alongside `@hao-nx-toolkit/openapi@0.7.0`. The Core peer range is now `^0.7.0`. Existing generation settings still apply.
 
