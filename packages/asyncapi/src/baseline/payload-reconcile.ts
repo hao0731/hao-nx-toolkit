@@ -141,6 +141,16 @@ export function reconcilePayloadEdits(
 ): EffectiveEdit[] {
   const results: EffectiveEdit[] = [];
   const consumed = new Set<NativePayloadEdit>();
+  const priorSchemas = indexDocumentSchemas(before);
+  const currentSchemas = indexDocumentSchemas(after);
+  const renumberings = new Set(
+    edits.filter(
+      (edit) =>
+        isSchemaIdRenumbering(edit) &&
+        isSchemaIdPath(edit.path, before, priorSchemas) &&
+        isSchemaIdPath(edit.path, after, currentSchemas),
+    ),
+  );
   for (const observation of observations) {
     const {
       reportPath,
@@ -148,10 +158,13 @@ export function reconcilePayloadEdits(
       message,
       direction,
       verdict,
-      native,
       payloadPath,
       paths,
     } = observation;
+    // Preserve each legacy native path for parser metadata on reply schemas.
+    const native = observation.reply
+      ? observation.native.filter(({ edit }) => !renumberings.has(edit))
+      : observation.native;
     if (verdict.result === 'compatible' && !native.length) continue;
     const nativeEdits = native.map(({ edit }) => edit);
     const overrides = native.filter(
@@ -258,16 +271,10 @@ export function reconcilePayloadEdits(
           : verdict.reason,
     });
   }
-  const priorSchemas = indexDocumentSchemas(before);
-  const currentSchemas = indexDocumentSchemas(after);
   return [
     ...edits.flatMap<EffectiveEdit>((edit) => {
       if (consumed.has(edit) && !unresolved.has(edit)) return [];
-      if (
-        isSchemaIdRenumbering(edit) &&
-        isSchemaIdPath(edit.path, before, priorSchemas) &&
-        isSchemaIdPath(edit.path, after, currentSchemas)
-      ) {
+      if (renumberings.has(edit)) {
         return [
           {
             classification: 'non-breaking',

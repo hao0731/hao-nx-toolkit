@@ -498,12 +498,16 @@ it('accepts schema ID renumbering at reply and Kafka key aliases shared by both 
     const reply = { channel, messages: [message] };
     return {
       channels: { answers: channel },
-      operations: { publish: { reply } },
+      operations: {
+        publish: { action: 'send', channel, messages: [], reply },
+      },
       components: { replies: { Response: reply } },
     };
   }
   const renumberings: NativePayloadEdit[] = [
     '/operations/publish/reply/messages/0/payload/x-parser-schema-id',
+    '/operations/publish/reply/channel/messages/answered/payload/x-parser-schema-id',
+    '/channels/answers/messages/answered/payload/x-parser-schema-id',
     '/components/replies/Response/messages/0/payload/x-parser-schema-id',
     '/channels/answers/messages/answered/bindings/kafka/key/x-parser-schema-id',
   ].map((path) => ({

@@ -24,6 +24,7 @@ export function pathsOverlap(left: string, right: string): boolean {
 export interface ChangeObservation {
   payloadPath: string;
   reportPath?: string;
+  reply?: boolean;
   before: unknown;
   after: unknown;
   paths: string[];
@@ -140,6 +141,7 @@ export function observePayloadChanges(
       const parentAction = direction === 'send' ? 'receives' : 'sends';
       return {
         payloadPath: use.payloadPath,
+        reply,
         ...((field === 'headers' || reply) && {
           reportPath: use.payloadPath + verdict.path,
         }),
