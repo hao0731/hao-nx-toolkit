@@ -930,17 +930,28 @@ it(
           nested,
         ]),
       ).rejects.toMatchObject({ exitCode: 1 });
-      expect(await readReport()).toMatchObject({
-        decision: 'fail',
-        success: false,
-        findings: [
-          {
-            path: nested,
-            classification: 'non-breaking',
-            classificationSource: 'override',
-            nativeAction: 'edit',
-          },
-          {
+      const receiveOverride = (schemaPath: string) => ({
+        path: nested,
+        schemaPath,
+        operation: 'consume',
+        direction: 'receive',
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        nativeAction: 'edit',
+        action: 'pass',
+      });
+      const report = await readReport();
+      expect(report).toMatchObject({ decision: 'fail', success: false });
+      expect(report.findings).toHaveLength(4);
+      expect(report.findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(
+            receiveOverride('/properties/first/properties/orderId/type'),
+          ),
+          expect.objectContaining(
+            receiveOverride('/properties/list/items/properties/orderId/type'),
+          ),
+          expect.objectContaining({
             path: '/channels/orders/messages/done/payload/properties/backup/type',
             operation: 'consume',
             direction: 'receive',
@@ -948,8 +959,8 @@ it(
             classificationSource: 'payload-analyzer',
             nativeAction: 'edit',
             action: 'fail',
-          },
-          {
+          }),
+          expect.objectContaining({
             path: '/channels/public/messages/event/payload/properties/eventId/type',
             operation: 'emit',
             direction: 'send',
@@ -957,24 +968,35 @@ it(
             classificationSource: 'payload-analyzer',
             nativeAction: 'edit',
             action: 'fail',
-          },
-        ],
-      });
+          }),
+        ]),
+      );
 
       const shared = '/components/schemas/Id/type';
       await compare(['/components/schemas', '/components/schemas/Id', shared]);
-      expect(await readReport()).toMatchObject({
-        decision: 'pass',
-        success: true,
-        findings: [
-          {
-            path: shared,
-            classification: 'non-breaking',
-            classificationSource: 'override',
-            nativeAction: 'edit',
-          },
-        ],
+      const sharedReport = await readReport();
+      const sharedOverride = (schemaPath: string) => ({
+        ...receiveOverride(schemaPath),
+        path: shared,
       });
+      expect(sharedReport).toMatchObject({ decision: 'pass', success: true });
+      expect(sharedReport.findings).toHaveLength(4);
+      expect(sharedReport.findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(
+            sharedOverride('/properties/first/properties/orderId/type'),
+          ),
+          expect.objectContaining(
+            sharedOverride('/properties/list/items/properties/orderId/type'),
+          ),
+          expect.objectContaining(sharedOverride('/properties/backup/type')),
+          expect.objectContaining({
+            ...sharedOverride('/properties/eventId/type'),
+            operation: 'emit',
+            direction: 'send',
+          }),
+        ]),
+      );
     }),
   420_000,
 );
@@ -1175,7 +1197,20 @@ it.each([
       await compare(shared);
       expect(await readReport()).toMatchObject({
         decision: 'pass',
-        findings: [overrideFinding(shared)],
+        findings: [
+          {
+            ...overrideFinding(shared),
+            operation: 'consume',
+            direction: 'receive',
+            action: 'pass',
+          },
+          {
+            ...overrideFinding(shared),
+            operation: 'emit',
+            direction: 'send',
+            action: 'pass',
+          },
+        ],
       });
       if (
         kind === 'schema alias' ||
@@ -1410,7 +1445,35 @@ it(
         ]);
         await writeFile(entry(name), JSON.stringify(document));
       }
+      const projectPath = join(
+        workspace,
+        contractRoot(internal),
+        'project.json',
+      );
+      const project = JSON.parse(await readFile(projectPath, 'utf8'));
+      const pattern = '/channels/*/address';
+      const rulesFile = 'native-rules.json';
+      const addressRule = {
+        add: 'non-breaking',
+        remove: 'breaking',
+        edit: 'breaking',
+      };
+      project.metadata.asyncapi.breaking = { overrideFile: rulesFile };
+      await writeFile(projectPath, JSON.stringify(project));
+      const originalRules = join(workspace, contractRoot(internal), rulesFile);
       const git = (args: string[]) => run('git', args);
+      const commit = (message: string) =>
+        git([
+          '-c',
+          'user.name=Contract Fixture',
+          '-c',
+          'user.email=fixture@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          message,
+        ]);
       await git(['init', '-q']);
       await git([
         'add',
@@ -1418,25 +1481,13 @@ it(
         contractRoot(internal),
         contractRoot(publicApi),
       ]);
-      await git([
-        '-c',
-        'user.name=Contract Fixture',
-        '-c',
-        'user.email=fixture@example.com',
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '-qm',
-        'Enroll both shipping contracts',
-      ]);
+      await commit('Enroll contracts with an untracked rule file');
+      const missingRulesBaseline = (await git(['rev-parse', 'HEAD'])).stdout;
+      await writeFile(originalRules, JSON.stringify({ [pattern]: addressRule }));
+      await git(['add', contractRoot(internal) + '/' + rulesFile]);
+      await commit('Publish the override rules');
       const base = (await git(['rev-parse', 'HEAD'])).stdout;
-      const projectPath = join(
-        workspace,
-        contractRoot(internal),
-        'project.json',
-      );
-      const project = JSON.parse(await readFile(projectPath, 'utf8'));
-      project.metadata.asyncapi.breaking = { policy: { mode: 'warn' } };
+      project.metadata.asyncapi.breaking.policy = { mode: 'warn' };
       await writeFile(projectPath, JSON.stringify(project));
       document.channels.events.address = 'shipping-v2';
       for (const name of [internal, publicApi])
@@ -1499,21 +1550,20 @@ it(
       });
 
       await writeFile(
-        join(workspace, contractRoot(internal), 'native-rules.json'),
-        JSON.stringify({
-          '/channels/*/address': {
-            add: 'non-breaking',
-            remove: 'breaking',
-            edit: 'non-breaking',
-          },
-        }),
+        originalRules,
+        JSON.stringify({ [pattern]: { ...addressRule, edit: 'non-breaking' } }),
       );
-      project.metadata.asyncapi.breaking.overrideFile = 'native-rules.json';
-      await writeFile(projectPath, JSON.stringify(project));
       document.channels.events.messages.updated.payload.properties.id.type =
         'integer';
       await writeFile(entry(internal), JSON.stringify(document));
-      await compare(internal);
+      await expect(compare(internal)).rejects.toMatchObject({ exitCode: 1 });
+      const ruleReview = {
+        ruleId: 'override-rule-changed',
+        classification: 'review-required',
+        action: 'fail',
+        before: 'breaking',
+        after: 'non-breaking',
+      };
       const expected = [
         expect.objectContaining({
           classification: 'non-breaking',
@@ -1528,8 +1578,15 @@ it(
       ];
       expect(await readReport(internal)).toMatchObject({
         status: 'review-required',
-        decision: 'warn',
-        findings: expect.arrayContaining(expected),
+        decision: 'fail',
+        findings: expect.arrayContaining([
+          ...expected,
+          expect.objectContaining({
+            ...ruleReview,
+            project: internal,
+            message: expect.stringContaining(pattern),
+          }),
+        ]),
       });
 
       project.name = 'renamed-events';
@@ -1552,11 +1609,25 @@ it(
           ...reportArgs,
           ...args,
         ]);
-      await check();
+      const renameReview = expect.objectContaining({
+        ...ruleReview,
+        project: project.name,
+        message: expect.stringMatching(
+          new RegExp(
+            `${internal}.*${project.name}.*${base}.*address.*historical version unavailable.*builtin.*version 1`,
+          ),
+        ),
+      });
+      await expect(check()).rejects.toMatchObject({ exitCode: 1 });
       expect(await readReport('asyncapi-governance')).toMatchObject({
         status: 'review-required',
-        decision: 'warn',
-        findings: expect.arrayContaining(expected),
+        decision: 'fail',
+        findings: expect.arrayContaining([...expected, renameReview]),
+      });
+      await expect(compare(project.name)).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport(project.name)).toMatchObject({
+        decision: 'fail',
+        findings: expect.arrayContaining([...expected, renameReview]),
       });
       await expect(check('--policy.source=baseline')).rejects.toMatchObject({
         exitCode: 1,
@@ -1610,10 +1681,199 @@ it(
       ).rejects.toThrow(
         'baselineEntry must match the historical AsyncAPI project entry',
       );
+      const currentRules = join(workspace, contractRoot(project.name), rulesFile);
+      await writeFile(
+        currentRules,
+        JSON.stringify(
+          {
+            [pattern]: {
+              edit: addressRule.edit,
+              remove: addressRule.remove,
+              add: addressRule.add,
+            },
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+      await check();
+      const reformatted = await readReport('asyncapi-governance');
+      expect(reformatted).toMatchObject({ success: true, decision: 'warn' });
+      expect(reformatted.findings).toHaveLength(2);
+      expect(reformatted.findings).toEqual(
+        expect.arrayContaining([
+          expected[1],
+          expect.objectContaining({
+            path: '/channels/events/address',
+            classification: 'breaking',
+            action: 'warn',
+          }),
+        ]),
+      );
+
+      await writeFile(currentRules, '{}');
+      await expect(check()).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport('asyncapi-governance')).toMatchObject({
+        status: 'breaking',
+        decision: 'fail',
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            ...ruleReview,
+            after: null,
+            message: expect.stringContaining(pattern),
+            project: project.name,
+          }),
+        ]),
+      });
+
+      await writeFile(currentRules, '[]');
+      await expect(check()).rejects.toThrow(
+        /Invalid AsyncAPI overrideFile.*Expected a JSON object/,
+      );
+      await rm(currentRules);
+      await expect(check()).rejects.toThrow(
+        /Invalid AsyncAPI overrideFile.*does not exist/,
+      );
+      expect(await readReport('asyncapi-governance')).toMatchObject({
+        status: 'error',
+        decision: 'fail',
+      });
+      await writeFile(currentRules, JSON.stringify({ [pattern]: addressRule }));
+      await expect(
+        nx([
+          'run',
+          'asyncapi-governance:check-deletions',
+          '--against=' + missingRulesBaseline,
+          ...reportArgs,
+        ]),
+      ).rejects.toThrow(/Invalid historical AsyncAPI settings.*overrideFile/);
+      expect(await readReport('asyncapi-governance')).toMatchObject({
+        baseline: { kind: 'git', identifier: missingRulesBaseline },
+        status: 'error',
+        decision: 'fail',
+      });
       await rm(join(workspace, contractRoot(publicApi)), { recursive: true });
       await expect(check('--policy.mode=warn')).rejects.toThrow(
         'contract-removed',
       );
+    }),
+  120_000,
+);
+
+it(
+  'blocks an inherited AsyncAPI analyzer downgrade under warning policies',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      await nx(governanceArgs);
+      const name = 'shipping-events';
+      const directory = 'contracts/asyncapi/' + name;
+      await nx([
+        'generate',
+        pluginName + ':contract',
+        '--name=' + name,
+        '--format=json',
+        '--no-interactive',
+      ]);
+      const projectPath = join(workspace, directory, 'project.json');
+      const configPath = join(workspace, 'nx.json');
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const registration = config.plugins.find(
+        (plugin: { plugin: string }) => plugin.plugin === pluginName,
+      );
+      registration.options = {
+        breaking: {
+          payloadAnalyzer: 'builtin',
+          policy: { mode: 'warn', unclassified: 'warn' },
+        },
+      };
+      await writeFile(configPath, JSON.stringify(config));
+      await writeFile(
+        join(workspace, directory, 'asyncapi.json'),
+        JSON.stringify(shippingDocument()),
+      );
+      await run('git', ['init', '-q']);
+      await run('git', ['add', 'nx.json', directory]);
+      await run('git', [
+        '-c',
+        'user.name=Contract Fixture',
+        '-c',
+        'user.email=fixture@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-qm',
+        'Publish with builtin analysis',
+      ]);
+      const base = (await run('git', ['rev-parse', 'HEAD'])).stdout;
+      const compare = (target: string, ...args: string[]) =>
+        nx([
+          'run',
+          target,
+          '--against=' + base,
+          '--format=json',
+          '--reportFile=reports/{protocol}/{projectName}.json',
+          '--output-style=static',
+          ...args,
+        ]);
+      const readReport = async (project: string) =>
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', project + '.json'),
+            'utf8',
+          ),
+        );
+      const expected = {
+        baseline: { kind: 'git', identifier: base },
+        decision: 'fail',
+        success: false,
+        policy: { mode: 'warn', unclassified: 'warn' },
+        findings: [
+          expect.objectContaining({
+            ruleId: 'payload-analyzer-changed',
+            project: name,
+            classification: 'review-required',
+            action: 'fail',
+            before: 'builtin',
+            after: 'none',
+            message: expect.stringContaining(base),
+          }),
+        ],
+      };
+      await expect(
+        compare(name + ':breaking', '--payloadAnalyzer=none'),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport(name)).toMatchObject(expected);
+
+      const project = JSON.parse(await readFile(projectPath, 'utf8'));
+      project.metadata.asyncapi.breaking = { payloadAnalyzer: 'none' };
+      await writeFile(projectPath, JSON.stringify(project));
+      await expect(
+        compare('asyncapi-governance:check-deletions'),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport('asyncapi-governance')).toMatchObject(expected);
+
+      await compare(name + ':breaking', '--payloadAnalyzer=builtin');
+      expect(await readReport(name)).toMatchObject({
+        decision: 'pass',
+        findings: [],
+      });
+
+      registration.options.breaking.payloadAnalyzer = 'none';
+      await writeFile(configPath, JSON.stringify(config));
+      project.metadata.asyncapi.breaking.payloadAnalyzer = 'builtin';
+      await writeFile(projectPath, JSON.stringify(project));
+      await compare('asyncapi-governance:check-deletions');
+      expect(await readReport('asyncapi-governance')).toMatchObject({
+        decision: 'pass',
+        findings: [],
+      });
+
+      project.metadata.asyncapi.breaking = { policy: { mode: 'warn' } };
+      await writeFile(projectPath, JSON.stringify(project));
+      await expect(
+        compare('asyncapi-governance:check-deletions'),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport('asyncapi-governance')).toMatchObject(expected);
     }),
   120_000,
 );
@@ -1644,7 +1904,10 @@ it(
             asyncapiBreaking: { policy: { mode: 'enforce' } },
             asyncapi: {
               entry: 'asyncapi.json',
-              breaking: { policy: { source: 'current', mode: 'warn' } },
+              breaking: {
+                payloadAnalyzer: 'none',
+                policy: { source: 'current', mode: 'warn' },
+              },
             },
           },
         },
@@ -1940,9 +2203,24 @@ it(
       await expect(
         compare('--baselineFile=archived.json', source),
       ).rejects.toThrow('policy.source=baseline requires a Git baseline');
-      expect((await compare('--baselineFile=archived.json')).stdout).toContain(
-        '"status": "pass"',
+      await compare(
+        '--baselineFile=archived.json',
+        '--payloadAnalyzer=none',
+        '--reportFile=reports/{projectName}.json',
       );
+      const artifactReport = JSON.parse(
+        await readFile(
+          join(workspace, 'reports', 'asyncapi-' + name + '.json'),
+          'utf8',
+        ),
+      );
+      expect(artifactReport).toMatchObject({
+        baseline: { kind: 'artifact', identifier: 'archived.json' },
+        policy: { source: 'current' },
+        status: 'pass',
+        findings: [],
+      });
+      expect(artifactReport).not.toHaveProperty('policyOrigin');
       await expect(
         compare(against, source, '--policy.mode=warn'),
       ).rejects.toThrow(

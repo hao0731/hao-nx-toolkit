@@ -12,6 +12,7 @@ import {
   parseComparisonBundle,
   type ComparisonBundle,
 } from '../../baseline/bundle';
+import { reviewBreakingSettings } from '../../baseline/governance/settings';
 import { checkHistory } from '../../baseline/policy';
 import { historicalBreakingPolicy } from '../../baseline/historical-breaking-policy';
 import { resolveBreakingOptions, type BreakingOptions } from './options';
@@ -106,6 +107,9 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
           historicalBreakingPolicy(history)(historicalName),
         );
       }
+      report.findings.push(
+        ...reviewBreakingSettings(history, context, command, project),
+      );
       if (!match && !options.baselineEntry) {
         if (options.onMissingBaseline !== 'skip-new') {
           const hint =

@@ -2,6 +2,7 @@ import type { CustomHasher, PromiseExecutor } from '@nx/devkit';
 import { createHash } from 'node:crypto';
 import { buildComparisonBundle } from '../../baseline/bundle';
 import { readOverride, resolveComparisonEngine } from '../../baseline/compare';
+import { reviewBreakingSettings } from '../../baseline/governance/settings';
 import { checkHistory } from '../../baseline/policy';
 import { historicalBreakingPolicy } from '../../baseline/historical-breaking-policy';
 import { assertGovernanceTarget } from '../../config/contract-targets';
@@ -59,6 +60,7 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
       fromHistory = historicalBreakingPolicy(history);
       Object.assign(report, fromHistory());
     }
+    report.findings.push(...reviewBreakingSettings(history, context, command));
     if (history.renamedFrom.size) {
       report.projectPolicies = [];
       report.toolVersions.parser = resolveAsyncApiTool(
