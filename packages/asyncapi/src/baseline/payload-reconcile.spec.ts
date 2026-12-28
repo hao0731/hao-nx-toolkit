@@ -561,3 +561,206 @@ it('accepts renumbered schema IDs in component trait headers and their aliases',
     ),
   );
 });
+
+function mixedChannelDocument(type: string) {
+  const payload = { type };
+  const orders = { messages: { done: { payload } } };
+  const publicEvents = { messages: { emit: { payload } } };
+  return {
+    channels: { orders, public: publicEvents },
+    operations: {
+      consume: { action: 'receive', channel: orders },
+      publish: { action: 'send', channel: publicEvents },
+    },
+    components: { schemas: { Body: payload } },
+  };
+}
+
+function typeEdit(path: string): NativePayloadEdit {
+  return {
+    path,
+    type: 'unclassified',
+    action: 'edit',
+    before: 'string',
+    after: 'integer',
+  };
+}
+
+it('keeps a channel override local to its use of a shared schema', () => {
+  const orders: NativePayloadEdit = {
+    ...typeEdit('/channels/orders/messages/done/payload/type'),
+    override: 'non-breaking',
+  };
+  const publicEvent = typeEdit('/channels/public/messages/emit/payload/type');
+  const shared = typeEdit('/components/schemas/Body/type');
+  const native = [orders, publicEvent, shared];
+  expect(
+    reconcilePayloadEdits(
+      mixedChannelDocument('string'),
+      mixedChannelDocument('integer'),
+      native,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: orders,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      operation: 'publish',
+      native: publicEvent,
+      nativeEdits: native,
+    }),
+  ]);
+});
+
+function sharedMessagesDocument(type: string) {
+  const payload = { type };
+  const first = { payload };
+  const second = { payload };
+  const channel = { messages: { first, second } };
+  return {
+    channels: { events: channel },
+    operations: {
+      publish: { action: 'send', channel, messages: [first, second] },
+    },
+    components: { messages: { First: first, Second: second } },
+  };
+}
+
+it.each([
+  [
+    '/operations/publish/messages/0/payload/type',
+    '/operations/publish/messages/1/payload/type',
+  ],
+  [
+    '/operations/publish/channel/messages/first/payload/type',
+    '/operations/publish/channel/messages/second/payload/type',
+  ],
+  [
+    '/channels/events/messages/first/payload/type',
+    '/channels/events/messages/second/payload/type',
+  ],
+])(
+  'keeps an override at %s local to the selected message',
+  (firstPath, secondPath) => {
+    const first: NativePayloadEdit = {
+      ...typeEdit(firstPath),
+      override: 'non-breaking',
+    };
+    const second = typeEdit(secondPath);
+    const native = [first, second];
+    expect(
+      reconcilePayloadEdits(
+        sharedMessagesDocument('string'),
+        sharedMessagesDocument('integer'),
+        native,
+        builtinPayloadAnalyzer,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        native: first,
+        nativeEdits: native,
+      }),
+      expect.objectContaining({
+        operation: 'publish',
+        messageName: 'second',
+        classification: 'breaking',
+        native: second,
+        nativeEdits: native,
+      }),
+    ]);
+  },
+);
+
+it('does not apply a component message decision to a separate message sharing its schema', () => {
+  const first: NativePayloadEdit = {
+    ...typeEdit('/components/messages/First/payload/type'),
+    type: 'non-breaking',
+  };
+  const second = typeEdit('/components/messages/Second/payload/type');
+  const native = [first, second];
+  expect(
+    reconcilePayloadEdits(
+      sharedMessagesDocument('string'),
+      sharedMessagesDocument('integer'),
+      native,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'native',
+      native: first,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      operation: 'publish',
+      messageName: 'second',
+      classification: 'breaking',
+      native: second,
+      nativeEdits: native,
+    }),
+  ]);
+});
+
+it('chooses each channel’s own native edit as the representative for a shared schema', () => {
+  const orders = typeEdit('/channels/orders/messages/done/payload/type');
+  const publicEvent = typeEdit('/channels/public/messages/emit/payload/type');
+  const shared = typeEdit('/components/schemas/Body/type');
+  const native = [orders, publicEvent, shared];
+  expect(
+    reconcilePayloadEdits(
+      mixedChannelDocument('string'),
+      mixedChannelDocument('integer'),
+      native,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'breaking',
+      operation: 'consume',
+      native: orders,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      operation: 'publish',
+      native: publicEvent,
+      nativeEdits: native,
+    }),
+  ]);
+});
+
+it('honors an override on a shared schema across both channels', () => {
+  const shared: NativePayloadEdit = {
+    ...typeEdit('/components/schemas/Body/type'),
+    override: 'non-breaking',
+  };
+  const native = [
+    typeEdit('/channels/orders/messages/done/payload/type'),
+    typeEdit('/channels/public/messages/emit/payload/type'),
+    shared,
+  ];
+  expect(
+    reconcilePayloadEdits(
+      mixedChannelDocument('string'),
+      mixedChannelDocument('integer'),
+      native,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: shared,
+      nativeEdits: native,
+    }),
+  ]);
+});

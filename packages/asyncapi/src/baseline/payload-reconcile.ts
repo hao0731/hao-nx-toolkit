@@ -10,7 +10,6 @@ import {
   matchPayloadUses,
   pathsRelativeTo,
 } from './payload-uses';
-import { pointer } from './pointer';
 
 export interface NativePayloadEdit {
   path: string;
@@ -53,12 +52,18 @@ function covers(finding: PayloadFinding, path: string) {
   return finding.coveredPaths.some((covered) => within(path, covered));
 }
 
-function representative(edits: NativePayloadEdit[]) {
+function representative(
+  edits: NativePayloadEdit[],
+): NativePayloadEdit | undefined {
   return (
     edits.find(({ path }) => path.startsWith('/channels/')) ??
     edits.find(({ path }) => path.startsWith('/operations/')) ??
     edits[0]
   );
+}
+
+function isUndecided({ type, override }: NativePayloadEdit) {
+  return type === 'unclassified' && override === undefined;
 }
 
 const anonymousSchemaId = /^<anonymous-schema-[1-9]\d*>$/;
@@ -108,22 +113,16 @@ export function reconcilePayloadEdits(
         occurrences.set(relative, group);
       }
     }
+    const applies = ({ path }: NativePayloadEdit) => use.applies(path);
     const related = new Map<NativePayloadEdit, Set<string>>();
     for (const [relative, group] of occurrences) {
-      const applicable = group.filter(
-        ({ path }) =>
-          !path.startsWith('/operations/') ||
-          path.startsWith('/operations' + pointer(use.operation) + '/'),
-      );
+      const applicable = group.filter(applies);
       const overrides = applicable.filter(
         ({ override }) => override !== undefined,
       );
       const native = applicable.filter(({ type }) => type !== 'unclassified');
       const winners = overrides.length ? overrides : native;
-      const undecided = group.filter(
-        ({ type, override }) =>
-          type === 'unclassified' && override === undefined,
-      );
+      const undecided = group.filter(isUndecided);
       if (winners.length) {
         for (const winner of winners) {
           const evidence =
@@ -133,8 +132,9 @@ export function reconcilePayloadEdits(
         }
         for (const edit of undecided) consumed.add(edit);
         if (overrides.length) for (const edit of native) consumed.add(edit);
-      } else {
-        for (const edit of undecided) {
+      } else if (undecided.length) {
+        // The decision is local to this use, but its evidence includes every alias.
+        for (const edit of group) {
           const paths = related.get(edit) ?? new Set();
           paths.add(relative);
           related.set(edit, paths);
@@ -143,7 +143,9 @@ export function reconcilePayloadEdits(
     }
     if (!related.size) continue;
     if (!use.direction) {
-      for (const edit of related.keys()) unresolved.add(edit);
+      for (const edit of related.keys()) {
+        if (isUndecided(edit)) unresolved.add(edit);
+      }
       continue;
     }
     const findings = analyzer.analyze({
@@ -160,17 +162,21 @@ export function reconcilePayloadEdits(
         const paths = [...relatives].filter((path) => covers(finding, path));
         if (!paths.length) continue;
         nativeEdits.push(edit);
-        consumed.add(edit);
+        if (isUndecided(edit)) consumed.add(edit);
         const previous = covered.get(edit) ?? new Set();
         for (const path of paths) previous.add(path);
         covered.set(edit, previous);
       }
       if (!nativeEdits.length) continue;
+      const native =
+        representative(nativeEdits.filter(applies)) ??
+        representative(nativeEdits.filter(isUndecided));
+      if (!native) continue;
       results.push({
         classification:
           finding.result === 'compatible' ? 'non-breaking' : 'breaking',
         classificationSource: 'payload-analyzer',
-        native: representative(nativeEdits),
+        native,
         nativeEdits,
         analyzer: { name: analyzer.name, version: analyzer.version },
         operation: use.operation,
@@ -182,7 +188,9 @@ export function reconcilePayloadEdits(
       });
     }
     for (const [edit, relatives] of related) {
-      if (covered.get(edit)?.size !== relatives.size) unresolved.add(edit);
+      if (isUndecided(edit) && covered.get(edit)?.size !== relatives.size) {
+        unresolved.add(edit);
+      }
     }
   }
   const priorSchemas = indexDocumentSchemas(before);

@@ -28,6 +28,11 @@ function resolve(document: Document, value: unknown): Document | undefined {
 
 type PayloadUse = {
   operation: string;
+  operationDefinition: Document;
+  channelName: string;
+  channel: Document;
+  messageDefinition: Document;
+  selectionIndexes: string[];
   message: string;
   direction?: PayloadDirection;
   schema: Document;
@@ -83,6 +88,14 @@ function documentUses(document: Document) {
       for (const [channelName] of channelNames) {
         uses.set(JSON.stringify([operation, channelName, message]), {
           operation,
+          operationDefinition: definition,
+          channelName,
+          channel,
+          messageDefinition: definitionMessage,
+          selectionIndexes:
+            selection?.flatMap((selected, index) =>
+              selected === definitionMessage ? [String(index)] : [],
+            ) ?? [],
           message,
           direction,
           schema,
@@ -94,6 +107,45 @@ function documentUses(document: Document) {
   return uses;
 }
 
+function appliesToUse(document: Document, path: string, use: PayloadUse) {
+  const segments = path.slice(1).split('/').map(pointerSegment);
+  const component = segments[0] === 'components';
+  const [section, name, role, key, message] = component
+    ? segments.slice(1)
+    : segments;
+  const definition = (collection: unknown) =>
+    resolve(document, record(collection)?.[name]);
+  const components = record(document.components);
+  switch (section) {
+    case 'schemas':
+      return component;
+    case 'messages':
+      return (
+        component && definition(components?.messages) === use.messageDefinition
+      );
+    case 'channels':
+      return (
+        (component
+          ? definition(components?.channels) === use.channel
+          : name === use.channelName) &&
+        role === 'messages' &&
+        key === use.message
+      );
+    case 'operations':
+      return (
+        (component
+          ? definition(components?.operations) === use.operationDefinition
+          : name === use.operation) &&
+        ((role === 'channel' &&
+          key === 'messages' &&
+          message === use.message) ||
+          (role === 'messages' && use.selectionIndexes.includes(key)))
+      );
+    default:
+      return false;
+  }
+}
+
 export function matchPayloadUses(before: Document, after: Document) {
   const previous = documentUses(before);
   const pairs = [];
@@ -102,6 +154,12 @@ export function matchPayloadUses(before: Document, after: Document) {
     if (!prior) continue;
     pairs.push({
       operation: current.operation,
+      applies(path: string) {
+        return (
+          appliesToUse(before, path, prior) &&
+          appliesToUse(after, path, current)
+        );
+      },
       message: current.message,
       direction:
         prior.direction === current.direction &&
