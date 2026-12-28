@@ -364,3 +364,102 @@ it.each([
     ]);
   },
 );
+
+it('accepts schema ID renumbering at reply and Kafka key aliases shared by both revisions', () => {
+  function document(id: string, shareExtension: boolean) {
+    const payload = { type: 'string', 'x-parser-schema-id': id };
+    const message = {
+      payload,
+      bindings: {
+        kafka: {
+          key: payload,
+          'x-unrelated': shareExtension ? payload : { ...payload },
+        },
+      },
+    };
+    const channel = { messages: { answered: message } };
+    const reply = { channel, messages: [message] };
+    return {
+      channels: { answers: channel },
+      operations: { publish: { reply } },
+      components: { replies: { Response: reply } },
+    };
+  }
+  const renumberings: NativePayloadEdit[] = [
+    '/operations/publish/reply/messages/0/payload/x-parser-schema-id',
+    '/components/replies/Response/messages/0/payload/x-parser-schema-id',
+    '/channels/answers/messages/answered/bindings/kafka/key/x-parser-schema-id',
+  ].map((path) => ({
+    path,
+    type: 'unclassified',
+    action: 'edit',
+    before: '<anonymous-schema-1>',
+    after: '<anonymous-schema-2>',
+  }));
+  const singleRevisionAlias: NativePayloadEdit = {
+    ...renumberings[0],
+    path: '/channels/answers/messages/answered/bindings/kafka/x-unrelated/x-parser-schema-id',
+  };
+  expect(
+    reconcilePayloadEdits(
+      document('<anonymous-schema-1>', true),
+      document('<anonymous-schema-2>', false),
+      [...renumberings, singleRevisionAlias],
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    ...renumberings.map((edit) =>
+      expect.objectContaining({
+        classification: 'non-breaking',
+        ruleId: 'parser-schema-id-renumbered',
+        native: edit,
+      }),
+    ),
+    expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: singleRevisionAlias,
+    }),
+  ]);
+});
+
+it('accepts renumbered schema IDs in component trait headers and their aliases', () => {
+  function document(id: string) {
+    const trait = {
+      headers: {
+        type: 'object',
+        properties: { trace: { type: 'string', 'x-parser-schema-id': id } },
+      },
+    };
+    return {
+      channels: { events: { messages: { message: { traits: [trait] } } } },
+      components: { messageTraits: { Trace: trait } },
+    };
+  }
+  const edits: NativePayloadEdit[] = [
+    '/components/messageTraits/Trace/headers/properties/trace/x-parser-schema-id',
+    '/channels/events/messages/message/traits/0/headers/properties/trace/x-parser-schema-id',
+  ].map((path) => ({
+    path,
+    type: 'unclassified',
+    action: 'edit',
+    before: '<anonymous-schema-1>',
+    after: '<anonymous-schema-2>',
+  }));
+  expect(
+    reconcilePayloadEdits(
+      document('<anonymous-schema-1>'),
+      document('<anonymous-schema-2>'),
+      edits,
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual(
+    edits.map((edit) =>
+      expect.objectContaining({
+        classification: 'non-breaking',
+        ruleId: 'parser-schema-id-renumbered',
+        native: edit,
+      }),
+    ),
+  );
+});

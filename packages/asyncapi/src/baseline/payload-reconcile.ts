@@ -4,6 +4,7 @@ import type {
   PayloadFinding,
 } from './payload-analyzer';
 import {
+  indexDocumentSchemas,
   indexPayloadSchemas,
   isSchemaIdPath,
   matchPayloadUses,
@@ -70,8 +71,7 @@ function isSchemaIdRenumbering(edit: NativePayloadEdit) {
     typeof edit.before === 'string' &&
     typeof edit.after === 'string' &&
     anonymousSchemaId.test(edit.before) &&
-    anonymousSchemaId.test(edit.after) &&
-    isSchemaIdPath(edit.path)
+    anonymousSchemaId.test(edit.after)
   );
 }
 
@@ -185,13 +185,19 @@ export function reconcilePayloadEdits(
       if (covered.get(edit)?.size !== relatives.size) unresolved.add(edit);
     }
   }
+  const priorSchemas = indexDocumentSchemas(before);
+  const currentSchemas = indexDocumentSchemas(after);
   return [
     ...edits.flatMap<EffectiveEdit>((edit) => {
       const evidence = authoritative.get(edit);
       if (evidence)
         return [{ ...nativeDecision(edit), nativeEdits: [...evidence] }];
       if (consumed.has(edit) && !unresolved.has(edit)) return [];
-      if (isSchemaIdRenumbering(edit)) {
+      if (
+        isSchemaIdRenumbering(edit) &&
+        isSchemaIdPath(edit.path, before, priorSchemas) &&
+        isSchemaIdPath(edit.path, after, currentSchemas)
+      ) {
         return [
           {
             classification: 'non-breaking',

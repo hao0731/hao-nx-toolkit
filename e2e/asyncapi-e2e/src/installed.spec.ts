@@ -668,6 +668,10 @@ it(
           nx: { metadata: { asyncapi: { entry: 'asyncapi.json' } } },
         }),
       );
+      const reply = {
+        channel: { $ref: '#/channels/answers' },
+        messages: [{ $ref: '#/channels/answers/messages/acknowledged' }],
+      };
       const document = {
         ...shippingDocument(),
         operations: {
@@ -675,9 +679,18 @@ it(
             action: 'send',
             channel: { $ref: '#/channels/events' },
             messages: [{ $ref: '#/channels/events/messages/updated' }],
+            reply,
           },
         },
         components: {
+          messageTraits: {
+            Trace: {
+              headers: {
+                type: 'object',
+                properties: { traceId: { type: 'string' } },
+              },
+            },
+          },
           schemas: {
             Spare: {
               type: 'object',
@@ -686,8 +699,23 @@ it(
           },
         },
       };
+      Object.assign(document.channels, {
+        answers: {
+          address: 'shipping-answers',
+          messages: {
+            acknowledged: {
+              name: 'Acknowledged',
+              payload: { type: 'string' },
+            },
+          },
+        },
+      });
       Object.assign(document.channels.events.messages, {
-        other: { name: 'Other', payload: { oneOf: [{ type: 'string' }] } },
+        other: {
+          name: 'Other',
+          payload: { oneOf: [{ type: 'string' }] },
+          traits: [{ $ref: '#/components/messageTraits/Trace' }],
+        },
       });
       await writeFile(entry, JSON.stringify(document));
       await nx(['run', name + ':bundle', '--output-style=static']);
@@ -722,6 +750,9 @@ it(
       const metadataPaths = [
         '/channels/events/messages/other/payload/oneOf/0/x-parser-schema-id',
         '/components/schemas/Spare/properties/flag/x-parser-schema-id',
+        '/operations/publish/reply/messages/0/payload/x-parser-schema-id',
+        '/operations/publish/reply/channel/messages/acknowledged/payload/x-parser-schema-id',
+        '/components/messageTraits/Trace/headers/properties/traceId/x-parser-schema-id',
       ];
       await compare();
       const report = await readReport();

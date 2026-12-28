@@ -180,14 +180,82 @@ export function pathsRelativeTo(
   return relatives;
 }
 
-// The parser annotates schema objects, including branches the analyzer does not
-// interpret. Match schema positions so lookalike keys in data remain evidence.
-const schemaRoot =
-  /^(?:\/components\/schemas\/[^/]*|\/(?:components\/)?(?:messages|channels\/[^/]*\/messages|operations\/[^/]*\/(?:messages|channel\/messages))\/[^/]*\/(?:payload|headers))/;
-const schemaIdSuffix =
-  /^(?:\/schema)?(?:\/(?:(?:properties|patternProperties|definitions|dependencies)\/[^/]*|(?:oneOf|anyOf|allOf)\/\d+|items(?:\/\d+)?|additionalProperties|additionalItems|propertyNames|contains|not|if|then|else))*\/x-parser-schema-id$/;
+// Start at the schema roots visited by the parser's anonymous naming pass.
+// Dereferenced replies, traits and bindings can expose the same schema objects
+// at other paths. Index the objects so those paths need no special cases.
+export function indexDocumentSchemas(document: Document) {
+  const schemas = new WeakSet<Document>();
+  const values = (map: unknown) => Object.values(record(map) ?? {});
 
-export function isSchemaIdPath(path: string) {
-  const root = schemaRoot.exec(path);
-  return root !== null && schemaIdSuffix.test(path.slice(root[0].length));
+  function visit(value: unknown) {
+    const schema = record(value);
+    if (!schema || schemas.has(schema)) return;
+    schemas.add(schema);
+    if (typeof schema.schemaFormat === 'string') visit(schema.schema);
+    for (const key of [
+      'properties',
+      'patternProperties',
+      'definitions',
+      'dependencies',
+    ]) {
+      values(schema[key]).forEach(visit);
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf', 'items']) {
+      const children = schema[key];
+      if (Array.isArray(children)) children.forEach(visit);
+      else if (key === 'items') visit(children);
+    }
+    for (const key of [
+      'additionalProperties',
+      'additionalItems',
+      'propertyNames',
+      'contains',
+      'not',
+      'if',
+      'then',
+      'else',
+    ]) {
+      visit(schema[key]);
+    }
+  }
+
+  function visitMessage(value: unknown) {
+    const message = record(value);
+    visit(message?.headers);
+    visit(message?.payload);
+  }
+
+  function visitParameter(value: unknown) {
+    visit(record(value)?.schema);
+  }
+
+  for (const value of values(document.channels)) {
+    const channel = record(value);
+    values(channel?.messages).forEach(visitMessage);
+    values(channel?.parameters).forEach(visitParameter);
+  }
+  const components = record(document.components);
+  values(components?.messages).forEach(visitMessage);
+  values(components?.schemas).forEach(visit);
+  values(components?.parameters).forEach(visitParameter);
+  for (const trait of values(components?.messageTraits)) {
+    visit(record(trait)?.headers);
+  }
+  return schemas;
+}
+
+export function isSchemaIdPath(
+  path: string,
+  document: Document,
+  schemas: WeakSet<Document>,
+) {
+  const segments = path.slice(1).split('/');
+  if (segments.pop() !== 'x-parser-schema-id') return false;
+  const parent = record(
+    segments.reduce<unknown>(
+      (value, key) => (value as Document | undefined)?.[pointerSegment(key)],
+      document,
+    ),
+  );
+  return parent !== undefined && schemas.has(parent);
 }
