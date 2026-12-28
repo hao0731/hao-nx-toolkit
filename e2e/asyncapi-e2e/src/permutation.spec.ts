@@ -42,24 +42,25 @@ const routes: Route[] = [
   },
 ];
 
+function message(tag: string, type: string, contentType: string, id: string) {
+  return {
+    contentType,
+    correlationId: { location: '$message.header#/' + id },
+    headers: {
+      type: 'object',
+      properties: { [id]: { type }, value: { type } },
+      required: [id, 'value'],
+    },
+    payload: {
+      type: 'object',
+      properties: { tag: { type: 'string', const: tag } },
+      required: ['tag'],
+    },
+    bindings: { kafka: { bindingVersion: '0.5.0', key: { type } } },
+  };
+}
+
 function document(a: string, b: string, xTag = 'X') {
-  function message(tag: string, type: string, contentType: string, id: string) {
-    return {
-      contentType,
-      correlationId: { location: '$message.header#/' + id },
-      headers: {
-        type: 'object',
-        properties: { [id]: { type }, value: { type } },
-        required: [id, 'value'],
-      },
-      payload: {
-        type: 'object',
-        properties: { tag: { type: 'string', const: tag } },
-        required: ['tag'],
-      },
-      bindings: { kafka: { bindingVersion: '0.5.0', key: { type } } },
-    };
-  }
   const channel = { $ref: '#/channels/events' };
   return {
     asyncapi: '3.0.0',
@@ -135,6 +136,68 @@ it('passes when selected component messages exchange channel aliases', async () 
       ),
     ],
   }).toEqual({ decision: 'pass', blocking: [] });
+}, 120_000);
+
+it('passes when disjoint selections follow their components across an alias swap', async () => {
+  function selected(a: string, b: string, send: number, receive: number) {
+    const fixture = document(a, b);
+    const { channel, messages } = fixture.operations.explicit;
+    return {
+      ...fixture,
+      operations: {
+        publish: { action: 'send', channel, messages: [messages[send]] },
+        subscribe: {
+          action: 'receive',
+          channel,
+          messages: [messages[receive]],
+        },
+      },
+    };
+  }
+
+  const { details, rows } = await compare(
+    selected('X', 'Y', 0, 1),
+    selected('Y', 'X', 1, 0),
+    [
+      {
+        id: 'publish',
+        operation: 'publish',
+        channel: 'events',
+        direction: 'send',
+      },
+      {
+        id: 'subscribe',
+        operation: 'subscribe',
+        channel: 'events',
+        direction: 'receive',
+      },
+    ],
+  );
+
+  expect({
+    decision: details.artifact.decision,
+    blocking: [
+      ...new Set(
+        [
+          ...details.artifact.unattributed,
+          ...rows.flatMap(({ findings }) => findings),
+        ]
+          .filter(({ action }) => action !== 'pass')
+          .map(({ location, ruleId }) => ruleId ?? location),
+      ),
+    ],
+  }).toEqual({ decision: 'pass', blocking: [] });
+  for (const row of rows) {
+    expect(row.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'pass',
+          direction: row.direction,
+          ruleId: 'operation-message-selection',
+        }),
+      ]),
+    );
+  }
 }, 120_000);
 
 it('reports a changed component constraint at its current alias after the swap', async () => {
@@ -220,3 +283,95 @@ it('keeps an explicit reply selection compatible when its component aliases swap
     },
   ]);
 }, 120_000);
+
+it.each([
+  {
+    behavior: 'keeps the only selected reply',
+    action: 'receive',
+    direction: 'send',
+    selection: ['B'],
+  },
+  {
+    behavior: 'accepts an expanded incoming reply selection',
+    action: 'send',
+    direction: 'receive',
+    selection: ['B', 'C'],
+  },
+] as const)(
+  '$behavior through a three-way alias rotation',
+  async ({ action, direction, selection }) => {
+    function replySelection(
+      a: string,
+      b: string,
+      c: string,
+      selected: readonly string[],
+    ) {
+      const fixture = document(a, b);
+      return {
+        ...fixture,
+        channels: {
+          events: {
+            ...fixture.channels.events,
+            messages: {
+              ...fixture.channels.events.messages,
+              C: { $ref: '#/components/messages/' + c },
+            },
+          },
+          requests: {
+            address: 'requests',
+            messages: { request: { payload: { type: 'string' } } },
+          },
+        },
+        operations: {
+          respond: {
+            action,
+            channel: { $ref: '#/channels/requests' },
+            reply: {
+              channel: fixture.operations.explicit.channel,
+              messages: selected.map((alias) => ({
+                $ref: '#/channels/events/messages/' + alias,
+              })),
+            },
+          },
+        },
+        components: {
+          messages: {
+            ...fixture.components.messages,
+            Z: message('Z', 'boolean', 'application/xml', 'booleanId'),
+          },
+        },
+      };
+    }
+
+    const { details, rows } = await compare(
+      replySelection('X', 'Y', 'Z', ['A']),
+      replySelection('Z', 'X', 'Y', selection),
+      [
+        {
+          id: 'reply',
+          operation: 'respond',
+          direction,
+          channel: 'events',
+        },
+      ],
+    );
+
+    expect({
+      decision: details.artifact.decision,
+      blocking: [...details.artifact.unattributed, ...rows[0].findings]
+        .filter(({ action }) => action !== 'pass')
+        .map(({ location, ruleId }) => ruleId ?? location),
+    }).toEqual({ decision: 'pass', blocking: [] });
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'pass',
+          direction,
+          ruleId: 'operation-message-selection',
+          location: '/operations/respond/reply/messages',
+        }),
+      ]),
+    );
+  },
+  120_000,
+);

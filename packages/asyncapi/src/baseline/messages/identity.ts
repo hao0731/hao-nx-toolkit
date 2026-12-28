@@ -13,20 +13,27 @@ function namesByIdentity(identities: IdentitySource) {
   return result;
 }
 
-export function matchMessageIdentities(
+export function matchUniqueMessageIdentities(
   previous: IdentitySource,
   current: IdentitySource,
 ) {
   const oldNames = namesByIdentity(previous);
   const newNames = namesByIdentity(current);
   const matches = new Map<string, string>();
-  const matchedOldNames = new Set<string>();
   for (const [identity, names] of newNames) {
     const old = oldNames.get(identity);
     if (names.length !== 1 || old?.length !== 1) continue;
     matches.set(names[0], old[0]);
-    matchedOldNames.add(old[0]);
   }
+  return matches;
+}
+
+export function matchMessageIdentities(
+  previous: IdentitySource,
+  current: IdentitySource,
+) {
+  const matches = matchUniqueMessageIdentities(previous, current);
+  const matchedOldNames = new Set(matches.values());
   for (const name of current.keys()) {
     if (!matches.has(name) && previous.has(name) && !matchedOldNames.has(name))
       matches.set(name, name);
