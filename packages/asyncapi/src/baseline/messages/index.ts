@@ -7,9 +7,15 @@ import {
   observePayloadChanges,
   type ChangeObservation,
 } from '../semantic/preview';
+import { replyRouteChanges } from './reply-routes';
 import { channelSelectionEvidence } from './selection-evidence';
 import { messageAnnotations } from './annotations';
-import { operationUses, type ResolvedOperation as Operation } from './uses';
+import { observeMetadataChanges, observeUnusedDefaultChange } from './metadata';
+import {
+  operationUses,
+  replyUses,
+  type ResolvedOperation as Operation,
+} from './uses';
 import { changesDistinguishable, selectedVariants } from './variants';
 
 function selection(use: Operation) {
@@ -107,80 +113,24 @@ function addressChanges(
   );
 }
 
-export function observeMessageChanges(
+function observeSelections(
   baseline: ComparisonBundle,
   revision: ComparisonBundle,
+  previous: ReadonlyMap<string, Operation>,
+  current: ReadonlyMap<string, Operation>,
   native: readonly NativePayloadEdit[],
-  analyzer: PayloadAnalyzer,
-) {
-  const previous = operationUses(baseline.document, baseline.references);
-  const current = operationUses(revision.document, revision.references);
-  const { observations: results } = observePayloadChanges(
-    baseline,
-    revision,
-    analyzer,
-    native,
-    'headers',
-  );
+  reply: boolean,
+): ChangeObservation[] {
+  const results: ChangeObservation[] = [];
   for (const [operation, after] of current) {
     const before = previous.get(operation);
-    if (!before?.direction || !after.direction) continue;
-    results.push(
-      ...messageAnnotations(
-        baseline,
-        revision,
-        operation,
-        before,
-        after,
-        native,
-      ),
-    );
-    const operationPath = '/operations' + pointer(operation);
-    if (before.direction !== after.direction) {
-      const path = operationPath + '/action';
-      const aliases = new Set([
-        path,
-        ...referencePaths(
-          baseline.references,
-          ['operations', operation, 'action'],
-          '',
-        ),
-        ...referencePaths(
-          revision.references,
-          ['operations', operation, 'action'],
-          '',
-        ),
-      ]);
-      results.push({
-        operation,
-        message: after.selectedChannels[0] ?? '',
-        direction: after.direction,
-        payloadPath: path,
-        reportPath: path,
-        before: before.direction,
-        after: after.direction,
-        paths: [''],
-        representationOnly: false,
-        verdict: {
-          result: 'incompatible',
-          path: '',
-          coveredPaths: [''],
-          ruleId: 'operation-action-changed',
-          reason: `The operation on "${String(after.channel.address ?? after.selectedChannels[0])}" changed from ${before.direction} to ${after.direction}.`,
-        },
-        native: native
-          .filter((edit) => aliases.has(edit.path))
-          .map((edit) => ({
-            edit,
-            applicable: true,
-            scopedPaths: [''],
-          })),
-      });
-      continue;
-    }
+    if (!before?.direction || before.direction !== after.direction) continue;
     const oldMessages = selection(before);
     const newMessages = selection(after);
-    const path = '/operations' + pointer(operation) + '/messages';
+    const path =
+      '/operations' +
+      pointer(operation) +
+      (reply ? '/reply/messages' : '/messages');
     const positional = native.filter((edit) => {
       if (edit.path === path) return true;
       if (!edit.path.startsWith(path + '/')) return false;
@@ -245,13 +195,130 @@ export function observeMessageChanges(
             ? 'The operation message selection could not be resolved uniquely.'
             : equivalent
               ? 'The operation selects an equivalent set of messages.'
-              : `The ${after.direction} operation's selected messages changed.`,
+              : reply
+                ? `The ${after.direction === 'send' ? 'receive' : 'send'} operation's selected replies changed in the ${after.direction} direction.`
+                : `The ${after.direction} operation's selected messages changed.`,
       },
       native: evidence,
     });
   }
+  return results;
+}
+
+export function observeMessageChanges(
+  baseline: ComparisonBundle,
+  revision: ComparisonBundle,
+  native: readonly NativePayloadEdit[],
+  analyzer: PayloadAnalyzer,
+) {
+  const previous = operationUses(baseline.document, baseline.references);
+  const current = operationUses(revision.document, revision.references);
+  const previousReplies = replyUses(baseline.document, baseline.references);
+  const currentReplies = replyUses(revision.document, revision.references);
+  const { observations: results } = observePayloadChanges(
+    baseline,
+    revision,
+    analyzer,
+    native,
+    'headers',
+  );
+  for (const [operation, after] of current) {
+    const before = previous.get(operation);
+    if (!before?.direction || !after.direction) continue;
+    results.push(
+      ...messageAnnotations(
+        baseline,
+        revision,
+        operation,
+        before,
+        after,
+        native,
+      ),
+    );
+    const operationPath = '/operations' + pointer(operation);
+    if (before.direction !== after.direction) {
+      const path = operationPath + '/action';
+      const aliases = new Set([
+        path,
+        ...referencePaths(
+          baseline.references,
+          ['operations', operation, 'action'],
+          '',
+        ),
+        ...referencePaths(
+          revision.references,
+          ['operations', operation, 'action'],
+          '',
+        ),
+      ]);
+      results.push({
+        operation,
+        message: after.selectedChannels[0] ?? '',
+        direction: after.direction,
+        payloadPath: path,
+        reportPath: path,
+        before: before.direction,
+        after: after.direction,
+        paths: [''],
+        representationOnly: false,
+        verdict: {
+          result: 'incompatible',
+          path: '',
+          coveredPaths: [''],
+          ruleId: 'operation-action-changed',
+          reason: `The operation on "${String(after.channel.address ?? after.selectedChannels[0])}" changed from ${before.direction} to ${after.direction}.`,
+        },
+        native: native
+          .filter((edit) => aliases.has(edit.path))
+          .map((edit) => ({
+            edit,
+            applicable: true,
+            scopedPaths: [''],
+          })),
+      });
+      continue;
+    }
+  }
+  results.push(
+    ...observeSelections(baseline, revision, previous, current, native, false),
+  );
+  results.push(
+    ...observeSelections(
+      baseline,
+      revision,
+      previousReplies,
+      currentReplies,
+      native,
+      true,
+    ),
+  );
+  results.push(
+    ...observeUnusedDefaultChange(
+      baseline,
+      revision,
+      [previous, previousReplies],
+      [current, currentReplies],
+      native,
+    ),
+    ...observeMetadataChanges(
+      baseline,
+      revision,
+      previous,
+      current,
+      native,
+      false,
+    ),
+    ...observeMetadataChanges(
+      baseline,
+      revision,
+      previousReplies,
+      currentReplies,
+      native,
+      true,
+    ),
+  );
   return {
     addresses: addressChanges(previous, current, native),
-    messages: results,
+    messages: [...results, ...replyRouteChanges(baseline, revision, native)],
   };
 }

@@ -322,6 +322,20 @@ identity. A matched action reversal or channel address change is breaking.
 The analyzer keeps native evidence and applies the compatibility policy to
 the reconciled result.
 
+An operation's reply selects its declared messages or all messages on its
+reply channel. The analyzer checks reply headers and payloads in the
+opposite direction from the primary exchange. Removing a reply or changing
+its fixed destination breaks the contract. Changes to dynamic routes
+require review when the destination cannot be established.
+
+A selected message uses its own `contentType` or inherits the document's
+`defaultContentType`. The analyzer reports changes to the effective encoding
+and to declared correlation ID locations. Removing a correlation ID or moving
+it between supported required fields is breaking. Other changed expressions
+require review when the lookup cannot be established. Editing a correlation
+ID description or making an inherited encoding explicit preserves the
+effective contract.
+
 The built-in analyzer supports the AsyncAPI 3.0.0 Schema Object with single
 JSON types, integer-to-number containment, string enums, required property
 sets, nested properties, single-schema array items, and boolean

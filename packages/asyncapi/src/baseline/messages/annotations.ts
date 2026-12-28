@@ -19,25 +19,25 @@ function selectedMessages(use: ResolvedOperation) {
   );
 }
 
-function annotationPaths(
+export function messageAttributePaths(
   references: ComparisonBundle['references'],
   use: ResolvedOperation,
   operation: string,
   name: string,
-  annotation: string,
+  suffix: string,
+  reply = false,
 ) {
   const channel = use.selectedChannels[0];
+  const root = ['operations', operation, ...(reply ? ['reply'] : [])];
   const origins = [
     ['channels', channel, 'messages', name],
-    ['operations', operation, 'channel', 'messages', name],
+    [...root, 'channel', 'messages', name],
     ...(use.selection ?? [])
       .filter(({ names }) => names.length === 1 && names[0] === name)
-      .map(({ index }) => ['operations', operation, 'messages', index]),
+      .map(({ index }) => [...root, 'messages', index]),
   ];
   return new Set(
-    origins.flatMap((origin) =>
-      referencePaths(references, origin, pointer(annotation)),
-    ),
+    origins.flatMap((origin) => referencePaths(references, origin, suffix)),
   );
 }
 
@@ -63,19 +63,19 @@ export function messageAnnotations(
       const oldValue = prior.definition[annotation];
       const newValue = definition[annotation];
       if (schemaValuesEqual(oldValue, newValue)) continue;
-      const oldPaths = annotationPaths(
+      const oldPaths = messageAttributePaths(
         baseline.references,
         before,
         operation,
         prior.name,
-        annotation,
+        pointer(annotation),
       );
-      const newPaths = annotationPaths(
+      const newPaths = messageAttributePaths(
         revision.references,
         after,
         operation,
         name,
-        annotation,
+        pointer(annotation),
       );
       const path =
         '/channels' +
