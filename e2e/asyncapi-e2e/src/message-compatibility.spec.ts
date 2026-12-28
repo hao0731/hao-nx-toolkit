@@ -640,6 +640,366 @@ it('accepts a new referenced message for an implicit receiver', async () => {
   });
 }, 120_000);
 
+function expectSelectionDefinitions(
+  findings: Document[],
+  definitions: Document[],
+  context?: Document,
+) {
+  expect(findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        ruleId: 'operation-message-selection',
+        classification: 'non-breaking',
+        ...context,
+        nativeEdits: expect.arrayContaining(
+          definitions.map((definition) => expect.objectContaining(definition)),
+        ),
+      }),
+    ]),
+  );
+}
+
+it('reconciles the payload schema of an added referenced message', async () => {
+  const before = referencedMessages('receive', ['A']);
+  const revision = referencedMessages('receive', ['A', 'B']);
+  const after = {
+    ...revision,
+    components: {
+      messages: {
+        A: tagged('A'),
+        B: { payload: { $ref: '#/components/schemas/B' } },
+      },
+      schemas: { B: tagged('B').payload },
+    },
+  };
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      { before, after, rows: [eventsRow('receive')] },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expectSelectionDefinitions(rows[0].findings, [
+      { path: '/components/messages/B' },
+    ]);
+  });
+}, 120_000);
+
+it('reconciles nested schema definitions of an added inline message', async () => {
+  const fixture = (expanded: boolean) =>
+    contract(
+      {
+        events: {
+          address: 'events',
+          messages: {
+            A: { payload: { $ref: '#/components/schemas/A' } },
+            ...(expanded && {
+              B: { payload: { $ref: '#/components/schemas/B' } },
+            }),
+          },
+        },
+      },
+      { subscribe: operation('receive', 'events') },
+      {
+        schemas: {
+          A: tagged('A').payload,
+          ...(expanded && {
+            B: {
+              ...tagged('B').payload,
+              properties: {
+                ...tagged('B').payload.properties,
+                detail: { $ref: '#/components/schemas/Detail' },
+              },
+            },
+            Detail: { type: 'string' },
+          }),
+        },
+      },
+    );
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: fixture(false),
+        after: fixture(true),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expectSelectionDefinitions(rows[0].findings, [
+      { path: '/components/schemas/B' },
+      { path: '/components/schemas/Detail' },
+    ]);
+  });
+}, 120_000);
+
+function firstMessageDefinitions(
+  components?: Document,
+  expanded = components !== undefined,
+) {
+  return contract(
+    {
+      events: {
+        address: 'events',
+        messages: {
+          A: tagged('A'),
+          ...(expanded && {
+            B: { $ref: '#/components/messages/B' },
+          }),
+        },
+      },
+    },
+    { subscribe: operation('receive', 'events') },
+    components,
+  );
+}
+
+const firstVariantDefinitions = {
+  messages: { B: { payload: { $ref: '#/components/schemas/B' } } },
+  schemas: { B: tagged('B').payload },
+};
+
+it('reconciles a first components map covered by the selected message', async () => {
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: firstMessageDefinitions(),
+        after: firstMessageDefinitions(firstVariantDefinitions),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expectSelectionDefinitions(rows[0].findings, [
+      { path: '/components', nativeAction: 'add' },
+    ]);
+  });
+}, 120_000);
+
+it('retains definition evidence when the receiver removes a referenced variant', async () => {
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: firstMessageDefinitions(firstVariantDefinitions),
+        after: firstMessageDefinitions(),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision).toBe('fail');
+    expect(details.artifact?.unattributed).toEqual([]);
+    expectSelectionDefinitions(
+      rows[0].findings,
+      [{ path: '/components', nativeAction: 'remove' }],
+      { classification: 'breaking', semanticResult: 'incompatible' },
+    );
+  });
+}, 120_000);
+
+it('reconciles a first messages map while preserving unrelated schema additions', async () => {
+  const kept = { Kept: { type: 'string' } };
+  const before = firstMessageDefinitions({ schemas: kept }, false);
+  const revision = (unused: boolean) =>
+    firstMessageDefinitions({
+      ...firstVariantDefinitions,
+      schemas: {
+        ...kept,
+        ...firstVariantDefinitions.schemas,
+        ...(unused && { Unused: { type: 'boolean' } }),
+      },
+    });
+
+  await installedComparison(async (compare) => {
+    for (const unused of [false, true]) {
+      const { details, rows } = await compare(
+        { before, after: revision(unused), rows: [eventsRow('receive')] },
+        ['artifact'],
+      );
+      expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+        unused ? 'fail' : 'pass',
+      );
+      expect(details.artifact?.unattributed).toEqual(
+        unused
+          ? [
+              expect.objectContaining({
+                path: '/components/schemas/Unused',
+                classificationSource: 'native',
+                classification: 'unclassified',
+              }),
+            ]
+          : [],
+      );
+      expectSelectionDefinitions(rows[0].findings, [
+        { path: '/components/messages' },
+        { path: '/components/schemas/B' },
+      ]);
+    }
+  });
+}, 120_000);
+
+it('preserves a first components map that also contains an unused definition', async () => {
+  const revision = firstMessageDefinitions({
+    ...firstVariantDefinitions,
+    schemas: {
+      ...firstVariantDefinitions.schemas,
+      Unused: { type: 'boolean' },
+    },
+  });
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: firstMessageDefinitions(),
+        after: revision,
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.unattributed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/components',
+          classificationSource: 'native',
+        }),
+      ]),
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleId: 'operation-message-selection',
+          classification: 'non-breaking',
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+it('reconciles the first definitions of a newly accepted reply variant', async () => {
+  const fixture = (expanded: boolean) => {
+    const reply = firstMessageDefinitions(
+      expanded ? firstVariantDefinitions : undefined,
+    );
+    return contract(
+      {
+        ...reply.channels,
+        requests: {
+          address: 'requests',
+          messages: { request: tagged('request') },
+        },
+      },
+      {
+        subscribe: {
+          ...operation('send', 'requests'),
+          reply: { channel: { $ref: '#/channels/events' } },
+        },
+      },
+      reply.components,
+    );
+  };
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: fixture(false),
+        after: fixture(true),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expectSelectionDefinitions(rows[0].findings, [{ path: '/components' }], {
+      direction: 'receive',
+      location: '/operations/subscribe/reply/messages',
+    });
+  });
+}, 120_000);
+
+it('reconciles a referenced header schema alongside the new message payload', async () => {
+  const revision = firstMessageDefinitions({
+    messages: {
+      B: {
+        ...firstVariantDefinitions.messages.B,
+        headers: { $ref: '#/components/schemas/BHeaders' },
+      },
+    },
+    schemas: {
+      ...firstVariantDefinitions.schemas,
+      BHeaders: header(true, { type: 'string' }),
+    },
+  });
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: firstMessageDefinitions(),
+        after: revision,
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expect(details.artifact?.unattributed).toEqual([]);
+    expectSelectionDefinitions(rows[0].findings, [{ path: '/components' }]);
+  });
+}, 120_000);
+
+it('reconciles a reference reached through a supported payload format wrapper', async () => {
+  const fixture = (expanded: boolean) =>
+    contract(
+      {
+        events: {
+          address: 'events',
+          messages: {
+            A: { ...tagged('A'), headers: tagged('A').payload },
+            ...(expanded && { B: { $ref: '#/components/messages/B' } }),
+          },
+        },
+      },
+      { subscribe: operation('receive', 'events') },
+      expanded
+        ? {
+            ...firstVariantDefinitions,
+            messages: {
+              B: {
+                headers: tagged('B').payload,
+                payload: {
+                  schemaFormat: 'application/schema+json;version=draft-07',
+                  schema: { $ref: '#/components/schemas/B' },
+                },
+              },
+            },
+          }
+        : undefined,
+    );
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: fixture(false),
+        after: fixture(true),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expect(details.artifact?.unattributed).toEqual([]);
+    expectSelectionDefinitions(rows[0].findings, [{ path: '/components' }]);
+  });
+}, 120_000);
+
 function selectedAlias(
   name: string,
   {

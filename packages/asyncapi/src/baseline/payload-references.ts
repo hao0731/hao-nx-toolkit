@@ -25,6 +25,13 @@ function own(value: unknown, key: string): unknown {
     : undefined;
 }
 
+export function referenceValue(
+  document: Document,
+  segments: readonly string[],
+) {
+  return segments.reduce<unknown>(own, document);
+}
+
 /** Identify an entry created or deleted in the source bundle itself. */
 export function isComponentMembershipChange(
   documents: PayloadReferenceDocuments,
