@@ -109,7 +109,11 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function commitBaseline(name: string, baseline: unknown) {
+function commitBaseline(
+  name: string,
+  baseline: unknown,
+  tracked: string[] = [],
+) {
   write('contracts/orders/project.json', {
     name,
     metadata: { asyncapi: { entry: 'asyncapi.json' } },
@@ -130,7 +134,7 @@ function commitBaseline(name: string, baseline: unknown) {
       { cwd: root, encoding: 'utf8' },
     ).trim();
   git('init', '--quiet');
-  git('add', 'nx.json', 'contracts');
+  git('add', 'nx.json', 'contracts', ...tracked);
   git('commit', '--quiet', '-m', 'Establish contract baseline');
   return git('rev-parse', 'HEAD');
 }
@@ -464,10 +468,6 @@ it('preserves the same scoped override and both breaks across Git, saved bundles
   }
   const baseline = shared('string', 'orders');
   const revision = shared('integer', 'orders-v2');
-  const against = commitBaseline('orders', baseline);
-  write('archived.yaml', baseline);
-  write('contracts/orders/asyncapi.json', revision);
-  write(bundleOutput, revision);
   const overrideFile = 'rules.json';
   const operationAlias = '/operations/receiveOrder/messages/0/payload/type';
   const outgoing = '/channels/orders/messages/outgoing/payload/type';
@@ -480,6 +480,13 @@ it('preserves the same scoped override and both breaks across Git, saved bundles
       edit: 'unclassified',
     },
   });
+  write('nx.json', {
+    plugins: [{ plugin, options: { breaking: { overrideFile } } }],
+  });
+  const against = commitBaseline('orders', baseline, [overrideFile]);
+  write('archived.yaml', baseline);
+  write('contracts/orders/asyncapi.json', revision);
+  write(bundleOutput, revision);
   const override = { overrideFile } as const;
   const payloadPaths = [schemaType, operationAlias, outgoing, component];
   diff.mockImplementation((_, __, options) => ({
@@ -505,7 +512,7 @@ it('preserves the same scoped override and both breaks across Git, saved bundles
 
   const git = await run({ ...override, against });
   const saved = await run({ ...override, baselineFile: 'archived.yaml' });
-  const renameBaseline = commitBaseline('orders-v1', baseline);
+  const renameBaseline = commitBaseline('orders-v1', baseline, [overrideFile]);
   write('contracts/orders/asyncapi.json', revision);
   context.projectName = 'asyncapi-governance';
   context.targetName = 'check-deletions';
@@ -743,4 +750,398 @@ it('keeps a removed contract blocking under the governance warning policy', asyn
     ],
   });
   expect(report).not.toHaveProperty('shadow');
+});
+
+it('blocks a sender that adds a distinct event to its explicit selection', async () => {
+  const before = document({ type: 'string', enum: ['order'] });
+  const orders = before.channels.orders;
+  Object.assign(orders.messages, {
+    refund: { payload: { type: 'string', enum: ['refund'] } },
+  });
+  const revision = (names: string[]) => ({
+    ...before,
+    operations: {
+      sendOrder: {
+        action: 'send',
+        channel: { $ref: '#/channels/orders' },
+        messages: names.map((name) => ({
+          $ref: '#/channels/orders/messages/' + name,
+        })),
+      },
+    },
+  });
+  write('archived.yaml', revision(['order']));
+  write(bundleOutput, revision(['order', 'refund']));
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: '/operations/sendOrder/messages/1',
+          type: 'non-breaking',
+          action: 'add',
+        },
+      ],
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'sendOrder',
+      direction: 'send',
+      location: '/operations/sendOrder/messages',
+      classification: 'breaking',
+      semanticResult: 'incompatible',
+      nativeEdits: [
+        {
+          path: '/operations/sendOrder/messages/1',
+          nativeClassification: 'non-breaking',
+        },
+      ],
+    },
+  ]);
+});
+
+it('reports separate sender findings for headers and payload that reference one schema', async () => {
+  const schemaRef = { $ref: '#/components/schemas/Order' };
+  function revision(values: string[]) {
+    const value = document(schemaRef);
+    const orders = value.channels.orders;
+    Object.assign(orders.messages.order, { headers: schemaRef });
+    Object.assign(orders.messages, {
+      refund: { payload: { type: 'boolean' } },
+    });
+    const channel = { $ref: '#/channels/orders' };
+    return {
+      ...value,
+      operations: {
+        sendOrder: {
+          action: 'send',
+          channel,
+          messages: [{ $ref: '#/channels/orders/messages/order' }],
+        },
+        sendRefund: {
+          action: 'send',
+          channel,
+          messages: [{ $ref: '#/channels/orders/messages/refund' }],
+        },
+      },
+      components: {
+        schemas: {
+          Order: {
+            type: 'object',
+            properties: { event: { type: 'string', enum: values } },
+          },
+        },
+      },
+    };
+  }
+  write('archived.yaml', revision(['order']));
+  write(bundleOutput, revision(['order', 'return']));
+  const field = '/properties/event/enum';
+  const component = '/components/schemas/Order' + field + '/1';
+  const payload = '/channels/orders/messages/order/payload' + field + '/1';
+  const headers = '/channels/orders/messages/order/headers' + field + '/1';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [component, payload, headers].map((path) => ({
+        path,
+        type: 'unclassified',
+        action: 'add',
+        after: 'return',
+        isArrayIndex: true,
+      })),
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'sendOrder',
+        direction: 'send',
+        messageName: 'order',
+        location: payload,
+        classification: 'breaking',
+        semanticResult: 'incompatible',
+        nativeEdits: [
+          expect.objectContaining({ path: component }),
+          expect.objectContaining({ path: payload }),
+        ],
+      }),
+      expect.objectContaining({
+        operation: 'sendOrder',
+        direction: 'send',
+        messageName: 'order',
+        location: '/channels/orders/messages/order/headers' + field,
+        classification: 'breaking',
+        semanticResult: 'incompatible',
+        nativeEdits: [
+          expect.objectContaining({ path: component }),
+          expect.objectContaining({ path: headers }),
+        ],
+      }),
+    ]),
+  );
+  expect(report.findings).toHaveLength(2);
+});
+
+it('blocks reversing an operation action and names its route', async () => {
+  const before = document({ type: 'string' });
+  const after = document({ type: 'string' });
+  before.operations.receiveOrder.action = 'send';
+  write('archived.yaml', before);
+  write(bundleOutput, after);
+  diff.mockReturnValue({ getOutput: () => ({ changes: [] }) });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      direction: 'receive',
+      location: '/operations/receiveOrder/action',
+      classification: 'breaking',
+      message: expect.stringContaining('orders'),
+    },
+  ]);
+});
+
+it('blocks a changed channel address during a verified rename and identifies its operation', async () => {
+  const before = document({ type: 'string' });
+  const after = document({ type: 'string' });
+  after.channels.orders.address = 'orders.v2';
+  const against = commitBaseline('former-orders', before);
+  write('contracts/orders/asyncapi.json', after);
+  context.projectName = 'asyncapi-governance';
+  context.targetName = 'check-deletions';
+  diff.mockReturnValue({ getOutput: () => ({ changes: [] }) });
+
+  const { result, report } = await run(
+    {
+      against,
+      renames: { 'former-orders': 'orders' },
+    },
+    checkDeletions,
+  );
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      direction: 'receive',
+      location: '/projects/orders/channels/orders/address',
+      classification: 'breaking',
+      message: expect.stringMatching(/orders.*orders\.v2/),
+    },
+  ]);
+});
+
+it('treats a selection through two channel aliases of one component message as equivalent', async () => {
+  function revision(key: string) {
+    const value = document({ type: 'string' });
+    const event = { $ref: '#/components/messages/OrderEvent' };
+    return {
+      ...value,
+      channels: {
+        orders: {
+          ...value.channels.orders,
+          messages: { order: event, alias: event },
+        },
+      },
+      operations: {
+        receiveOrder: {
+          ...value.operations.receiveOrder,
+          messages: [{ $ref: '#/channels/orders/messages/' + key }],
+        },
+      },
+      components: {
+        messages: { OrderEvent: value.channels.orders.messages.order },
+      },
+    };
+  }
+  write('archived.yaml', revision('order'));
+  write(bundleOutput, revision('alias'));
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: '/operations/receiveOrder/messages/0',
+          type: 'breaking',
+          action: 'edit',
+        },
+      ],
+    }),
+  });
+
+  const { result, report } = await run({
+    baselineFile: 'archived.yaml',
+    shadow: true,
+  });
+
+  expect(result.success).toBe(true);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      classification: 'non-breaking',
+      semanticResult: 'compatible',
+    },
+  ]);
+  expect(report.shadow).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      proposed: { classification: 'non-breaking', action: 'pass' },
+    },
+  ]);
+});
+
+it('leaves an indistinguishable replacement under review while retaining an unrelated address break', async () => {
+  function revision(selected: string, route: string) {
+    const value = document({ type: 'string' });
+    return {
+      ...value,
+      channels: {
+        orders: {
+          ...value.channels.orders,
+          messages: {
+            ...value.channels.orders.messages,
+            alias: {
+              payload: { type: 'string' },
+              description: 'Indistinguishable on the wire',
+            },
+          },
+        },
+        notices: {
+          address: route,
+          messages: { notice: { payload: { type: 'string' } } },
+        },
+      },
+      operations: {
+        receiveOrder: {
+          ...value.operations.receiveOrder,
+          messages: [{ $ref: '#/channels/orders/messages/' + selected }],
+        },
+        sendNotice: { action: 'send', channel: { $ref: '#/channels/notices' } },
+      },
+    };
+  }
+  write('archived.yaml', revision('order', 'notices'));
+  write(bundleOutput, revision('alias', 'notices.v2'));
+  diff.mockReturnValue({ getOutput: () => ({ changes: [] }) });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'sendNotice',
+      location: '/channels/notices/address',
+      classification: 'breaking',
+    },
+    {
+      operation: 'receiveOrder',
+      location: '/operations/receiveOrder/messages',
+      classification: 'unclassified',
+      semanticResult: 'unknown',
+    },
+  ]);
+});
+
+it('blocks using a CLI override to downgrade a breaking Git comparison', async () => {
+  const before = document({ type: 'string' });
+  const after = document({ type: 'integer' });
+  const against = commitBaseline('orders', before);
+  write('contracts/orders/asyncapi.json', after);
+  write(bundleOutput, after);
+  write('rules.json', {
+    [schemaType]: {
+      add: 'non-breaking',
+      remove: 'non-breaking',
+      edit: 'non-breaking',
+    },
+  });
+  diff.mockImplementation((_, __, { override }) => ({
+    getOutput: () => ({
+      changes: [
+        {
+          path: schemaType,
+          type: override?.[schemaType]?.edit ?? 'breaking',
+          action: 'edit',
+          before: 'string',
+          after: 'integer',
+        },
+      ],
+    }),
+  }));
+
+  const { result, report } = await run({ against, overrideFile: 'rules.json' });
+
+  expect(result.success).toBe(false);
+  expect(report.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        ruleId: 'override-rule-changed',
+        location:
+          '/projects/orders/overrideFile/~1channels~1orders~1messages~1order~1payload~1type/edit',
+        before: null,
+        after: 'non-breaking',
+        action: 'fail',
+      }),
+      expect.objectContaining({
+        path: schemaType,
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+    ]),
+  );
+});
+
+it('passes a sender selection narrowing when native evidence agrees', async () => {
+  const value = document({ type: 'string', enum: ['order'] });
+  Object.assign(value.channels.orders.messages, {
+    refund: { payload: { type: 'string', enum: ['refund'] } },
+  });
+  const revision = (names: string[]) => ({
+    ...value,
+    operations: {
+      send: {
+        action: 'send',
+        channel: { $ref: '#/channels/orders' },
+        messages: names.map((name) => ({
+          $ref: '#/channels/orders/messages/' + name,
+        })),
+      },
+    },
+  });
+  write('archived.yaml', revision(['order', 'refund']));
+  write(bundleOutput, revision(['order']));
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: '/operations/send/messages/1',
+          type: 'non-breaking',
+          action: 'remove',
+        },
+      ],
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result.success).toBe(true);
+  expect(report.findings).toMatchObject([
+    {
+      operation: 'send',
+      classification: 'non-breaking',
+      semanticResult: 'compatible',
+      action: 'pass',
+    },
+  ]);
 });

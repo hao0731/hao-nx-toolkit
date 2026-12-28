@@ -83,9 +83,7 @@ export function reviewBreakingSettings(
       );
     }
     const after = selectedSettings(
-      commandProject === undefined || commandProject === name
-        ? { payloadAnalyzer: command.payloadAnalyzer }
-        : {},
+      commandProject === undefined || commandProject === name ? command : {},
       ...asyncApiBreakingDefaults(context, name),
     );
     const afterRules = readNativeOverride(after.overrideFile, readCurrent);

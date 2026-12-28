@@ -298,7 +298,7 @@ export async function emitReport(
             )
             .join(', ') || 'no matching edit';
         console.log(
-          `[shadow] ${row.project ?? report.project} ${row.operation} ${row.direction} ${row.messageName} ${row.schemaPath || '/'} (${row.ruleId}, ${describeAnalyzer(row.analyzer) ?? 'no analyzer'}${describeSchemaFormats(row.schemaFormats)}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
+          `[shadow] ${row.project ?? report.project} ${[row.operation, row.direction, row.messageName, row.location || row.schemaPath || '/'].filter(Boolean).join(' ')} (${row.ruleId}, ${describeAnalyzer(row.analyzer) ?? 'no analyzer'}${describeSchemaFormats(row.schemaFormats)}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
         );
       }
     }

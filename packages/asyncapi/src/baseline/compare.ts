@@ -13,15 +13,16 @@ import {
   type NativePayloadEdit,
 } from './payload-reconcile';
 
+import { observeMessageChanges } from './messages';
+import {
+  readNativeOverride,
+  type NativeClassification,
+  type NativeOverride,
+} from './governance/override';
 import { nativeDocument } from './semantic/native-document';
 import { observePayloadChanges, pathsOverlap } from './semantic/preview';
 
-const nativeClassifications = [
-  'breaking',
-  'non-breaking',
-  'unclassified',
-] as const;
-export type NativeClassification = (typeof nativeClassifications)[number];
+export type { NativeClassification } from './governance/override';
 export type Classification = NativeClassification | 'review-required' | 'error';
 export type Decision = 'pass' | 'warn' | 'fail';
 
@@ -67,48 +68,8 @@ export interface Finding extends Partial<PolicyReport> {
 
 type Document = Record<string, unknown>;
 
-type NativeOverride = Record<
-  string,
-  Record<NativePayloadEdit['action'], NativeClassification>
->;
-
-export function readOverride(
-  root: string,
-  file?: string,
-): NativeOverride | undefined {
-  if (file === undefined) return undefined;
-  try {
-    const text = readWorkspaceFile(root, file);
-    if (text === null)
-      throw new Error('File does not exist or is not a regular file.');
-    const overrides: unknown = JSON.parse(text);
-    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
-      throw new Error('Expected a JSON object keyed by JSON Pointer patterns.');
-    for (const [pattern, classifier] of Object.entries(overrides)) {
-      if (!pattern.startsWith('/') || /~(?![01])/.test(pattern))
-        throw new Error(`Invalid JSON Pointer pattern "${pattern}".`);
-      if (
-        !classifier ||
-        typeof classifier !== 'object' ||
-        Array.isArray(classifier) ||
-        Object.keys(classifier).length !== 3 ||
-        !['add', 'remove', 'edit'].every(
-          (action) =>
-            Object.hasOwn(classifier, action) &&
-            nativeClassifications.includes(classifier[action]),
-        )
-      )
-        throw new Error(
-          `"${pattern}" must define add, remove and edit using breaking, non-breaking or unclassified.`,
-        );
-    }
-    return overrides as NativeOverride;
-  } catch (cause) {
-    throw new Error(
-      `Invalid AsyncAPI overrideFile "${file}": ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
+export function readOverride(root: string, file?: string) {
+  return readNativeOverride(file, (path) => readWorkspaceFile(root, path));
 }
 
 function nativeEvidence({
@@ -126,8 +87,15 @@ function nativeEvidence({
 }
 
 function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
-  const { native, nativeEdits, classification, reason, path, ...metadata } =
-    edit;
+  const {
+    native,
+    nativeEdits,
+    classification,
+    reason,
+    path,
+    reportPath,
+    ...metadata
+  } = edit;
   const evidence = native === undefined ? { path } : nativeEvidence(native);
   return {
     ...evidence,
@@ -139,7 +107,7 @@ function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
     action: contentAction(classification, policy),
     severity:
       classification === 'unclassified' ? 'review-required' : classification,
-    location: native?.path ?? path ?? '',
+    location: reportPath ?? native?.path ?? path ?? '',
     message:
       reason ??
       `AsyncAPI ${native?.action ?? 'change'} at ${native?.path || edit.path || '/'} classified as ${classification}.`,
@@ -155,7 +123,8 @@ export interface PreviewFinding {
   project?: string;
   operation: string;
   messageName: string;
-  direction: NonNullable<Finding['direction']>;
+  direction?: Finding['direction'];
+  location?: string;
   schemaPath: string;
   ruleId: string;
   reason: string;
@@ -180,6 +149,7 @@ function previewFindings(
       native,
       analyzer,
       schemaFormats,
+      reportPath,
     }) => {
       const applicable = new Set(
         native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
@@ -191,6 +161,7 @@ function previewFindings(
             : edit.operation === operation &&
               edit.messageName === message &&
               edit.direction === direction &&
+              edit.reportPath === reportPath &&
               edit.schemaPath !== undefined &&
               pathsOverlap(edit.schemaPath, verdict.path),
         )
@@ -217,6 +188,7 @@ function previewFindings(
         operation,
         messageName: message,
         direction,
+        ...(reportPath && { location: reportPath }),
         schemaPath: verdict.path,
         ruleId: verdict.ruleId,
         reason: verdict.reason,
@@ -330,6 +302,16 @@ export function resolveComparisonEngine(root: string) {
             native,
           )
         : undefined;
+    if (analysis) {
+      const { addresses, messages } = observeMessageChanges(
+        baseline,
+        revision,
+        native,
+        analyzer ?? builtinPayloadAnalyzer,
+      );
+      analysis.observations.unshift(...addresses);
+      analysis.observations.push(...messages);
+    }
     const effective = analyzer
       ? reconcilePayloadEdits(
           before,

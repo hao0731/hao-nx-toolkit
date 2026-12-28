@@ -7,7 +7,7 @@ export interface PayloadReferenceDocuments {
   after: Document;
 }
 
-function localPointer(reference: string): string[] | undefined {
+export function localPointer(reference: string): string[] | undefined {
   if (!reference.startsWith('#')) return undefined;
   let fragment: string;
   try {

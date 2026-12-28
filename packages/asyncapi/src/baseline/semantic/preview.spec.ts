@@ -140,6 +140,12 @@ it('preserves native review for an ambiguous operation when another use proves c
       classification: 'non-breaking',
       action: 'pass',
     },
+    {
+      operation: 'uncertain',
+      location: '/operations/uncertain/action',
+      classification: 'breaking',
+      action: 'fail',
+    },
   ]);
 });
 
@@ -554,4 +560,56 @@ it('attributes valid changes in an unsupported string payload format', () => {
     },
   ]);
   expect(findings[0].analyzer).toBeUndefined();
+});
+
+it('requires review for a changed header with lost message reference provenance', () => {
+  function flattened(pattern: string) {
+    const headers = {
+      type: 'object',
+      properties: { tenant: { type: 'string', pattern } },
+    };
+    const message = { headers, payload: { type: 'string' } };
+    const channel = {
+      address: 'orders',
+      messages: { first: message, second: message },
+    };
+    const document = {
+      channels: { orders: channel },
+      operations: {
+        receive: { action: 'receive', channel, messages: [message] },
+      },
+    };
+    return {
+      document,
+      references: JSON.parse(JSON.stringify(document)),
+      text: JSON.stringify(document),
+    };
+  }
+  const path =
+    '/channels/orders/messages/first/headers/properties/tenant/pattern';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [{ path, type: 'unclassified', action: 'edit' }],
+    }),
+  });
+
+  const { findings } = resolveComparisonEngine(
+    process.cwd(),
+  ).compareWithPreview(flattened('^a'), flattened('^b'), {
+    mode: 'enforce',
+    unclassified: 'error',
+  });
+
+  expect(findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'receive',
+        location: '/channels/orders/messages/first/headers',
+        classification: 'unclassified',
+        semanticResult: 'unknown',
+        action: 'fail',
+      }),
+    ]),
+  );
+  expect(findings.every(({ direction }) => direction === undefined)).toBe(true);
 });

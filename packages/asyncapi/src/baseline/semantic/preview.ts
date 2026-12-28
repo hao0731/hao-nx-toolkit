@@ -1,7 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ComparisonBundle } from '../bundle';
-import { unresolvedSchemaFormat } from '../formats/registry';
-import type { PayloadAnalyzer, PayloadFinding } from '../payload-analyzer';
+import {
+  unresolvedSchemaFormat,
+  type SchemaFormats,
+} from '../formats/registry';
+import type {
+  AnalyzerIdentity,
+  PayloadAnalyzer,
+  PayloadDirection,
+  PayloadFinding,
+} from '../payload-analyzer';
 import type { NativePayloadEdit } from '../payload-reconcile';
 import { matchPayloadUses } from '../payload-uses';
 
@@ -13,18 +21,44 @@ export function pathsOverlap(left: string, right: string): boolean {
   );
 }
 
+export interface ChangeObservation {
+  payloadPath: string;
+  reportPath?: string;
+  before: unknown;
+  after: unknown;
+  paths: string[];
+  representationOnly: boolean;
+  operation: string;
+  message: string;
+  direction?: PayloadDirection;
+  verdict: PayloadFinding;
+  analyzer?: AnalyzerIdentity;
+  schemaFormats?: SchemaFormats;
+  native: {
+    edit: NativePayloadEdit;
+    applicable: boolean;
+    scopedPaths: string[];
+  }[];
+}
+
 export function observePayloadChanges(
   baseline: Pick<ComparisonBundle, 'document' | 'references'>,
   revision: Pick<ComparisonBundle, 'document' | 'references'>,
   analyzer: PayloadAnalyzer,
   native: readonly NativePayloadEdit[],
+  field: 'payload' | 'headers' = 'payload',
 ) {
-  const uses = matchPayloadUses(baseline.document, revision.document, {
-    before: baseline.references,
-    after: revision.references,
-  });
+  const uses = matchPayloadUses(
+    baseline.document,
+    revision.document,
+    {
+      before: baseline.references,
+      after: revision.references,
+    },
+    field,
+  );
   const unresolved = new Set<NativePayloadEdit>();
-  const observations = uses.flatMap((use) => {
+  const observations = uses.flatMap<ChangeObservation>((use) => {
     const {
       before,
       after,
@@ -41,7 +75,10 @@ export function observePayloadChanges(
       paths: use.occurrences(edit.path),
       representationPath: use.representationPath(edit.path),
     }));
-    if (!direction || (formatChanged && !analyzer.formatFor)) {
+    if (
+      (!direction && field === 'payload') ||
+      (formatChanged && !analyzer.formatFor)
+    ) {
       for (const { edit, paths } of evidence) {
         if ([...paths.values()].some(Boolean)) unresolved.add(edit);
       }
@@ -63,7 +100,24 @@ export function observePayloadChanges(
         };
     const verdicts: PayloadFinding[] = unresolvedFormat
       ? [{ ...unresolvedFormat, result: 'unknown', path: '', coveredPaths: [] }]
-      : analyzer.analyze({ before, after, direction, schemaFormat });
+      : direction
+        ? analyzer.analyze({
+            before:
+              field === 'headers' ? (before ?? { type: 'object' }) : before,
+            after: field === 'headers' ? (after ?? { type: 'object' }) : after,
+            direction,
+            schemaFormat,
+          })
+        : [
+            {
+              result: 'unknown',
+              path: '',
+              coveredPaths: [],
+              ruleId: 'message-headers-unresolved',
+              reason:
+                'The operation direction for this header schema could not be resolved.',
+            },
+          ];
     if (formatChanged && !unresolvedFormat) {
       verdicts.push({
         result: 'compatible',
@@ -80,6 +134,9 @@ export function observePayloadChanges(
         : [verdict.path];
       return {
         payloadPath: use.payloadPath,
+        ...(field === 'headers' && {
+          reportPath: use.payloadPath + verdict.path,
+        }),
         before: representationOnly ? use.beforePayload : before,
         after: representationOnly ? use.afterPayload : after,
         paths,
@@ -87,7 +144,14 @@ export function observePayloadChanges(
         operation,
         message,
         direction,
-        verdict,
+        verdict:
+          field === 'headers'
+            ? {
+                ...verdict,
+                ruleId: verdict.ruleId.replace(/^payload-/, 'message-headers-'),
+                reason: verdict.reason.replace(/\bpayload\b/g, 'header schema'),
+              }
+            : verdict,
         analyzer: identity,
         schemaFormats,
         native: evidence.flatMap(

@@ -298,7 +298,7 @@ review cannot choose its own policy. Control task selection, tool versions,
 native diff rules in `overrideFile`, the payload analyzer and lint rules
 separately. Continue running the independent deletion check.
 
-### Payload compatibility and native classifications
+### Message and operation compatibility
 
 Upgrading from 0.6.0? The default `breaking.payloadAnalyzer=builtin` can
 change the result of a check without any change to your policy. If you
@@ -308,14 +308,19 @@ to install `@asyncapi/diff@0.6.1` and commit the dependency and lockfile changes
 
 The official diff engine compares validated,
 dereferenced AsyncAPI 3.0.0 documents for Git baselines, saved bundles and
-governed renames. An address edit is breaking under the upstream rules.
-The built-in analyzer compares matched payload uses independently of the
-native diff, then reconciles both results for each operation. For a matched `send`
-operation, every current output must satisfy the baseline schema. For a
-matched `receive` operation, every baseline input must satisfy the current
-schema. An operation uses its declared messages or all messages on its
-channel when it omits the selection. A shared payload can have a different
-classification for each operation.
+governed renames. The built-in analyzer compares payloads and headers
+independently, including when both reference the same schema. For a matched
+`send` operation, every current output must satisfy the baseline schema. For
+a matched `receive` operation, every baseline input must satisfy the current
+schema. A shared schema can have a different classification for each operation.
+
+An operation selects its declared messages or all channel messages when it
+omits the selection. Adding a distinguishable event breaks a sender, and
+removing one breaks a receiver. Reordering a selection or switching to an
+equivalent selection is compatible when the reference targets establish
+identity. A matched action reversal or channel address change is breaking.
+The analyzer keeps native evidence and applies the compatibility policy to
+the reconciled result.
 
 The built-in analyzer supports the AsyncAPI 3.0.0 Schema Object with single
 JSON types, integer-to-number containment, string enums, required property
@@ -345,9 +350,9 @@ messages and payload schemas. It tracks aliases at nested property, item,
 additional-property and composition positions. The
 operation's reference identifies the selected channel or message key even
 when several keys resolve to the same object. An older flattened bundle can
-still be compared. Ambiguous selections and component edits whose
-relationship to a payload cannot be established retain their native
-classification.
+still be compared. Material changes to ambiguous selections and header uses require review.
+Other component edits retain their native classification when the analyzer
+cannot establish a relationship to a selected message.
 
 Set `payloadAnalyzer` in the workspace plugin's `options.breaking`, in a
 project's `metadata.asyncapi.breaking`, or with the executor option. Project

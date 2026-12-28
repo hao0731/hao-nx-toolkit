@@ -26,6 +26,7 @@ export interface EffectiveEdit {
   classificationSource: 'native' | 'override' | 'payload-analyzer';
   native?: NativePayloadEdit;
   path?: string;
+  reportPath?: string;
   nativeEdits?: NativePayloadEdit[];
   semanticResult?: PayloadCompatibility;
   analyzer?: AnalyzerIdentity;
@@ -138,6 +139,7 @@ export function reconcilePayloadEdits(
   const consumed = new Set<NativePayloadEdit>();
   for (const observation of observations) {
     const {
+      reportPath,
       operation,
       message,
       direction,
@@ -168,6 +170,7 @@ export function reconcilePayloadEdits(
       overrides.every(({ edit }) => edit.override === override?.override);
     const context = {
       nativeEdits,
+      reportPath,
       analyzer: observation.analyzer,
       ...(observation.schemaFormats && {
         schemaFormats: observation.schemaFormats,
