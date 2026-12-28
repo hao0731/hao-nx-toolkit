@@ -2,13 +2,14 @@ import type { ExecutorContext } from '@nx/devkit';
 import { link, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { readWorkspaceFile, workspacePath } from '../../config/files';
-import type {
-  CompatibilityPolicy,
-  Decision,
-  Finding,
-} from '../../baseline/compare';
+import type { Decision, Finding } from '../../baseline/compare';
+import {
+  completePolicy,
+  type PolicyOrigin,
+  type PolicyReport,
+} from '../../baseline/compatibility-policy';
 
-export interface Report {
+export interface Report extends PolicyReport {
   protocol: 'asyncapi';
   project: string;
   baseline: {
@@ -18,7 +19,7 @@ export interface Report {
   } | null;
   revision: string | null;
   engine: { name: '@asyncapi/diff'; version: string | null };
-  policy: CompatibilityPolicy;
+  projectPolicies?: (PolicyReport & { project: string })[];
   decision: Decision;
   success: boolean;
   toolVersions: Record<string, string>;
@@ -33,7 +34,7 @@ export function startReport(project: string): Report {
     baseline: null,
     revision: null,
     engine: { name: '@asyncapi/diff', version: null },
-    policy: { mode: 'enforce', unclassified: 'error' },
+    policy: completePolicy('current'),
     decision: 'fail',
     success: false,
     toolVersions: {},
@@ -184,6 +185,10 @@ function resolveReportDestination(
   return provided;
 }
 
+function describeOrigin({ revision, project, fields, reason }: PolicyOrigin) {
+  return `${revision}${project ? ' project ' + project : ''} (mode: ${fields.mode}, unclassified: ${fields.unclassified}${reason ? ', reason: ' + reason : ''}).`;
+}
+
 export async function emitReport(
   context: ExecutorContext,
   report: Report,
@@ -213,11 +218,34 @@ export async function emitReport(
       `AsyncAPI ${report.project}: ${report.status} (${report.baseline?.identifier ?? 'no baseline'}), decision: ${report.decision}`,
     );
     console.log(
-      `Policy ${report.policy.mode} (unclassified: ${report.policy.unclassified}). Revision ${report.revision ?? 'unavailable'}. Engine ${report.engine.name}${report.engine.version ? '@' + report.engine.version : ''}.`,
+      `Policy ${report.policy.mode} (unclassified: ${report.policy.unclassified}). Policy source: ${report.policy.source}. Revision ${report.revision ?? 'unavailable'}. Engine ${report.engine.name}${report.engine.version ? '@' + report.engine.version : ''}.`,
     );
-    for (const finding of report.findings) {
+    if (report.policyOrigin)
+      console.log(`Policy origin: ${describeOrigin(report.policyOrigin)}`);
+    for (const { project, policy, policyOrigin } of report.projectPolicies ??
+      []) {
       console.log(
-        `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}: ${finding.message}`,
+        `Policy for ${project}: ${policy.mode} (unclassified: ${policy.unclassified}). Policy source: ${policy.source}.`,
+      );
+      if (policyOrigin)
+        console.log(
+          `Policy origin for ${project}: ${describeOrigin(policyOrigin)}`,
+        );
+    }
+    for (const finding of report.findings) {
+      const { analyzer, operation, direction, schemaPath } = finding;
+      const context = analyzer
+        ? ` [${[
+            `${analyzer.name}@${analyzer.version}`,
+            operation,
+            direction,
+            schemaPath === '' ? '/' : schemaPath,
+          ]
+            .filter((part) => part !== undefined)
+            .join(' ')}; native: ${finding.nativeClassification}]`
+        : '';
+      console.log(
+        `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
     }
   }

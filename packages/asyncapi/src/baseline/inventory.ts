@@ -5,7 +5,10 @@ import {
   type ProjectConfiguration,
 } from '@nx/devkit';
 import { posix } from 'node:path';
-import { parseAsyncApiContractMetadata } from '../config/metadata';
+import {
+  parseAsyncApiContractMetadata,
+  type AsyncApiContractMetadata,
+} from '../config/metadata';
 import { asyncapiPlugin, matchesPluginManifest } from '../config/plugin';
 import { readWorkspaceFile } from '../config/files';
 import { projectName } from '../generators/paths';
@@ -28,8 +31,10 @@ export function asyncApiRegistration(json: NxJsonConfiguration) {
   return plugins[0];
 }
 
-function contract(root: string, metadata: unknown, name: string): Contract {
-  const { entry, ruleset } = parseAsyncApiContractMetadata(metadata, name);
+function contract(
+  root: string,
+  { entry, ruleset }: AsyncApiContractMetadata,
+): Contract {
   return {
     entry: posix.join(root, entry),
     ...(ruleset && { ruleset: posix.join(root, ruleset) }),
@@ -45,7 +50,11 @@ export function currentInventory(context: ExecutorContext) {
         ({ executor }) => executor === asyncapiPlugin + ':bundle',
       )
     ) {
-      inventory.set(name, contract(data.root, data.metadata.asyncapi, name));
+      const metadata = parseAsyncApiContractMetadata(
+        data.metadata.asyncapi,
+        name,
+      );
+      inventory.set(name, contract(data.root, metadata));
     }
   }
   return inventory;
@@ -65,6 +74,10 @@ export function historicalInventory(git: GitBaseline) {
     read<NxJsonConfiguration>('nx.json') ?? {},
   );
   const inventory = new Map<string, Contract>();
+  const breakingSettings = new Map<
+    string,
+    { legacy: unknown[]; nested: unknown }
+  >();
   if (!registration) {
     throw new Error(
       'Git baseline ' +
@@ -114,7 +127,18 @@ export function historicalInventory(git: GitBaseline) {
     );
     if (inventory.has(name))
       throw new Error(`Duplicate baseline AsyncAPI project "${name}".`);
-    const value = contract(root, projectMetadata ?? packageMetadata, name);
+    const metadata = parseAsyncApiContractMetadata(
+      projectMetadata ?? packageMetadata,
+      name,
+    );
+    breakingSettings.set(name, {
+      legacy: [
+        manifest?.nx?.metadata?.asyncapiBreaking,
+        project?.metadata?.asyncapiBreaking,
+      ].filter((value) => value !== undefined),
+      nested: metadata.breaking,
+    });
+    const value = contract(root, metadata);
     if (!git.files.includes(value.entry)) {
       throw new Error(
         `Missing regular tracked AsyncAPI entry "${value.entry}" in baseline ${git.sha}. Fetch the full history or provide a baselineFile artifact.`,
@@ -122,7 +146,7 @@ export function historicalInventory(git: GitBaseline) {
     }
     inventory.set(name, value);
   }
-  return { inventory, registration };
+  return { inventory, registration, breakingSettings };
 }
 
 export function compareInventories(

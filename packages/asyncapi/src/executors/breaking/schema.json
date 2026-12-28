@@ -25,6 +25,10 @@
       "pattern": "\\S",
       "description": "Workspace-relative entry in the historical Git snapshot."
     },
+    "payloadAnalyzer": {
+      "enum": ["builtin", "none"],
+      "description": "Direction-aware payload analyzer. Defaults to builtin when omitted at all levels."
+    },
     "overrideFile": {
       "type": "string",
       "minLength": 1,
@@ -36,6 +40,10 @@
       "additionalProperties": false,
       "description": "Compatibility policy. Fields inherit independently.",
       "properties": {
+        "source": {
+          "enum": ["current", "baseline"],
+          "description": "Select policy from current settings or the pinned Git baseline. Defaults to current."
+        },
         "mode": {
           "enum": ["enforce", "warn"],
           "description": "Fail or warn on breaking changes. Defaults to enforce."

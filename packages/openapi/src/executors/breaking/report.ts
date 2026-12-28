@@ -29,7 +29,13 @@ export interface BreakingReport {
   revision: { file: string; sha256?: string };
   failOn: 'error' | 'warning';
   engine: { name: 'oasdiff'; version: string | null };
-  policy: { mode: 'enforce' | 'warn' };
+  policy: { mode?: 'enforce' | 'warn'; source: 'current' | 'baseline' };
+  policyOrigin?: {
+    revision: string;
+    project?: string;
+    fields: { mode: 'project' | 'workspace' | 'default' };
+    reason?: 'new-project';
+  };
   status: Status;
   result: Status;
   decision: Action;
@@ -63,6 +69,20 @@ export interface BreakingReport {
 }
 
 function renderText(report: BreakingReport): string {
+  const { policyOrigin } = report;
+  const provenance = [
+    `Policy source: ${report.policy.source}.`,
+    ...(policyOrigin
+      ? [
+          `Revision: ${policyOrigin.revision}.`,
+          ...(policyOrigin.project
+            ? [`Historical project: ${policyOrigin.project}.`]
+            : []),
+          `Mode origin: ${policyOrigin.fields.mode}.`,
+          ...(policyOrigin.reason ? [`Reason: ${policyOrigin.reason}.`] : []),
+        ]
+      : []),
+  ].join(' ');
   const baseline =
     report.baseline.kind === 'file'
       ? `${report.baseline.file}${'sha256' in report.baseline ? ` (${report.baseline.sha256})` : ''}`
@@ -73,7 +93,8 @@ function renderText(report: BreakingReport): string {
         : `${report.baseline.sha}:${report.baseline.entry}`;
   return [
     `OpenAPI breaking for "${report.project}": ${report.error ? `${report.error.phase} ` : ''}${report.status} (${report.decision}). ${report.summary}`,
-    `Baseline ${baseline} → revision ${report.revision.file}. Threshold: ${report.failOn}. Policy: ${report.policy.mode}. Engine: oasdiff ${report.engine.version ?? 'unavailable'}.`,
+    `Baseline ${baseline} → revision ${report.revision.file}. Threshold: ${report.failOn}. Policy: ${report.policy.mode ?? 'unresolved'}. Engine: oasdiff ${report.engine.version ?? 'unavailable'}.`,
+    provenance,
     ...report.findings.map(
       ({ severity, classification, action, location, ruleId, message }) =>
         [

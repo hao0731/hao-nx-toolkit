@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { buildComparisonBundle } from '../../baseline/bundle';
 import { readOverride, resolveComparisonEngine } from '../../baseline/compare';
 import { checkHistory } from '../../baseline/policy';
+import { historicalBreakingPolicy } from '../../baseline/historical-breaking-policy';
 import { assertGovernanceTarget } from '../../config/contract-targets';
 import { readWorkspaceFile } from '../../config/files';
 import { resolveAsyncApiTool } from '../../tools/resolve';
@@ -53,7 +54,13 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
       .update(JSON.stringify([...history.current]))
       .digest('hex');
     report.findings = history.findings;
+    let fromHistory: ReturnType<typeof historicalBreakingPolicy> | undefined;
+    if (report.policy.source === 'baseline') {
+      fromHistory = historicalBreakingPolicy(history);
+      Object.assign(report, fromHistory());
+    }
     if (history.renamedFrom.size) {
+      report.projectPolicies = [];
       report.toolVersions.parser = resolveAsyncApiTool(
         context.root,
         '@asyncapi/parser',
@@ -73,6 +80,11 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
           command,
           ...asyncApiBreakingDefaults(context, name),
         );
+        const projectPolicy =
+          renameOptions.policy.source === 'baseline'
+            ? (fromHistory ??= historicalBreakingPolicy(history))(oldName)
+            : { policy: renameOptions.policy };
+        report.projectPolicies.push({ project: name, ...projectPolicy });
         const override = readOverride(context.root, renameOptions.overrideFile);
         const before = await buildComparisonBundle(
           context.root,
@@ -86,12 +98,18 @@ const checkDeletions: PromiseExecutor<BreakingOptions> = async (
         );
         report.findings.push(
           ...engine
-            .compare(before, after, renameOptions.policy, override)
+            .compare(
+              before,
+              after,
+              projectPolicy.policy,
+              override,
+              renameOptions.payloadAnalyzer === 'none' ? null : undefined,
+            )
             .map((finding) => ({
               ...finding,
               location: '/projects/' + name + finding.location,
               project: name,
-              policy: renameOptions.policy,
+              ...projectPolicy,
             })),
         );
       }

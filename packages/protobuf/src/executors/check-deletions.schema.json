@@ -21,6 +21,22 @@
     "reportFile": {
       "type": "string",
       "description": "Workspace-relative report path. Set format to json for JSON output. Supports {protocol} and {projectName}."
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["enforce", "warn"],
+          "description": "Fail or warn on native Buf breaking findings in renamed contracts with policy.source=current."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["current", "baseline"],
+          "description": "Read breaking policy from the current workspace (default) or the selected Git baseline."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

@@ -79,7 +79,10 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
     revision: { file: revisionFile },
     engine: { name: 'oasdiff', version: null },
     failOn: options.failOn,
-    policy: options.policy,
+    policy:
+      options.policy.source === 'baseline'
+        ? { source: 'baseline' }
+        : options.policy,
     status: 'error',
     result: 'error',
     decision: 'fail',
@@ -157,7 +160,7 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
           classification:
             level === 3 ? 'breaking' : level === 2 ? 'warning' : 'info',
           action:
-            level >= threshold && options.policy.mode === 'enforce'
+            level >= threshold && report.policy.mode === 'enforce'
               ? 'fail'
               : level >= 2
                 ? 'warn'
@@ -205,7 +208,11 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
         ref: options.against,
         sha: snapshot.sha,
       };
-      if (options.baselineEntry && Object.keys(options.renames).length === 0) {
+      if (
+        options.policy.source === 'current' &&
+        options.baselineEntry &&
+        Object.keys(options.renames).length === 0
+      ) {
         report.baseline.entry = options.baselineEntry;
         await withGitBaselineBundle(
           root,
@@ -228,15 +235,43 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
           current,
           options.renames,
         );
-        const predecessor = renamedFrom.get(projectName);
-        const previous = historical.get(predecessor ?? projectName);
+        const historicalName = renamedFrom.get(projectName) ?? projectName;
+        const previous = historical.get(historicalName);
+        if (
+          options.policy.source === 'baseline' &&
+          !previous &&
+          !options.baselineEntry &&
+          missing.length === 0
+        ) {
+          report.policy.mode = 'enforce';
+          report.policyOrigin = {
+            revision: snapshot.sha,
+            fields: { mode: 'default' },
+            reason: 'new-project',
+          };
+        }
         if (previous) {
+          if (options.policy.source === 'baseline') {
+            report.policy.mode =
+              previous.projectMode ?? previous.workspaceMode ?? 'enforce';
+            report.policyOrigin = {
+              revision: snapshot.sha,
+              project: historicalName,
+              fields: {
+                mode: previous.projectMode
+                  ? 'project'
+                  : previous.workspaceMode
+                    ? 'workspace'
+                    : 'default',
+              },
+            };
+          }
           if (
             options.baselineEntry &&
             options.baselineEntry !== previous.entry
           ) {
             throw new Error(
-              `baselineEntry "${options.baselineEntry}" does not match the registered historical entry "${previous.entry}" for "${predecessor ?? projectName}". Use the mapped entry or remove baselineEntry.`,
+              `baselineEntry "${options.baselineEntry}" does not match the registered historical entry "${previous.entry}" for "${historicalName}". Use the mapped entry or remove baselineEntry.`,
             );
           }
           report.baseline.entry = previous.entry;
@@ -260,8 +295,12 @@ const breaking: PromiseExecutor<BreakingExecutorSchema> = async (
           report.summary =
             'The baseline inventory confirms this is a new OpenAPI contract.';
         } else {
+          const guidance =
+            options.policy.source === 'baseline'
+              ? 'Use a Git baseline with the tracked contract declaration, declare a verified rename, or request skip-new for a verified new contract with no explicit entry.'
+              : 'Supply baselineEntry or baselineFile, or request skip-new for a verified new contract.';
           throw new Error(
-            `No historical OpenAPI contract named "${projectName}" exists at "${snapshot.sha}". Supply baselineEntry or baselineFile, or request skip-new for a verified new contract.`,
+            `No historical OpenAPI contract named "${projectName}" exists at "${snapshot.sha}". ${guidance}`,
           );
         }
       }

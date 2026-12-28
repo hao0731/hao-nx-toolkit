@@ -6,7 +6,7 @@ export interface BreakingOptions {
   baselineFile?: string;
   baselineEntry?: string;
   severityLevels?: string;
-  policy?: { mode?: 'enforce' | 'warn' };
+  policy?: { mode?: 'enforce' | 'warn'; source?: 'current' | 'baseline' };
   failOn?: 'error' | 'warning';
   format?: 'text' | 'json';
   onMissingBaseline?: 'fail' | 'skip-new';
@@ -75,17 +75,22 @@ export function parseBreakingOptions(
   }
   if (options.policy !== undefined) {
     const policy = readObject(options.policy, `${label}.policy`);
-    validateKeys(policy, ['mode'], `${label}.policy`);
-    result.policy =
-      policy.mode === undefined
-        ? {}
-        : {
-            mode: readChoice(
-              policy.mode,
-              ['enforce', 'warn'],
-              `${label}.policy.mode`,
-            ),
-          };
+    validateKeys(policy, ['mode', 'source'], `${label}.policy`);
+    result.policy = {};
+    if (policy.mode !== undefined) {
+      result.policy.mode = readChoice(
+        policy.mode,
+        ['enforce', 'warn'],
+        `${label}.policy.mode`,
+      );
+    }
+    if (policy.source !== undefined) {
+      result.policy.source = readChoice(
+        policy.source,
+        ['current', 'baseline'],
+        `${label}.policy.source`,
+      );
+    }
   }
   if (options.failOn !== undefined) {
     result.failOn = readChoice(
@@ -135,18 +140,19 @@ export function resolveBreakingOptions(
   project?: unknown,
   workspace?: unknown,
 ): ResolvedBreakingOptions {
+  const invocation = parseBreakingOptions(cli, 'CLI breaking options');
   const levels = [
     [
       'workspace',
       parseBreakingOptions(workspace, 'workspace breaking options'),
     ],
     ['project', parseBreakingOptions(project, 'project breaking options')],
-    ['workspace', parseBreakingOptions(cli, 'CLI breaking options')],
+    ['workspace', invocation],
   ] as const;
 
   let source: BreakingSource = { against: 'origin/main' };
   const settings: BreakingSettings = {
-    policy: { mode: 'enforce' },
+    policy: { mode: 'enforce', source: 'current' },
     failOn: 'error',
     format: 'text',
     onMissingBaseline: 'fail',
@@ -160,8 +166,18 @@ export function resolveBreakingOptions(
     if (against) source = { against };
     if (severityLevels)
       settings.severityLevels = { file: severityLevels, relativeTo };
-    if (policy?.mode !== undefined) settings.policy.mode = policy.mode;
+    Object.assign(settings.policy, policy);
     Object.assign(settings, overrides);
+  }
+  if (settings.policy.source === 'baseline' && source.baselineFile) {
+    throw new Error(
+      'OpenAPI policy.source=baseline requires a Git baseline. Select one with against or use policy.source=current with baselineFile.',
+    );
+  }
+  if (settings.policy.source === 'baseline' && invocation.policy?.mode) {
+    throw new Error(
+      'OpenAPI CLI policy.mode cannot be set with policy.source=baseline. Remove the mode override to use the Git baseline policy.',
+    );
   }
   return { ...settings, ...source };
 }

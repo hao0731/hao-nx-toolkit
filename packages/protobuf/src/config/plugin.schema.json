@@ -116,6 +116,11 @@
               "type": "string",
               "enum": ["enforce", "warn"],
               "description": "Fail or warn on native Buf breaking findings. Defaults to enforce."
+            },
+            "source": {
+              "type": "string",
+              "enum": ["current", "baseline"],
+              "description": "Read breaking policy from the current workspace (default) or the selected Git baseline."
             }
           },
           "additionalProperties": false

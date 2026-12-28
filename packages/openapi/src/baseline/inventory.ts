@@ -5,7 +5,7 @@ import {
 } from '@nx/devkit';
 import { minimatch } from 'minimatch';
 import { posix } from 'node:path';
-import { parseOpenApiContractMetadata } from '../config';
+import { parseOpenApiContractMetadata, type BreakingOptions } from '../config';
 import { readOpenApiPluginOptions } from '../devkit';
 import { openApiBundleExecutor } from '../devkit/contract';
 import {
@@ -17,6 +17,13 @@ import type { GitBaseline } from './git';
 export interface InventoryContract {
   entry: string;
   redoclyConfig: string;
+}
+
+type BreakingMode = NonNullable<BreakingOptions['policy']>['mode'];
+
+export interface HistoricalOpenApiContract extends InventoryContract {
+  projectMode: BreakingMode;
+  workspaceMode: BreakingMode;
 }
 
 export function currentInventory(
@@ -48,7 +55,7 @@ export function currentInventory(
 export function historicalInventory(
   snapshot: GitBaseline,
   { allowUnregistered = false } = {},
-): Map<string, InventoryContract> {
+): Map<string, HistoricalOpenApiContract> {
   function readConfig<T extends object>(file: string): T {
     const bytes = snapshot.read(file);
     if (!bytes) throw new Error(`Missing tracked "${file}".`);
@@ -95,7 +102,12 @@ export function historicalInventory(
             );
           return [
             name,
-            { entry, redoclyConfig: posix.join(root, openapi.redoclyConfig) },
+            {
+              entry,
+              redoclyConfig: posix.join(root, openapi.redoclyConfig),
+              projectMode: openapi.breaking?.policy?.mode,
+              workspaceMode: options.breaking.policy?.mode,
+            },
           ];
         },
       ),

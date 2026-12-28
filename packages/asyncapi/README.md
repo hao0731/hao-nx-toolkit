@@ -244,7 +244,7 @@ readable Git inventory that proves the contract is new and accounts for all
 removed names. Inventory removals and changes to scan scope, ignore rules or
 lint policy can block the task even in warning mode.
 
-The default `policy.mode=enforce` fails on native breaking findings and
+The default `policy.mode=enforce` fails on breaking findings and
 requires review of unclassified findings. Set `policy.mode=warn` for a
 contract whose producers and consumers deploy together. Unless explicitly configured, `policy.unclassified` defaults to
 `warn` in warning mode and `error` in enforcement mode. An explicit value
@@ -269,15 +269,99 @@ For a single run, pass `--policy.mode=warn` or `--policy.unclassified=warn`.
 Invalid inputs, missing required baselines, unavailable tools and report
 write errors always fail the check.
 
-### Native AsyncAPI classifications
+### Use the policy committed at the Git baseline
+
+`policy.source` defaults to `current`. Set it to `baseline` in workspace
+defaults, in a contract project's breaking settings, or on the command
+line. Pin both the selector and the comparison SHA in protected CI.
+
+```sh
+pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline
+pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.source=baseline
+```
+
+Baseline mode reads the contract inventory and policy from the same resolved
+Git commit as the comparison documents. Each field inherits from that
+historical project, then its historical workspace registration, then plugin
+defaults. This also applies to a project moved to another directory and to a
+verified rename. The newly committed policy takes effect when that commit
+becomes the comparison baseline. A verified new project that uses
+`skip-new` reports `enforce` and `unclassified=error`.
+
+Use a Git baseline for this mode. Use `baselineFile` with current policy.
+If you pass `baselineEntry` with baseline policy, it must match the tracked
+entry declared by the historical project. Remove CLI `policy.mode` and
+`policy.unclassified` overrides when using baseline policy.
+
+Protect the CI configuration, comparison SHA and selector so a change under
+review cannot choose its own policy. Control task selection, tool versions,
+native diff rules in `overrideFile`, the payload analyzer and lint rules
+separately. Continue running the independent deletion check.
+
+### Payload compatibility and native classifications
 
 After upgrading, rerun `pnpm nx generate @hao-nx-toolkit/asyncapi:init` to
 install the workspace-local `@asyncapi/diff@0.6.1`. It compares validated,
 dereferenced AsyncAPI 3.0.0 documents for Git baselines, saved bundles and
 governed renames. An address edit is breaking under the upstream rules.
-Both a new optional payload field and a type edit from string to integer can
-be unclassified and require review by default. Dereferencing can expose the
-same edit through multiple native paths.
+The default `breaking.payloadAnalyzer=builtin` now analyzes eligible payload
+edits that the native engine leaves unclassified. For a matched `send`
+operation, every current output must satisfy the baseline schema. For a
+matched `receive` operation, every baseline input must satisfy the current
+schema. An operation uses its declared messages or all messages on its
+channel when it omits the selection. A shared payload can have a different
+classification for each operation.
+
+The built-in analyzer supports the AsyncAPI 3.0.0 Schema Object with single
+JSON types, integer-to-number containment, string enums, required property
+sets, nested properties, single-schema array items, and boolean
+`additionalProperties`. It treats schema annotations such as `description`
+as documentation. A data property named `description` follows the ordinary
+property rules. For example, adding an optional string property to an open
+object is compatible for `send` and breaking for `receive`, because an older
+producer could send that property with a numeric value.
+
+Unsupported formats and constraints, uncertain operation or message
+matches, and edits outside the analyzer's coverage keep their native
+classification. The plugin follows local JSON Pointer `$ref` chains retained
+in each revision's bundle through operations, channels, messages and payload
+schemas, including nested properties and single-schema array items. The
+operation's reference identifies the selected channel or message key even
+when several keys resolve to the same object. An older flattened bundle can
+still be compared. Ambiguous selections and component edits whose
+relationship to a payload cannot be established retain their native
+classification.
+
+Set `payloadAnalyzer` in the workspace plugin's `options.breaking`, in a
+project's `metadata.asyncapi.breaking`, or with the executor option. Project
+settings override the workspace and a CLI value overrides both. Use
+`none` for the native-only classification behavior from 0.6.0.
+
+```sh
+pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=none
+```
+
+This registration uses the migration switch as a workspace default.
+
+```json
+{
+  "plugins": [
+    {
+      "plugin": "@hao-nx-toolkit/asyncapi",
+      "options": { "breaking": { "payloadAnalyzer": "none" } }
+    }
+  ]
+}
+```
+
+Explicitly matched overrides take precedence, including overrides set to
+`unclassified`. Definitive native classifications take precedence over
+the analyzer. An override on a referenced path applies to uses that reach
+that path in both revisions. For example, a rule at a selected message alias
+can affect just that use, and a rule at a shared definition can affect
+every use that reaches it. The report retains the original native paths.
+Policy then determines whether each effective classification passes,
+warns or fails.
 
 To treat address edits as non-breaking, save the following JSON as
 `diff-rules.json` beside the contract's entry file and set
@@ -285,7 +369,9 @@ To treat address edits as non-breaking, save the following JSON as
 Workspace and CLI paths resolve from the workspace root. For declared
 renames, governance reads the effective override of the current project.
 The file is a JSON object with native JSON Pointer patterns and a
-classification for each change kind.
+classification for each change kind. For paths below the rules provided by
+the native engine, declare each missing parent pattern as well so the
+native matcher can reach the leaf.
 
 ```json
 {
@@ -306,12 +392,20 @@ pnpm nx affected -t breaking --against="$NX_BASE" --format=json --reportFile='di
 Nx affected selection chooses which projects run, while `against` sets the
 comparison baseline. In a report, `status` describes what the comparison
 detected and `decision` describes the final policy outcome. Use `success`
-to obtain the matching Nx result. Findings include the native classification,
-edit kind, path, available before and after values, and the applied action.
-Use these fields in scripts that previously matched the custom comparator's
-rule IDs. Reports include the baseline, current revision, effective policy
-and comparison engine. Text output communicates the same decision. Saved
-reports are JSON. For `order-events`, the command above writes
+to obtain the matching Nx result. Findings include the effective `classification`, its `classificationSource`,
+and the policy `action`. The original native edit remains available in
+`nativeClassification`, `nativeAction`, `path`, and its available `before` and
+`after` values. Findings that reconcile aliases also list the original
+edits in `nativeEdits`. Semantic findings include the analyzer name and
+version, rule ID, operation, direction, and schema-relative path. Reports
+include the baseline, current revision, effective policy and native
+comparison engine. The policy includes its selected `source`. With baseline
+policy, `policyOrigin` records the commit, historical project when present,
+and whether each field came from the project, workspace or defaults. A verified
+new project reports the reason `new-project`. Governance reports include
+`projectPolicies` for each compared rename and attach the applicable policy
+to its content findings. Text output includes policy provenance, effective
+classification and semantic context. Saved reports are JSON. For `order-events`, the command above writes
 `dist/reports/asyncapi/order-events.json`. With only `{projectName}`, the
 filename includes the `asyncapi-` prefix. Without `{projectName}`, the
 plugin appends a protocol and project suffix before the extension.

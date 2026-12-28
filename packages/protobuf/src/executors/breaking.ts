@@ -3,11 +3,19 @@ import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveGitSnapshot, tryGitRevision } from '../baseline/git';
 import {
+  changedInventoryScope,
   compareInventories,
   currentInventory,
   historicalInventory,
 } from '../baseline/inventory';
 import { buildHistoricalImage, checkPolicy } from '../baseline/image';
+import { resolveHistoricalPolicies } from '../baseline/policy';
+import {
+  assertBaselinePolicyOptions,
+  isObject,
+  readPolicy,
+  readPolicySource,
+} from '../config/breaking-policy';
 import { relativePath } from '../generators/locations';
 import {
   codegenProjectFiles,
@@ -25,14 +33,10 @@ import {
   withStaging,
 } from './compatibility';
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 function readOptions(value: unknown, label: string): CompatibilityOptions {
   if (value === undefined) return {};
   if (!isObject(value)) throw new Error(`${label} must be an object.`);
-  const { format, onMissingBaseline, policy, renames } = value;
+  const { format, onMissingBaseline, renames } = value;
   for (const key of [
     'against',
     'baselineEntry',
@@ -65,17 +69,6 @@ function readOptions(value: unknown, label: string): CompatibilityOptions {
       `${label}.renames must map historical contract names to current contract names.`,
     );
   }
-  if (policy !== undefined) {
-    if (!isObject(policy))
-      throw new Error(`${label}.policy must be an object.`);
-    const { mode } = policy;
-    if (mode !== undefined && mode !== 'enforce' && mode !== 'warn') {
-      throw new Error(`${label}.policy.mode must be enforce or warn.`);
-    }
-    if (Object.keys(policy).some((key) => key !== 'mode')) {
-      throw new Error(`${label}.policy accepts only mode.`);
-    }
-  }
   return value as CompatibilityOptions;
 }
 
@@ -98,13 +91,26 @@ export function resolveBreakingOptions(
       ? (plugin.options as { breaking?: unknown } | undefined)?.breaking
       : undefined;
   const project = projectData?.metadata?.protobuf?.breaking;
-  let resolved: CompatibilityOptions = {};
-  for (const [value, label] of [
+  const layers = [
     [workspace, 'Protobuf plugin options.breaking'],
     [project, 'metadata.protobuf.breaking'],
     [options, 'Protobuf breaking target options'],
-  ] as const) {
+  ] as const;
+  const source =
+    readPolicySource(options.policy, layers[2][1]) ??
+    readPolicySource(
+      isObject(project) ? project.policy : undefined,
+      layers[1][1],
+    ) ??
+    readPolicySource(
+      isObject(workspace) ? workspace.policy : undefined,
+      layers[0][1],
+    ) ??
+    'current';
+  let resolved: CompatibilityOptions = {};
+  for (const [value, label] of layers) {
     const layer = readOptions(value, label);
+    if (source === 'current') readPolicy(layer.policy, label);
     if (
       layer.baselineFile !== undefined &&
       (layer.against !== undefined ||
@@ -124,7 +130,10 @@ export function resolveBreakingOptions(
     resolved = {
       ...resolved,
       ...layer,
-      policy: { ...resolved.policy, ...layer.policy },
+      policy:
+        source === 'baseline'
+          ? { source }
+          : { ...resolved.policy, ...layer.policy, source },
     };
   }
   if (
@@ -134,6 +143,10 @@ export function resolveBreakingOptions(
     throw new Error(
       'Use baselineFile alone or choose a Git baseline with against, baselineEntry, and renames.',
     );
+  }
+  if (source === 'baseline') {
+    readPolicy(options.policy, layers[2][1]);
+    assertBaselinePolicyOptions(options.policy, resolved.baselineFile);
   }
   return resolved;
 }
@@ -148,7 +161,10 @@ export default async function breaking(
   try {
     options = resolveBreakingOptions(options, context);
     report.baseline = options.baselineFile ?? options.against ?? 'origin/main';
-    report.policy.mode = options.policy?.mode ?? 'enforce';
+    const source = options.policy?.source ?? 'current';
+    report.policy.source = source;
+    if (source === 'current')
+      report.policy.mode = options.policy?.mode ?? 'enforce';
     const input = currentInput(context);
     recordBuf(context.root, report);
     withStaging((cwd) => {
@@ -161,7 +177,12 @@ export default async function breaking(
       } else {
         const snapshot = resolveGitSnapshot(context.root, report.baseline);
         report.baseline = snapshot.sha;
-        const historical = historicalInventory(snapshot);
+        const inventory = historicalInventory(snapshot);
+        const historical = inventory.projects;
+        const historicalPolicies =
+          source === 'baseline'
+            ? resolveHistoricalPolicies(snapshot.sha, inventory)
+            : undefined;
         if (!context.projectGraph) throw new Error('Missing Nx project graph.');
         const current = currentInventory(context.projectGraph);
         const { renamedFrom, missing } = compareInventories(
@@ -170,14 +191,28 @@ export default async function breaking(
           options.renames,
         );
         const oldName = renamedFrom.get(report.project) ?? report.project;
-        const oldRoot = historical.get(oldName);
+        const oldRoot = historical.get(oldName)?.root;
         if (!oldRoot) {
-          if (
-            options.onMissingBaseline === 'skip-new' &&
+          const skipNew = options.onMissingBaseline === 'skip-new';
+          const newContract =
             missing.length === 0 &&
             current.has(report.project) &&
-            options.baselineEntry === undefined
-          ) {
+            options.baselineEntry === undefined;
+          if (source === 'baseline' && newContract) {
+            const scope = changedInventoryScope(snapshot, context.root);
+            if (!scope) {
+              report.policyOrigin = {
+                revision: snapshot.sha,
+                fields: { mode: 'default' },
+                reason: 'new-project',
+              };
+            } else if (skipNew) {
+              throw new Error(
+                `Cannot skip a new Protobuf contract when scan or ignore settings changed in "${scope}". Review the inventory with check-deletions.`,
+              );
+            }
+          }
+          if (skipNew && newContract) {
             report.status = 'skipped-new';
             return;
           }
@@ -193,6 +228,7 @@ export default async function breaking(
             `baselineEntry does not match historical project "${oldName}" at "${oldRoot}". Check the tracked declaration or use baselineFile.`,
           );
         }
+        Object.assign(report, historicalPolicies?.get(oldName));
         if (!checkPolicy(snapshot, oldRoot, input.config, report)) return;
         buildHistoricalImage(context.root, cwd, snapshot, oldRoot);
       }
