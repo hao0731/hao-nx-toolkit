@@ -323,10 +323,14 @@ producer could send that property with a numeric value.
 
 Unsupported formats and constraints, uncertain operation or message
 matches, and edits outside the analyzer's coverage keep their native
-classification. Local message and schema references retained in a bundle
-let the plugin reconcile native aliases. An older flattened bundle can still
-be compared. A component edit whose relationship to a payload cannot be
-established remains available for review.
+classification. The plugin follows local JSON Pointer `$ref` chains retained
+in each revision's bundle through operations, channels, messages and payload
+schemas, including nested properties and single-schema array items. The
+operation's reference identifies the selected channel or message key even
+when several keys resolve to the same object. An older flattened bundle can
+still be compared. Ambiguous selections and component edits whose
+relationship to a payload cannot be established retain their native
+classification.
 
 Set `payloadAnalyzer` in the workspace plugin's `options.breaking`, in a
 project's `metadata.asyncapi.breaking`, or with the executor option. Project
@@ -352,8 +356,12 @@ This registration uses the migration switch as a workspace default.
 
 Explicitly matched overrides take precedence, including overrides set to
 `unclassified`. Definitive native classifications take precedence over
-the analyzer. Policy then determines whether each effective classification
-passes, warns or fails.
+the analyzer. An override on a referenced path applies to uses that reach
+that path in both revisions. For example, a rule at a selected message alias
+can affect just that use, and a rule at a shared definition can affect
+every use that reaches it. The report retains the original native paths.
+Policy then determines whether each effective classification passes,
+warns or fails.
 
 To treat address edits as non-breaking, save the following JSON as
 `diff-rules.json` beside the contract's entry file and set

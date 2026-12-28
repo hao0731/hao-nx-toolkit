@@ -982,6 +982,7 @@ it(
 it.each([
   'schema alias',
   'message alias',
+  'same-channel message alias',
   'inline schema pointer',
   'nested message payload pointer',
 ] as const)(
@@ -1004,6 +1005,15 @@ it.each([
       const schema = '/components/schemas/';
       const message = '/components/messages/';
       const nested = schema + 'Done/properties/orderId';
+      const messageAlias = {
+        orders: ref(message + 'Done'),
+        events: ref(message + 'Base'),
+        components: {
+          messages: { Base: { payload: id }, Done: ref(message + 'Base') },
+        },
+        override: message + 'Done/payload/type',
+        shared: message + 'Base/payload/type',
+      };
       const { orders, events, components, override, shared } = {
         'schema alias': {
           orders: { payload: ref(schema + 'Done') },
@@ -1012,15 +1022,8 @@ it.each([
           override: schema + 'Done/type',
           shared: schema + 'Id/type',
         },
-        'message alias': {
-          orders: ref(message + 'Done'),
-          events: ref(message + 'Base'),
-          components: {
-            messages: { Base: { payload: id }, Done: ref(message + 'Base') },
-          },
-          override: message + 'Done/payload/type',
-          shared: message + 'Base/payload/type',
-        },
+        'message alias': messageAlias,
+        'same-channel message alias': messageAlias,
         'nested message payload pointer': {
           orders: ref(message + 'Done'),
           events: {
@@ -1050,12 +1053,21 @@ it.each([
           shared: nested + '/type',
         },
       }[kind];
+      const sameChannel = kind === 'same-channel message alias';
+      const emitChannel = sameChannel ? '/channels/orders' : '/channels/public';
       const document = {
         asyncapi: '3.0.0',
         info: { title: 'Alias events', version: '1.0.0' },
         channels: {
-          orders: { address: 'orders', messages: { done: orders } },
-          public: { address: 'public', messages: { event: events } },
+          orders: {
+            address: 'orders',
+            messages: sameChannel
+              ? { done: orders, event: events }
+              : { done: orders },
+          },
+          ...(sameChannel
+            ? {}
+            : { public: { address: 'public', messages: { event: events } } }),
         },
         operations: {
           consume: {
@@ -1065,8 +1077,8 @@ it.each([
           },
           emit: {
             action: 'send',
-            channel: ref('/channels/public'),
-            messages: [ref('/channels/public/messages/event')],
+            channel: ref(emitChannel),
+            messages: [ref(emitChannel + '/messages/event')],
           },
         },
         components,
@@ -1124,29 +1136,41 @@ it.each([
         after: 'integer',
       });
       const publicPath =
-        '/channels/public/messages/event/payload' +
+        emitChannel +
+        '/messages/event/payload' +
         (kind === 'nested message payload pointer'
           ? '/properties/statuses/items/type'
           : '/type');
+      const localOverrides = sameChannel
+        ? [
+            override,
+            '/channels/orders/messages/done/payload/type',
+            '/operations/consume/messages/0/payload/type',
+          ]
+        : [override];
       if (kind !== 'inline schema pointer') {
-        await expect(compare(override)).rejects.toMatchObject({ exitCode: 1 });
-        expect(await readReport()).toMatchObject({
-          decision: 'fail',
-          findings: [
-            overrideFinding(override),
-            {
-              path: publicPath,
-              operation: 'emit',
-              classification: 'breaking',
-              classificationSource: 'payload-analyzer',
-              nativeClassification: 'unclassified',
-              nativeEdits: expect.arrayContaining([
-                expect.objectContaining({ path: override }),
-                expect.objectContaining({ path: shared }),
-              ]),
-            },
-          ],
-        });
+        for (const localOverride of localOverrides) {
+          await expect(compare(localOverride)).rejects.toMatchObject({
+            exitCode: 1,
+          });
+          expect(await readReport()).toMatchObject({
+            decision: 'fail',
+            findings: [
+              overrideFinding(localOverride),
+              {
+                path: publicPath,
+                operation: 'emit',
+                classification: 'breaking',
+                classificationSource: 'payload-analyzer',
+                nativeClassification: 'unclassified',
+                nativeEdits: expect.arrayContaining([
+                  expect.objectContaining({ path: localOverride }),
+                  expect.objectContaining({ path: shared }),
+                ]),
+              },
+            ],
+          });
+        }
       }
       await compare(shared);
       expect(await readReport()).toMatchObject({
@@ -1155,7 +1179,8 @@ it.each([
       });
       if (
         kind === 'schema alias' ||
-        kind === 'nested message payload pointer'
+        kind === 'nested message payload pointer' ||
+        sameChannel
       ) {
         await expect(
           compare(override, '--payloadAnalyzer=none'),

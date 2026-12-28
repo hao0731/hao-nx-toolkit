@@ -40,7 +40,7 @@ type PayloadUse = {
   schemaFormat?: string;
 };
 
-function documentUses(document: Document) {
+function documentUses(document: Document, references: Document) {
   const channels = Object.entries(record(document.channels) ?? {}).map(
     ([key, value]) => [key, resolve(document, value)] as const,
   );
@@ -52,19 +52,57 @@ function documentUses(document: Document) {
     if (!definition) continue;
     const channel = resolve(document, definition.channel);
     if (!channel) continue;
-    const channelNames = channels.filter(([, value]) => value === channel);
+    const channelNames = channels
+      .filter(([, value]) => value === channel)
+      .map(([name]) => name);
     const messages = Object.entries(record(channel.messages) ?? {}).map(
       ([key, value]) => [key, resolve(document, value)] as const,
     );
+    const operationPath = ['operations', operation];
+    const channelPaths = referencePaths(
+      references,
+      [...operationPath, 'channel'],
+      '',
+    );
+    // Prefer the first matching path in the chain so an explicit alias
+    // remains selected even if later references reach the same object.
+    const channelNamesByPath = new Map(
+      channelNames.map((name) => ['/channels' + pointer(name), name]),
+    );
+    const sourceChannel = channelPaths
+      .map((path) => channelNamesByPath.get(path))
+      .find((name) => name !== undefined);
+    const selectedChannels =
+      sourceChannel === undefined ? channelNames : [sourceChannel];
+    const messageNamesByPath = new Map(
+      channelPaths.flatMap((path) =>
+        messages.map(([name]) => [path + '/messages' + pointer(name), name]),
+      ),
+    );
     const selection = Array.isArray(definition.messages)
-      ? definition.messages.map((message) => resolve(document, message))
+      ? definition.messages.map((message, index) => {
+          const resolved = resolve(document, message);
+          const candidates = messages
+            .filter(([, value]) => value === resolved)
+            .map(([name]) => name);
+          const source = referencePaths(
+            references,
+            [...operationPath, 'messages', String(index)],
+            '',
+          )
+            .map((path) => messageNamesByPath.get(path))
+            .find((name) => name !== undefined && candidates.includes(name));
+          return {
+            index: String(index),
+            names: source === undefined ? candidates : [source],
+          };
+        })
       : undefined;
     for (const [message, definitionMessage] of messages) {
-      if (
-        !definitionMessage ||
-        (selection && !selection.includes(definitionMessage))
-      )
-        continue;
+      const selected = selection?.filter(({ names }) =>
+        names.includes(message),
+      );
+      if (!definitionMessage || selected?.length === 0) continue;
       const payload = resolve(document, definitionMessage.payload);
       if (!payload) continue;
       const schemaFormat =
@@ -77,23 +115,18 @@ function documentUses(document: Document) {
           : resolve(document, payload.schema);
       if (!schema) continue;
       const ambiguous =
-        channelNames.length !== 1 ||
-        (selection &&
-          messages.filter(([, item]) => item === definitionMessage).length !==
-            1);
+        selectedChannels.length !== 1 ||
+        selected?.some(({ names }) => names.length > 1);
       const direction =
         !ambiguous &&
         (definition.action === 'send' || definition.action === 'receive')
           ? definition.action
           : undefined;
-      for (const [channelName] of channelNames) {
+      for (const channelName of selectedChannels) {
         uses.set(JSON.stringify([operation, channelName, message]), {
           operation,
           channelName,
-          selectionIndexes:
-            selection?.flatMap((selected, index) =>
-              selected === definitionMessage ? [String(index)] : [],
-            ) ?? [],
+          selectionIndexes: selected?.map(({ index }) => index) ?? [],
           message,
           direction,
           schema,
@@ -172,9 +205,9 @@ export function matchPayloadUses(
   after: Document,
   references: PayloadReferenceDocuments,
 ) {
-  const previous = documentUses(before);
+  const previous = documentUses(before, references.before);
   const pairs = [];
-  for (const [key, current] of documentUses(after)) {
+  for (const [key, current] of documentUses(after, references.after)) {
     const prior = previous.get(key);
     if (!prior) continue;
     const priorScope = referenceScope(references.before, prior);

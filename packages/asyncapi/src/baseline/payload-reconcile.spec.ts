@@ -601,6 +601,155 @@ function typeEdit(path: string): NativePayloadEdit {
   };
 }
 
+it('keeps an explicit operation selection override local when message aliases share an identity', () => {
+  const consume = '/operations/consume/messages/0/payload/type';
+  const emit = '/channels/events/messages/emit/payload/type';
+  const alias = '/components/messages/Alias/payload/type';
+  const original = '/components/messages/Original/payload/type';
+  function document(type: string, raw = false) {
+    const message = { payload: { type } };
+    const channel = {
+      messages: {
+        'done/~': raw ? ref('/components/messages/Alias') : message,
+        emit: raw ? ref('/components/messages/Original') : message,
+      },
+    };
+    return {
+      channels: { events: channel },
+      operations: {
+        consume: {
+          action: 'receive',
+          channel: raw ? ref('/channels/events') : channel,
+          messages: [
+            raw ? ref('/channels/events/messages/done~1~0') : message,
+          ],
+        },
+        emit: {
+          action: 'send',
+          channel: raw ? ref('/channels/events') : channel,
+          messages: [raw ? ref('/channels/events/messages/emit') : message],
+        },
+      },
+      components: {
+        messages: {
+          Alias: raw ? ref('/components/messages/Original') : message,
+          Original: message,
+        },
+      },
+    };
+  }
+
+  const localOverride: NativePayloadEdit = {
+    ...typeEdit(consume),
+    override: 'non-breaking',
+  };
+  const native = [
+    localOverride,
+    typeEdit('/channels/events/messages/done~1~0/payload/type'),
+    typeEdit(emit),
+    typeEdit(alias),
+    typeEdit(original),
+  ];
+  expect(
+    reconcilePayloadEdits(
+      document('string'),
+      document('integer'),
+      native,
+      builtinPayloadAnalyzer,
+      { before: document('string', true), after: document('integer', true) },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: localOverride,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      operation: 'emit',
+      direction: 'send',
+      messageName: 'emit',
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      native: typeEdit(emit),
+      nativeEdits: native,
+    }),
+  ]);
+});
+
+it('keeps a channel alias override local when two operations share a channel identity', () => {
+  const privatePath = '/channels/private~1~0';
+  const publicPath = '/channels/public';
+  const suffix = '/messages/event/payload/type';
+  function document(type: string, raw = false) {
+    const channel = { messages: { event: { payload: { type } } } };
+    const consume = {
+      action: 'receive',
+      channel: raw ? ref(privatePath) : channel,
+    };
+    return {
+      channels: {
+        'private/~': raw ? ref('/components/channels/Alias') : channel,
+        public: raw ? ref('/components/channels/Original') : channel,
+      },
+      operations: {
+        consume: raw ? ref('/components/operations/Consume') : consume,
+        emit: {
+          action: 'send',
+          channel: raw ? ref(publicPath) : channel,
+          messages: [
+            raw ? ref(publicPath + '/messages/event') : channel.messages.event,
+          ],
+        },
+      },
+      components: {
+        channels: {
+          Alias: raw ? ref('/components/channels/Original') : channel,
+          Original: channel,
+        },
+        operations: { Consume: consume },
+      },
+    };
+  }
+
+  const localOverride: NativePayloadEdit = {
+    ...typeEdit(privatePath + suffix),
+    override: 'non-breaking',
+  };
+  const publicEdit = typeEdit(publicPath + suffix);
+  const native = [
+    localOverride,
+    publicEdit,
+    typeEdit('/components/channels/Original' + suffix),
+    typeEdit('/operations/emit/messages/0/payload/type'),
+  ];
+  expect(
+    reconcilePayloadEdits(
+      document('string'),
+      document('integer'),
+      native,
+      builtinPayloadAnalyzer,
+      { before: document('string', true), after: document('integer', true) },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: localOverride,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      operation: 'emit',
+      direction: 'send',
+      messageName: 'event',
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      native: publicEdit,
+      nativeEdits: native,
+    }),
+  ]);
+});
+
 it('keeps a channel override local to its use of a shared schema', () => {
   const orders: NativePayloadEdit = {
     ...typeEdit('/channels/orders/messages/done/payload/type'),
