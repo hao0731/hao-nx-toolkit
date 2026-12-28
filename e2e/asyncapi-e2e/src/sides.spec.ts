@@ -39,10 +39,12 @@ async function compare(
   {
     unclassified,
     overrideAsUnclassified = false,
+    unclassifiedOverridePaths = [],
     shadow = true,
   }: {
     unclassified?: 'warn';
     overrideAsUnclassified?: boolean;
+    unclassifiedOverridePaths?: readonly string[];
     shadow?: boolean;
   } = {},
 ): Promise<Comparison> {
@@ -73,7 +75,8 @@ async function compare(
             Object.fromEntries(
               overridePaths.map((path) => [
                 path,
-                overrideAsUnclassified && path.startsWith('/operations')
+                (overrideAsUnclassified && path.startsWith('/operations')) ||
+                unclassifiedOverridePaths.includes(path)
                   ? {
                       add: 'unclassified',
                       remove: 'unclassified',
@@ -1042,13 +1045,19 @@ function patternSelection(
   reply: boolean,
   members: readonly string[],
   selection?: readonly string[],
+  aliases: Readonly<Record<string, string>> = {},
 ): Document {
   const contract = taggedSelection(direction, false, reply, members);
+  const channels = contract.channels as Record<string, Document>;
+  const alias = (name: string) => aliases[name] ?? name;
+  channels.events.messages = Object.fromEntries(
+    members.map((name) => [alias(name), ref('/components/messages/' + name)]),
+  );
   const { exchange } = contract.operations as Record<string, Document>;
   const use = reply ? (exchange.reply as Document) : exchange;
   if (selection)
     use.messages = selection.map((name) =>
-      ref('/channels/events/messages/' + name),
+      ref('/channels/events/messages/' + alias(name)),
     );
   return {
     ...contract,
@@ -1335,4 +1344,178 @@ it('rejects a newly occupied alias when only the sender list is overridden', asy
       ]),
     }),
   ]);
+}, 120_000);
+
+it('accepts a reordered receiver selection when the removed message is overridden', async () => {
+  const parents = ['/components', '/components/messages'];
+  const component = '/components/messages/B';
+  const { rows, details } = await compare(
+    patternSelection('receive', false, ['A', 'B', 'C'], ['A', 'B']),
+    patternSelection('receive', false, ['A', 'C'], ['C', 'A']),
+    'receive',
+    [...parents, component],
+    { unclassifiedOverridePaths: parents },
+  );
+
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: component,
+        nativeAction: 'remove',
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+    ]),
+  );
+  expect(rows[0].findings.filter(({ action }) => action !== 'pass')).toEqual(
+    [],
+  );
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].preview).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        location: '/operations/exchange/messages',
+        direction: 'receive',
+        active: expect.arrayContaining([
+          expect.objectContaining({ path: component, action: 'pass' }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('accepts an outgoing reply replacement across a channel alias rotation', async () => {
+  const parents = ['/components', '/components/messages'];
+  const component = '/components/messages/B';
+  const { rows, details } = await compare(
+    patternSelection('send', true, ['A', 'C'], ['A', 'C'], { A: 'B' }),
+    patternSelection('send', true, ['A', 'B', 'C'], ['A', 'B']),
+    'send',
+    [...parents, component],
+    { shadow: false, unclassifiedOverridePaths: parents },
+  );
+
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: component,
+        direction: 'send',
+        nativeAction: 'add',
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+    ]),
+  );
+  expect(rows[0].findings.filter(({ action }) => action !== 'pass')).toEqual(
+    [],
+  );
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].preview).toEqual([]);
+}, 120_000);
+
+it('preserves the patterns of both retained messages when their positions swap', async () => {
+  const parents = ['/components', '/components/messages'];
+  const component = '/components/messages/B';
+  const { rows, details } = await compare(
+    patternSelection('receive', false, ['A', 'B', 'C', 'D'], ['A', 'D', 'B']),
+    patternSelection('receive', false, ['A', 'C', 'D'], ['D', 'A', 'C']),
+    'receive',
+    [...parents, component],
+    { unclassifiedOverridePaths: parents },
+  );
+
+  expect(rows[0].findings.filter(({ action }) => action !== 'pass')).toEqual(
+    [],
+  );
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].preview).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        location: '/operations/exchange/messages',
+        direction: 'receive',
+        native: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/operations/exchange/messages/0/payload/pattern',
+          }),
+          expect.objectContaining({
+            path: '/operations/exchange/messages/1/payload/pattern',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('still rejects a real payload change for a retained receiver message', async () => {
+  const parents = ['/components', '/components/messages'];
+  const component = '/components/messages/B';
+  const before = patternSelection(
+    'receive',
+    false,
+    ['A', 'B', 'C'],
+    ['A', 'B'],
+  );
+  const after = patternSelection('receive', false, ['A', 'C'], ['C', 'A']);
+  const oldMessages = (before.components as { messages: Document }).messages;
+  const newMessages = (after.components as { messages: Document }).messages;
+  oldMessages.A = { payload: { type: 'string', const: 'a' } };
+  newMessages.A = { payload: { type: 'boolean' } };
+
+  const { rows, details } = await compare(
+    before,
+    after,
+    'receive',
+    [...parents, component],
+    { unclassifiedOverridePaths: parents },
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: component,
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        direction: 'receive',
+        messageName: 'A',
+        schemaPath: '/type',
+        ruleId: 'payload-type-changed',
+        semanticResult: 'incompatible',
+        action: 'fail',
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('keeps the native sender length conflict when the last message moves', async () => {
+  const contract = (selected: readonly string[]) => {
+    const document = taggedSelection('send', false, false, ['A', 'B', 'C']);
+    const { exchange } = document.operations as Record<string, Document>;
+    exchange.messages = selected.map((name) =>
+      ref('/channels/events/messages/' + name),
+    );
+    return document;
+  };
+  const path = '/operations/exchange/messages/2';
+  const { rows, details } = await compare(
+    contract(['C', 'B', 'A']),
+    contract(['A', 'B']),
+    'send',
+    [],
+  );
+
+  expect(rows[0].findings.filter(({ action }) => action === 'fail')).toEqual([
+    expect.objectContaining({
+      path,
+      ruleId: 'operation-message-selection',
+      semanticResult: 'compatible',
+      classification: 'unclassified',
+      nativeAction: 'remove',
+      nativeClassification: 'breaking',
+      action: 'fail',
+    }),
+  ]);
+  expect(details.artifact.decision).toBe('fail');
 }, 120_000);

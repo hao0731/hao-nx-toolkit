@@ -1,6 +1,6 @@
 import type { NativePayloadEdit } from '../payload-reconcile';
 import type { PayloadReferenceDocuments } from '../payload-references';
-import { pointer, pointerSegment } from '../pointer';
+import { pointerSegment } from '../pointer';
 import type { ChangeObservation } from '../semantic/preview';
 import { messageAttributePaths } from './annotations';
 import { matchUniqueMessageIdentities } from './identity';
@@ -31,49 +31,74 @@ function isMovedAlias(
   return oldName !== newName && matches.get(newName) === oldName;
 }
 
+function isGeneratedIdEdit(
+  references: PayloadReferenceDocuments,
+  edit: NativePayloadEdit,
+  component: string,
+): edit is NativePayloadEdit & { before: string; after: string } {
+  if (
+    edit.action !== 'edit' ||
+    edit.type !== 'unclassified' ||
+    edit.override !== undefined ||
+    typeof edit.before !== 'string' ||
+    typeof edit.after !== 'string'
+  )
+    return false;
+
+  const oldComponent = record(atPath(references.before, component));
+  const newComponent = record(atPath(references.after, component));
+  return (
+    oldComponent !== undefined &&
+    newComponent !== undefined &&
+    !Object.hasOwn(oldComponent, parserId) &&
+    !Object.hasOwn(newComponent, parserId)
+  );
+}
+
 function generatedAliasEvidence(
   references: PayloadReferenceDocuments,
   native: readonly NativePayloadEdit[],
   explains: (oldName: string, newName: string, component: string) => boolean,
 ): ChangeObservation['native'] {
-  const evidence: ChangeObservation['native'] = [];
-  for (const edit of native) {
+  return native.flatMap((edit) => {
     const match =
       /^\/components\/messages\/([^/]+)\/x-parser-unique-object-id$/.exec(
         edit.path,
       );
-    if (
-      !match ||
-      edit.action !== 'edit' ||
-      edit.type !== 'unclassified' ||
-      edit.override !== undefined ||
-      typeof edit.before !== 'string' ||
-      typeof edit.after !== 'string'
-    )
-      continue;
-    const key = pointerSegment(match[1]);
-    const oldComponent = record(
-      record(record(references.before.components)?.messages)?.[key],
-    );
-    const newComponent = record(
-      record(record(references.after.components)?.messages)?.[key],
-    );
-    if (
-      !oldComponent ||
-      !newComponent ||
-      Object.hasOwn(oldComponent, parserId) ||
-      Object.hasOwn(newComponent, parserId)
-    )
-      continue;
+    if (!match) return [];
+    const component = '/components/messages/' + match[1];
     // The parser assigns a referenced message the key of its first channel
     // occurrence, so match both generated values to their source aliases.
-    if (
-      explains(edit.before, edit.after, '/components/messages' + pointer(key))
-    ) {
-      evidence.push({ edit, applicable: true, scopedPaths: [] });
-    }
-  }
-  return evidence;
+    return isGeneratedIdEdit(references, edit, component) &&
+      explains(edit.before, edit.after, component)
+      ? [{ edit, applicable: true, scopedPaths: [] }]
+      : [];
+  });
+}
+
+export function isPositionalAliasId(
+  references: PayloadReferenceDocuments,
+  before: ResolvedOperation,
+  after: ResolvedOperation,
+  edit: NativePayloadEdit,
+  relative: string,
+) {
+  const match = /^\/(\d+)\/x-parser-unique-object-id$/.exec(relative);
+  if (!match) return false;
+  const index = Number(match[1]);
+  const oldName = before.selection?.[index]?.names[0];
+  const newName = after.selection?.[index]?.names[0];
+  if (oldName === undefined || newName === undefined || oldName === newName)
+    return false;
+
+  const component = before.messageIdentities.get(oldName);
+  return (
+    component?.startsWith('/components/messages/') &&
+    component === after.messageIdentities.get(newName) &&
+    isGeneratedIdEdit(references, edit, component) &&
+    edit.before === oldName &&
+    edit.after === newName
+  );
 }
 
 export function parserAliasEvidence(

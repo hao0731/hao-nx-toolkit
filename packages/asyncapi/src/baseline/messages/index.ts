@@ -13,7 +13,11 @@ import {
   componentSelectionEvidence,
   type SelectionMatch,
 } from './selection-evidence';
-import { parserAliasEvidence, permutedAliasEvidence } from './aliases';
+import {
+  isPositionalAliasId,
+  parserAliasEvidence,
+  permutedAliasEvidence,
+} from './aliases';
 import { matchUniqueMessageIdentities } from './identity';
 import { messageAnnotations } from './annotations';
 import { observeMetadataChanges, observeUnusedDefaultChange } from './metadata';
@@ -152,6 +156,31 @@ function stableSelectionScopes(source: Operation, target: Operation) {
   );
 }
 
+function movedSelectionSlots(
+  before: ReturnType<typeof selection>,
+  after: ReturnType<typeof selection>,
+) {
+  const bySlot = (messages: ReturnType<typeof selection>) =>
+    new Map(messages.map((identity, slot) => [String(slot), identity]));
+  const moves = [
+    ...matchUniqueMessageIdentities(bySlot(before), bySlot(after)),
+  ].filter(([current, previous]) => current !== previous);
+  return {
+    before: new Set(moves.map(([, previous]) => previous)),
+    after: new Set(moves.map(([current]) => current)),
+  };
+}
+
+function selectionMembershipScopes(
+  source: ReturnType<typeof selection>,
+  counterpart: ReturnType<typeof selection>,
+) {
+  const retained = new Set(counterpart);
+  return source.flatMap((identity, slot) =>
+    retained.has(identity) ? [] : [pointer(String(slot))],
+  );
+}
+
 function observeSelections(
   baseline: ComparisonBundle,
   revision: ComparisonBundle,
@@ -204,12 +233,35 @@ function observeSelections(
       current,
       native.filter((edit) => !explainedAliases.has(edit)),
     );
+    const moves =
+      resolved && before.selection && after.selection
+        ? movedSelectionSlots(oldMessages, newMessages)
+        : undefined;
     const evidence = [
-      ...positional.map((edit) => ({
-        edit,
-        applicable: true,
-        scopedPaths: [edit.path.slice(path.length)],
-      })),
+      ...positional.map((edit) => {
+        const relative = edit.path.slice(path.length);
+        // Native list edits compare indices. A change whose affected sides
+        // each belong to a moved member describes the list representation.
+        const slot = relative.split('/')[1];
+        const moved =
+          moves &&
+          edit.override === undefined &&
+          (edit.action === 'add' || moves.before.has(slot)) &&
+          (edit.action === 'remove' || moves.after.has(slot));
+        const aliasOnly =
+          resolved &&
+          isPositionalAliasId(references, before, after, edit, relative);
+        let scopedPaths = moved || aliasOnly ? [] : [relative];
+        if (moved && relative === pointer(slot) && edit.action !== 'edit') {
+          // A whole slot changes the list length. Attribute it to the actual
+          // membership change when the member at the reported index moved.
+          scopedPaths =
+            edit.action === 'remove'
+              ? selectionMembershipScopes(oldMessages, newMessages)
+              : selectionMembershipScopes(newMessages, oldMessages);
+        }
+        return { edit, applicable: true, scopedPaths };
+      }),
       ...channelEvidence,
       ...(components.get(after) ?? []),
       ...(equivalent && resolved
