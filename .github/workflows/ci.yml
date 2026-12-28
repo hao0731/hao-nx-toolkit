@@ -33,6 +33,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check AsyncAPI coverage matrix
+        run: node tools/asyncapi-coverage/check.mjs
+
       - name: Check formatting
         run: pnpm nx format:check --base=origin/main --head=HEAD
 
@@ -62,6 +65,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Check AsyncAPI coverage matrix
+        run: node tools/asyncapi-coverage/check.mjs
 
       - name: Check all projects
         run: pnpm nx run-many -t lint build typecheck
