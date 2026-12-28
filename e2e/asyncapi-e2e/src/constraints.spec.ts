@@ -29,13 +29,33 @@ function contract(payload: Schema) {
   };
 }
 
-async function compareReceiver(
+function compareReceiver(
   before: Schema,
   after: Schema,
+  { override, modes }: { override?: string; modes?: Mode[] } = {},
+) {
+  return compareContracts(contract(before), contract(after), {
+    ...(override && {
+      override: '/channels/events/messages/event/payload/' + override,
+    }),
+    modes,
+  });
+}
+
+async function compareContracts(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
   {
     override,
     modes = ['artifact'],
-  }: { override?: 'maximum'; modes?: Mode[] } = {},
+    operation = 'consume',
+    direction = 'receive',
+  }: {
+    override?: string;
+    modes?: Mode[];
+    operation?: string;
+    direction?: 'send' | 'receive';
+  } = {},
 ): Promise<Comparison> {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-constraints-'));
   try {
@@ -54,9 +74,8 @@ async function compareReceiver(
         nx(args: string[]): Promise<unknown>;
       }) => {
         if (override) {
-          const path = '/channels/events/messages/event/payload/' + override;
           // The native diff traverses the override's configured path prefixes.
-          const parts = path.split('/');
+          const parts = override.split('/');
           const rule = {
             add: 'non-breaking',
             remove: 'non-breaking',
@@ -95,13 +114,13 @@ async function compareReceiver(
               ),
           },
           {
-            before: contract(before),
-            after: contract(after),
+            before,
+            after,
             rows: [
               {
-                id: 'consume',
-                operation: 'consume',
-                direction: 'receive',
+                id: operation,
+                operation,
+                direction,
                 channel: 'events',
               },
             ],
@@ -247,5 +266,298 @@ it('reports an integer counterexample at the rejecting maximum', async () => {
   ]);
   expect(rows[0].findings[0]).not.toHaveProperty('counterexample');
   expect([9, 10]).toContain(rows[0].findings[1].counterexample);
+  expect(details.artifact?.decision).toBe('fail');
+}, 120_000);
+
+it('fails on the uncovered receiver enum value after a positional override', async () => {
+  const { rows, details } = await compareReceiver(
+    { type: 'integer', enum: [1, 2, 3] },
+    { type: 'integer', enum: [4, 5, 3] },
+    { override: 'enum/0' },
+  );
+
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        schemaPath: '/enum/0',
+        classificationSource: 'override',
+        classification: 'non-breaking',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        schemaPath: '/enum',
+        operation: 'consume',
+        direction: 'receive',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        counterexample: 2,
+      }),
+    ]),
+  );
+  expect(
+    rows[0].findings.filter(({ action }) => action === 'fail'),
+  ).toHaveLength(1);
+  expect(details.artifact?.decision).toBe('fail');
+}, 120_000);
+
+function taggedEvent(tag: string) {
+  return {
+    type: 'object',
+    required: ['kind'],
+    properties: { kind: { type: 'string', const: tag } },
+  };
+}
+
+function taggedSelection(tags: string[], explicit = false) {
+  return {
+    asyncapi: '3.0.0',
+    info: { title: 'Publisher variants', version: '1.0.0' },
+    channels: {
+      events: {
+        address: 'events',
+        messages: Object.fromEntries(
+          tags.map((tag) => [tag, { $ref: '#/components/messages/' + tag }]),
+        ),
+      },
+    },
+    operations: {
+      publish: {
+        action: 'send',
+        channel: { $ref: '#/channels/events' },
+        ...(explicit && {
+          messages: tags.map((tag) => ({
+            $ref: '#/channels/events/messages/' + tag,
+          })),
+        }),
+      },
+    },
+    components: {
+      messages: Object.fromEntries(
+        tags.map((tag) => [tag, { payload: taggedEvent(tag) }]),
+      ),
+    },
+  };
+}
+
+it.each([
+  { explicit: false, selection: 'implicit' },
+  { explicit: true, selection: 'explicit' },
+])(
+  'fails on an uncovered message added to an $selection sender selection',
+  async ({ explicit }) => {
+    const { rows, details } = await compareContracts(
+      taggedSelection(['A'], explicit),
+      taggedSelection(['A', 'B', 'C'], explicit),
+      {
+        operation: 'publish',
+        direction: 'send',
+        override: '/components/messages/B',
+      },
+    );
+
+    const selection = rows[0].findings.filter(
+      ({ ruleId }) => ruleId === 'operation-message-selection',
+    );
+    expect(selection).toEqual([
+      expect.objectContaining({
+        path: '/components/messages/B',
+        operation: 'publish',
+        classificationSource: 'override',
+        classification: 'non-breaking',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'publish',
+        direction: 'send',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({ path: '/components/messages/C' }),
+        ]),
+      }),
+    ]);
+    expect(
+      rows[0].findings.filter(({ action }) => action === 'fail'),
+    ).toHaveLength(1);
+    expect(details.artifact?.decision).toBe('fail');
+  },
+  120_000,
+);
+
+function taggedComposition(tags: string[], keyword: 'oneOf' | 'anyOf') {
+  const document = contract({
+    [keyword]: tags.map((tag) => ({ $ref: '#/components/schemas/' + tag })),
+  });
+  return {
+    ...document,
+    operations: {
+      publish: { action: 'send', channel: { $ref: '#/channels/events' } },
+    },
+    components: {
+      schemas: Object.fromEntries(tags.map((tag) => [tag, taggedEvent(tag)])),
+    },
+  };
+}
+
+it.each(['oneOf', 'anyOf'] as const)(
+  'fails on an uncovered %s branch after overriding a different component',
+  async (keyword) => {
+    const { rows, details } = await compareContracts(
+      taggedComposition(['A', 'B'], keyword),
+      taggedComposition(['A', 'B', 'C', 'D'], keyword),
+      {
+        operation: 'publish',
+        direction: 'send',
+        override: '/components/schemas/C',
+      },
+    );
+
+    const composition = rows[0].findings.filter(
+      ({ ruleId }) => ruleId === 'payload-composition-changed',
+    );
+    expect(composition).toEqual([
+      expect.objectContaining({
+        path: '/components/schemas/C',
+        schemaPath: '/' + keyword + '/2',
+        operation: 'publish',
+        classificationSource: 'override',
+        classification: 'non-breaking',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        schemaPath: '/' + keyword,
+        operation: 'publish',
+        direction: 'send',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({ path: '/components/schemas/D' }),
+        ]),
+      }),
+    ]);
+    expect(composition[1]).not.toHaveProperty('counterexample');
+    expect(
+      rows[0].findings.filter(({ action }) => action === 'fail'),
+    ).toHaveLength(1);
+    expect(details.artifact?.decision).toBe('fail');
+  },
+  120_000,
+);
+
+it('passes when an overridden enum value is the only loss and retained values move', async () => {
+  const { rows, details } = await compareReceiver(
+    { type: 'integer', enum: [1, 2, 3] },
+    { type: 'integer', enum: [4, 3, 2] },
+    { override: 'enum/0' },
+  );
+
+  expect(rows[0].findings).toEqual([
+    expect.objectContaining({
+      schemaPath: '/enum/0',
+      classificationSource: 'override',
+      classification: 'non-breaking',
+      action: 'pass',
+    }),
+    expect.objectContaining({
+      schemaPath: '/enum',
+      semanticResult: 'compatible',
+      classification: 'non-breaking',
+      action: 'pass',
+    }),
+  ]);
+  expect(rows[0].findings[1]).not.toHaveProperty('counterexample');
+  expect(details.artifact?.decision).toBe('pass');
+}, 120_000);
+
+it('warns when an uncovered selected variant overlaps an existing variant', async () => {
+  const after = taggedSelection(['A', 'B', 'C']);
+  after.components.messages.C.payload = taggedEvent('A');
+  const { rows, details } = await compareContracts(
+    taggedSelection(['A']),
+    after,
+    {
+      operation: 'publish',
+      direction: 'send',
+      override: '/components/messages/B',
+    },
+  );
+
+  const selection = rows[0].findings.filter(
+    ({ ruleId }) => ruleId === 'operation-message-selection',
+  );
+  expect(selection).toEqual([
+    expect.objectContaining({
+      path: '/components/messages/B',
+      classificationSource: 'override',
+      classification: 'non-breaking',
+      action: 'pass',
+    }),
+    expect.objectContaining({
+      operation: 'publish',
+      semanticResult: 'unknown',
+      classification: 'unclassified',
+      action: 'warn',
+      nativeEdits: expect.arrayContaining([
+        expect.objectContaining({ path: '/components/messages/C' }),
+      ]),
+    }),
+  ]);
+  expect(selection[1]).not.toHaveProperty('counterexample');
+  expect(details.artifact?.decision).toBe('warn');
+}, 120_000);
+
+it('fails on the uncovered receiver type after a positional override', async () => {
+  const { rows, details } = await compareReceiver(
+    { type: ['string', 'integer', 'boolean'] },
+    { type: ['object', 'null', 'boolean'] },
+    { override: 'type/0' },
+  );
+
+  expect(rows[0].findings).toEqual([
+    expect.objectContaining({
+      schemaPath: '/type/0',
+      classificationSource: 'override',
+      classification: 'non-breaking',
+      action: 'pass',
+    }),
+    expect.objectContaining({
+      schemaPath: '/type',
+      semanticResult: 'incompatible',
+      classification: 'breaking',
+      action: 'fail',
+    }),
+  ]);
+  expect(Number.isInteger(rows[0].findings[1].counterexample)).toBe(true);
+  expect(details.artifact?.decision).toBe('fail');
+}, 120_000);
+
+it('fails on an uncovered required property after a positional override', async () => {
+  const text = { type: 'string' };
+  const schema = { type: 'object', properties: { a: text, b: text, c: text } };
+  const { rows, details } = await compareReceiver(
+    { ...schema, required: ['a'] },
+    { ...schema, required: ['a', 'b', 'c'] },
+    { override: 'required/1' },
+  );
+
+  expect(rows[0].findings).toEqual([
+    expect.objectContaining({
+      schemaPath: '/required/1',
+      classificationSource: 'override',
+      classification: 'non-breaking',
+      action: 'pass',
+    }),
+    expect.objectContaining({
+      schemaPath: '/required',
+      semanticResult: 'incompatible',
+      classification: 'breaking',
+      action: 'fail',
+      counterexample: expect.objectContaining({ a: expect.any(String) }),
+    }),
+  ]);
+  expect(rows[0].findings[1].counterexample).not.toHaveProperty('c');
   expect(details.artifact?.decision).toBe('fail');
 }, 120_000);

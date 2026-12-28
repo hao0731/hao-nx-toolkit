@@ -1,14 +1,21 @@
 import { isDeepStrictEqual } from 'node:util';
-import type {
-  AnalyzerIdentity,
-  PayloadAnalyzer,
-  PayloadCompatibility,
-  PayloadDirection,
+import {
+  builtinPayloadAnalyzer,
+  type AnalyzerIdentity,
+  type PayloadAnalyzer,
+  type PayloadCompatibility,
+  type PayloadDirection,
 } from './payload-analyzer';
 import type { SchemaFormats } from './formats/registry';
 import type { PayloadReferenceDocuments } from './payload-references';
 import { observePayloadChanges } from './semantic/preview';
-import { pointer, pointerSegment } from './pointer';
+import { pointer } from './pointer';
+import {
+  schemaRemainder,
+  selectionRemainder,
+  valueAt,
+  within,
+} from './remainder';
 import {
   counterexampleEvidence,
   type CounterexampleEvidence,
@@ -75,26 +82,6 @@ function isSchemaIdRenumbering(edit: NativePayloadEdit) {
     anonymousSchemaId.test(edit.before) &&
     anonymousSchemaId.test(edit.after)
   );
-}
-
-function within(path: string, parent: string) {
-  return path === parent || path.startsWith(parent + '/');
-}
-
-function valueAt(value: unknown, path: string) {
-  return path
-    ? path
-        .slice(1)
-        .split('/')
-        .reduce<unknown>((parent, segment) => {
-          const key = pointerSegment(segment);
-          return parent &&
-            typeof parent === 'object' &&
-            Object.hasOwn(parent, key)
-            ? (parent as Document)[key]
-            : undefined;
-        }, value)
-    : value;
 }
 
 function changesCovered(
@@ -225,6 +212,28 @@ export function reconcilePayloadEdits(
     }
     if (fullyOverridden) continue;
 
+    const scopesExcept = (action: NativePayloadEdit['action']) =>
+      overrides.flatMap(({ edit, scopedPaths }) =>
+        edit.action === action ? [] : scopedPaths,
+      );
+    const sourceScopes = scopesExcept(direction === 'send' ? 'remove' : 'add');
+    const targetScopes = scopesExcept(direction === 'send' ? 'add' : 'remove');
+    const remainder = override
+      ? (selectionRemainder(observation, sourceScopes) ??
+        (analyzer === builtinPayloadAnalyzer
+          ? schemaRemainder(observation, sourceScopes, targetScopes)
+          : undefined))
+      : undefined;
+    const semanticResult =
+      remainder?.result ??
+      (override && verdict.result === 'incompatible'
+        ? 'unknown'
+        : verdict.result);
+    const reason =
+      remainder?.reason ??
+      (override && verdict.result === 'incompatible'
+        ? 'Part of this constraint changed outside the explicitly overridden paths. Its independent compatibility could not be established.'
+        : verdict.reason);
     const applicable = native
       .filter(
         ({ scopedPaths, edit }) =>
@@ -239,16 +248,17 @@ export function reconcilePayloadEdits(
       : applicable.find(({ type }) => type === 'breaking');
     const winner = breaking ?? representative(applicable);
     const conflicting =
-      breaking !== undefined && verdict.result === 'compatible';
+      breaking !== undefined && semanticResult === 'compatible';
     const classification = conflicting
       ? 'unclassified'
-      : breaking || (verdict.result === 'incompatible' && !override)
+      : breaking || semanticResult === 'incompatible'
         ? 'breaking'
-        : verdict.result === 'compatible'
+        : semanticResult === 'compatible'
           ? 'non-breaking'
           : 'unclassified';
     results.push({
       ...context,
+      semanticResult,
       classification,
       classificationSource:
         breaking && !conflicting ? 'native' : 'payload-analyzer',
@@ -257,18 +267,20 @@ export function reconcilePayloadEdits(
       schemaPath: verdict.path,
       ...(/^(payload|message-headers)-/.test(verdict.ruleId) &&
       classification !== 'non-breaking'
-        ? counterexampleEvidence(
+        ? (remainder?.evidence ??
+          counterexampleEvidence(
             observation.before,
             observation.after,
             direction,
-            verdict,
-          )
+            {
+              ...verdict,
+              result: semanticResult,
+            },
+          ))
         : {}),
       reason: conflicting
-        ? `Native classified this change as breaking, but semantic analysis proved it compatible. ${verdict.reason}`
-        : override
-          ? `Part of this constraint changed outside the explicitly overridden paths. ${verdict.reason}`
-          : verdict.reason,
+        ? `Native classified this change as breaking, but semantic analysis proved it compatible. ${reason}`
+        : reason,
     });
   }
   return [

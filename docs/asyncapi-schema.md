@@ -20,6 +20,10 @@ references. A recursion that prevents proof yields
 `@asyncapi/bundler@1.1.1` can reject circular references during input
 preparation, before semantic analysis can run.
 
+## Partial overrides
+
+An explicit override applies to the paths it covers for the affected operation. The analyzer can still prove an incompatibility outside those paths for scalar enums, type unions, required properties, supported `anyOf` or `oneOf` branches, and distinguishable message selections. An uncovered change that cannot be proved compatible or incompatible remains subject to the review policy.
+
 ## Reading a review finding
 
 The JSON report identifies the affected use with `operation`, `messageName`, and `direction`. The `schemaPath` is a JSON Pointer relative to the matched payload. An empty pointer refers to the entire payload. The `message` explains why the analyzer could not establish compatibility. The text report includes the same context for reading findings in CI.

@@ -123,6 +123,20 @@ function valuesFit(
   return fits;
 }
 
+export function compareSourceValue(
+  source: unknown,
+  keyword: 'enum' | 'type',
+  member: unknown,
+  target: unknown,
+): PayloadCompatibility {
+  const schema = schemaRecord(source);
+  if (!schema) return 'unknown';
+  const restriction = keyword === 'enum' ? [member] : member;
+  return resultFor(
+    valuesFit({ ...schema, [keyword]: restriction }, { [keyword]: target }, []),
+  );
+}
+
 type Schema = Record<string, unknown>;
 
 function finding(
@@ -412,6 +426,28 @@ function compareKeywords(before: Schema, after: Schema, path: string) {
   return findings;
 }
 
+export function compareRequiredProperty(
+  source: unknown,
+  name: string,
+  ancestors: readonly Schema[] = [],
+): PayloadCompatibility {
+  const schema = schemaRecord(source);
+  if (!schema) return 'unknown';
+  if (
+    !canContainCollection(schema, 'object') ||
+    requiredNames(schema).includes(name)
+  )
+    return 'compatible';
+  const omission = populationFeasibility(
+    collectionPopulation(schema, 'object', ancestors, { name, present: false }),
+  );
+  return omission === 'feasible'
+    ? 'incompatible'
+    : omission === 'empty'
+      ? 'compatible'
+      : 'unknown';
+}
+
 function compareObject(
   before: Schema,
   after: Schema,
@@ -434,10 +470,10 @@ function compareObject(
         );
 
   if (!schemaValuesEqual(before.required, after.required)) {
-    const omissions = requiredNames(target)
-      .filter((name) => !requiredNames(source).includes(name))
-      .map((name) => sourceReach(name, false));
-    const result = omissions.includes('feasible')
+    const omissions = requiredNames(target).map((name) =>
+      compareRequiredProperty(source, name, ancestors),
+    );
+    const result = omissions.includes('incompatible')
       ? 'incompatible'
       : omissions.includes('unknown')
         ? 'unknown'
@@ -741,6 +777,32 @@ function alternativesSubset(
     uncertain = true;
   }
   return uncertain ? 'unknown' : 'compatible';
+}
+
+export function compareCompositionAlternatives(
+  keyword: 'oneOf' | 'anyOf',
+  source: unknown,
+  target: unknown,
+  includesBranch: (index: number) => boolean,
+): PayloadCompatibility | undefined {
+  const sourceSchema = schemaRecord(source);
+  const targetSchema = schemaRecord(target);
+  if (
+    !Array.isArray(sourceSchema?.[keyword]) ||
+    !Array.isArray(targetSchema?.[keyword])
+  )
+    return undefined;
+  // Establish the full composition's semantics, including oneOf exclusivity,
+  // before comparing only the source branches outside the override.
+  const alternatives = normalizeAlternatives(sourceSchema, []);
+  const accepted = normalizeAlternatives(targetSchema, []);
+  if (!alternatives || !accepted) return undefined;
+  return alternativesSubset(
+    alternatives.filter((_, index) => includesBranch(index)),
+    accepted,
+    [],
+    { remaining: maxSchemaVisits },
+  );
 }
 
 function compareCompositions(
