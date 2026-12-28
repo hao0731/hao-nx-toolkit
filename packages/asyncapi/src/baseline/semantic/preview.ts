@@ -25,6 +25,7 @@ export interface ChangeObservation {
   payloadPath: string;
   reportPath?: string;
   reply?: boolean;
+  selectionListScopes?: string[];
   before: unknown;
   after: unknown;
   paths: string[];

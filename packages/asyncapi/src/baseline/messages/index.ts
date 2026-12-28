@@ -132,6 +132,20 @@ function matchedSelections(
   });
 }
 
+function stableSelectionScopes(source: Operation, target: Operation) {
+  const selected = source.selection
+    ? source.selection.flatMap(({ index, names }) =>
+        names.length === 1 ? [[index, names[0]]] : [],
+      )
+    : [...source.messageIdentities.keys()].map((name) => [name, name]);
+
+  return selected.flatMap(([slot, name]) =>
+    source.messageIdentities.get(name) === target.messageIdentities.get(name)
+      ? [pointer(slot)]
+      : [],
+  );
+}
+
 function observeSelections(
   baseline: ComparisonBundle,
   revision: ComparisonBundle,
@@ -223,6 +237,13 @@ function observeSelections(
       direction: after.direction,
       payloadPath: path,
       reportPath: path,
+      ...((before.selection === undefined) !==
+        (after.selection === undefined) && {
+        selectionListScopes:
+          after.direction === 'send'
+            ? stableSelectionScopes(after, before)
+            : stableSelectionScopes(before, after),
+      }),
       before: oldSelection,
       after: newSelection,
       paths: [''],

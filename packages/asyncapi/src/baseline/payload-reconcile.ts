@@ -170,9 +170,13 @@ export function reconcilePayloadEdits(
       schemaCoverage?.scopes ??
       overrides.flatMap(({ scopedPaths }) => scopedPaths);
     const scopesExcept = (action: NativePayloadEdit['action']) =>
-      overrides.flatMap(({ edit, scopedPaths }) =>
-        edit.action === action ? [] : scopedPaths,
-      );
+      overrides.flatMap(({ edit, scopedPaths }) => {
+        // Adding or removing the whole list changes selection of existing
+        // channel members. Independent member changes need their own coverage.
+        if (edit.path === reportPath && observation.selectionListScopes)
+          return observation.selectionListScopes;
+        return edit.action === action ? [] : scopedPaths;
+      });
     const sourceScopes = scopesExcept(direction === 'send' ? 'remove' : 'add');
     const targetScopes = scopesExcept(direction === 'send' ? 'add' : 'remove');
     const remainder = override

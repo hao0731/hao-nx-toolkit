@@ -12,7 +12,7 @@ const workspaceHelper = new URL(
 type Direction = 'send' | 'receive';
 type Document = Record<string, unknown>;
 type Comparison = {
-  rows: { findings: Document[] }[];
+  rows: { findings: Document[]; preview: Document[] }[];
   details: { artifact: { decision: string } };
 };
 
@@ -35,7 +35,8 @@ async function compare(
   before: Document,
   after: Document,
   direction: Direction,
-  overridePaths: string[],
+  overridePaths: readonly string[],
+  unclassified?: 'warn',
 ): Promise<Comparison> {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-sides-'));
   try {
@@ -61,7 +62,18 @@ async function compare(
         await writeFile(
           join(workspace.root, 'overrides.json'),
           JSON.stringify(
-            Object.fromEntries(overridePaths.map((path) => [path, allow])),
+            Object.fromEntries(
+              overridePaths.map((path) => [
+                path,
+                unclassified && path.startsWith('/operations')
+                  ? {
+                      add: 'unclassified',
+                      remove: 'unclassified',
+                      edit: 'unclassified',
+                    }
+                  : allow,
+              ]),
+            ),
           ),
         );
         return comparePair(
@@ -69,11 +81,18 @@ async function compare(
             ...workspace,
             nx: (args: string[]) =>
               workspace.nx(
-                args.concat(
-                  args.includes('compatibility-events:breaking')
-                    ? ['--overrideFile=overrides.json']
-                    : [],
-                ),
+                args
+                  .map((arg) =>
+                    unclassified && arg === '--policy.unclassified=error'
+                      ? '--policy.unclassified=warn'
+                      : arg,
+                  )
+                  .concat(
+                    overridePaths.length &&
+                      args.includes('compatibility-events:breaking')
+                      ? ['--overrideFile=overrides.json']
+                      : [],
+                  ),
               ),
           },
           {
@@ -122,6 +141,214 @@ function selectedMessage(
     },
   };
 }
+
+function taggedSelection(
+  direction: Direction,
+  explicit: boolean,
+  reply: boolean,
+  extra: boolean,
+): Document {
+  const messages = extra ? ['A', 'B', 'C'] : ['A', 'B'];
+  const use = {
+    channel: ref('/channels/events'),
+    ...(explicit && { messages: [ref('/channels/events/messages/A')] }),
+  };
+  return {
+    components: {
+      messages: Object.fromEntries(
+        messages.map((kind) => [kind, { payload: tagged(kind) }]),
+      ),
+    },
+    channels: {
+      events: {
+        address: 'events',
+        messages: Object.fromEntries(
+          messages.map((kind) => [kind, ref('/components/messages/' + kind)]),
+        ),
+      },
+      ...(reply && {
+        requests: {
+          address: 'requests',
+          messages: { request: { payload: { type: 'string' } } },
+        },
+      }),
+    },
+    operations: {
+      exchange: reply
+        ? {
+            action: direction === 'send' ? 'receive' : 'send',
+            channel: ref('/channels/requests'),
+            reply: use,
+          }
+        : { action: direction, ...use },
+    },
+  };
+}
+
+function selectionListTransition(
+  direction: Direction,
+  reply: boolean,
+  wildcard: boolean,
+  extra = false,
+) {
+  const explicit = taggedSelection(direction, true, reply, false);
+  const implicit = taggedSelection(direction, false, reply, extra);
+  const [before, after] =
+    direction === 'send' ? [explicit, implicit] : [implicit, explicit];
+  const base = '/operations/' + (wildcard ? '*' : 'exchange');
+  const use = base + (reply ? '/reply' : '');
+  return {
+    before,
+    after,
+    path: '/operations/exchange' + (reply ? '/reply' : '') + '/messages',
+    rules: [...new Set(['/operations', base, use, use + '/messages'])],
+  };
+}
+
+it.each([
+  {
+    use: 'primary',
+    direction: 'send',
+    nativeAction: 'remove',
+    wildcard: false,
+    classification: 'non-breaking',
+    decision: 'pass',
+  },
+  {
+    use: 'primary',
+    direction: 'receive',
+    nativeAction: 'add',
+    wildcard: true,
+    classification: 'non-breaking',
+    decision: 'pass',
+  },
+  {
+    use: 'reply',
+    direction: 'send',
+    nativeAction: 'remove',
+    wildcard: true,
+    classification: 'unclassified',
+    decision: 'warn',
+  },
+  {
+    use: 'reply',
+    direction: 'receive',
+    nativeAction: 'add',
+    wildcard: false,
+    classification: 'non-breaking',
+    decision: 'pass',
+  },
+] as const)(
+  'honors whole-list $nativeAction for a $use $direction selection and reports $decision',
+  async ({
+    use,
+    direction,
+    nativeAction,
+    wildcard,
+    classification,
+    decision,
+  }) => {
+    const { before, after, path, rules } = selectionListTransition(
+      direction,
+      use === 'reply',
+      wildcard,
+    );
+    const selection = {
+      operation: 'exchange',
+      direction,
+      ruleId: 'operation-message-selection',
+    };
+    const unmodified = await compare(before, after, direction, []);
+    expect(unmodified.details.artifact.decision).toBe('fail');
+    expect(unmodified.rows[0].findings).toEqual([
+      expect.objectContaining({
+        ...selection,
+        classification: 'breaking',
+        semanticResult: 'incompatible',
+        action: 'fail',
+      }),
+    ]);
+
+    const { rows, details } = await compare(
+      before,
+      after,
+      direction,
+      rules,
+      decision === 'warn' ? 'warn' : undefined,
+    );
+    expect(details.artifact.decision).toBe(decision);
+    const native = {
+      path,
+      nativeAction,
+      overrideClassification: classification,
+    };
+    const active = {
+      path,
+      classification,
+      classificationSource: 'override',
+      action: decision,
+    };
+    expect(rows[0].findings).toEqual([
+      expect.objectContaining({
+        ...selection,
+        ...active,
+        ...native,
+        semanticResult: 'incompatible',
+        nativeEdits: [expect.objectContaining(native)],
+      }),
+    ]);
+    expect(rows[0].preview).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ...selection,
+          location: path,
+          active: [active],
+          proposed: { classification: 'breaking', action: 'fail' },
+          native: [expect.objectContaining({ ...native, applicable: true })],
+        }),
+      ]),
+    );
+  },
+  120_000,
+);
+
+it('requires a separate override for a genuinely added channel variant', async () => {
+  const { before, after, path, rules } = selectionListTransition(
+    'send',
+    false,
+    false,
+    true,
+  );
+  const member = '/components/messages/C';
+  const withoutMemberOverride = await compare(before, after, 'send', rules);
+  expect(withoutMemberOverride.details.artifact.decision).toBe('fail');
+  expect(withoutMemberOverride.rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        ruleId: 'operation-message-selection',
+        direction: 'send',
+        classification: 'breaking',
+        semanticResult: 'incompatible',
+        action: 'fail',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({ path: member, nativeAction: 'add' }),
+        ]),
+      }),
+    ]),
+  );
+
+  const withMemberOverride = await compare(before, after, 'send', [
+    ...rules,
+    '/components/messages',
+    member,
+  ]);
+  expect(withMemberOverride.details.artifact.decision).toBe('pass');
+}, 120_000);
 
 it('rejects an incompatible sender selection replacement when only the removed message is overridden', async () => {
   const { rows, details } = await compare(
