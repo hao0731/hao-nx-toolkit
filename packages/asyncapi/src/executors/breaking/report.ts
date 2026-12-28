@@ -191,6 +191,23 @@ function describeOrigin({ revision, project, fields, reason }: PolicyOrigin) {
   return `${revision}${project ? ' project ' + project : ''} (mode: ${fields.mode}, unclassified: ${fields.unclassified}${reason ? ', reason: ' + reason : ''}).`;
 }
 
+function describeAnalyzer(analyzer: Finding['analyzer']) {
+  if (!analyzer) return undefined;
+  const { name, version, dialect } = analyzer;
+  return `${name}@${version}${dialect ? ' (' + dialect + ')' : ''}`;
+}
+
+function describeSchemaFormats(formats: Finding['schemaFormats']) {
+  if (!formats) return '';
+  const describe = ({ mediaType, dialect }: typeof formats.before) =>
+    dialect ? `${mediaType} (${dialect})` : mediaType;
+  const before = describe(formats.before);
+  const after = describe(formats.after);
+  return before === after
+    ? `; format: ${after}`
+    : `; formats: ${before} -> ${after}`;
+}
+
 export async function emitReport(
   context: ExecutorContext,
   report: Report,
@@ -235,19 +252,28 @@ export async function emitReport(
         );
     }
     for (const finding of report.findings) {
-      const { analyzer, operation, direction, schemaPath } = finding;
-      const context = analyzer
-        ? ` [${[
-            `${analyzer.name}@${analyzer.version}`,
-            operation,
-            direction,
-            schemaPath === '' ? '/' : schemaPath,
-          ]
-            .filter((part) => part !== undefined)
-            .join(
-              ' ',
-            )}; native: ${finding.nativeClassification ?? 'no matched edit'}${finding.semanticResult ? '; semantic: ' + finding.semanticResult : ''}]`
-        : '';
+      const {
+        analyzer,
+        operation,
+        direction,
+        messageName,
+        schemaPath,
+        schemaFormats,
+      } = finding;
+      const use = [
+        describeAnalyzer(analyzer),
+        operation,
+        direction,
+        messageName,
+        schemaPath === '' ? '/' : schemaPath,
+      ]
+        .filter((part) => part !== undefined)
+        .join(' ');
+      const formats = describeSchemaFormats(schemaFormats);
+      const context =
+        use || formats
+          ? ` [${use}${formats}; native: ${finding.nativeClassification ?? 'no matched edit'}${finding.semanticResult ? '; semantic: ' + finding.semanticResult : ''}]`
+          : '';
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
@@ -272,7 +298,7 @@ export async function emitReport(
             )
             .join(', ') || 'no matching edit';
         console.log(
-          `[shadow] ${row.project ?? report.project} ${row.operation} ${row.direction} ${row.messageName} ${row.schemaPath || '/'} (${row.ruleId}, ${row.analyzer.name}@${row.analyzer.version}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
+          `[shadow] ${row.project ?? report.project} ${row.operation} ${row.direction} ${row.messageName} ${row.schemaPath || '/'} (${row.ruleId}, ${describeAnalyzer(row.analyzer) ?? 'no analyzer'}${describeSchemaFormats(row.schemaFormats)}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
         );
       }
     }

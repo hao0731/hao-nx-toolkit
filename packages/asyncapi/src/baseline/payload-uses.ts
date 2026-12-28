@@ -30,13 +30,18 @@ function resolve(document: Document, value: unknown): Document | undefined {
   return current;
 }
 
+function resolveSchema(document: Document, value: unknown): unknown {
+  return record(value) ? resolve(document, value) : value;
+}
+
 type PayloadUse = {
   operation: string;
   channelName: string;
   selectionIndexes: string[];
   message: string;
   direction?: PayloadDirection;
-  schema: Document;
+  schema: unknown;
+  payload: unknown;
   schemaFormat?: string;
 };
 
@@ -103,17 +108,17 @@ function documentUses(document: Document, references: Document) {
         names.includes(message),
       );
       if (!definitionMessage || selected?.length === 0) continue;
-      const payload = resolve(document, definitionMessage.payload);
-      if (!payload) continue;
+      const payload = resolveSchema(document, definitionMessage.payload);
+      const wrapper = record(payload);
       const schemaFormat =
-        typeof payload.schemaFormat === 'string'
-          ? payload.schemaFormat
+        typeof wrapper?.schemaFormat === 'string'
+          ? wrapper.schemaFormat
           : undefined;
       const schema =
         schemaFormat === undefined
           ? payload
-          : resolve(document, payload.schema);
-      if (!schema) continue;
+          : resolveSchema(document, wrapper?.schema);
+      if (schema === undefined) continue;
       const ambiguous =
         selectedChannels.length !== 1 ||
         selected?.some(({ names }) => names.length > 1);
@@ -130,6 +135,7 @@ function documentUses(document: Document, references: Document) {
           message,
           direction,
           schema,
+          payload,
           schemaFormat,
         });
       }
@@ -138,21 +144,24 @@ function documentUses(document: Document, references: Document) {
   return uses;
 }
 
-function referenceScope(document: Document, use: PayloadUse) {
+function messageOrigins(use: PayloadUse) {
   const message = ['messages', use.message];
-  const suffix =
-    use.schemaFormat === undefined ? ['payload'] : ['payload', 'schema'];
-  const origins = [
-    ['channels', use.channelName, ...message, ...suffix],
-    ['operations', use.operation, 'channel', ...message, ...suffix],
+  return [
+    ['channels', use.channelName, ...message],
+    ['operations', use.operation, 'channel', ...message],
     ...use.selectionIndexes.map((index) => [
       'operations',
       use.operation,
       'messages',
       index,
-      ...suffix,
     ]),
   ];
+}
+
+function referenceScope(document: Document, use: PayloadUse) {
+  const suffix =
+    use.schemaFormat === undefined ? ['payload'] : ['payload', 'schema'];
+  const origins = messageOrigins(use).map((origin) => [...origin, ...suffix]);
   const cache = new Map<string, Set<string>>();
   return (relative: string) => {
     let paths = cache.get(relative);
@@ -218,7 +227,37 @@ export function matchPayloadUses(
       priorSchemas.paths,
       priorScope,
     );
+    const formatChanged = prior.schemaFormat !== current.schemaFormat;
+    const wrapperChanged =
+      (prior.schemaFormat === undefined) !==
+      (current.schemaFormat === undefined);
+    const payloadRoots = new Set(
+      formatChanged
+        ? (
+            [
+              [references.before, prior],
+              [references.after, current],
+            ] as const
+          ).flatMap(([document, use]) =>
+            messageOrigins(use).flatMap((origin) =>
+              referencePaths(document, origin, '').map(
+                (message) => message + '/payload',
+              ),
+            ),
+          )
+        : [],
+    );
     pairs.push({
+      representationPath(path: string) {
+        for (const root of payloadRoots) {
+          if (path !== root && !path.startsWith(root + '/')) continue;
+          const relative = path.slice(root.length);
+          if (wrapperChanged || relative === '/schemaFormat') return relative;
+        }
+        return undefined;
+      },
+      beforePayload: prior.payload,
+      afterPayload: current.payload,
       occurrences(path: string) {
         const priorEvidence = pathsRelativeTo(
           before,
@@ -255,10 +294,8 @@ export function matchPayloadUses(
       operation: current.operation,
       message: current.message,
       direction:
-        prior.direction === current.direction &&
-        prior.schemaFormat === current.schemaFormat
-          ? current.direction
-          : undefined,
+        prior.direction === current.direction ? current.direction : undefined,
+      beforeSchemaFormat: prior.schemaFormat,
       schemaFormat: current.schemaFormat,
       before: prior.schema,
       after: current.schema,
@@ -285,7 +322,7 @@ function schemaChild(schema: Document, keyword: string, name?: string) {
   return undefined;
 }
 
-function indexPayloadSchemas(root: Document) {
+function indexPayloadSchemas(root: unknown) {
   const bySchema = new WeakMap<Document, string[]>();
   const paths: string[] = [];
   function visit(
@@ -319,7 +356,9 @@ function indexPayloadSchemas(root: Document) {
       if (property) visit(property, path + '/properties' + pointer(name), next);
     }
   }
-  visit(root, '', []);
+  const schema = record(root);
+  if (schema) visit(schema, '', []);
+  else paths.push('');
   return { bySchema, paths };
 }
 

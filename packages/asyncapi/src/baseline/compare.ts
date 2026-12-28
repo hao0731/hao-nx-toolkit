@@ -13,6 +13,7 @@ import {
   type NativePayloadEdit,
 } from './payload-reconcile';
 
+import { nativeDocument } from './semantic/native-document';
 import { observePayloadChanges, pathsOverlap } from './semantic/preview';
 
 const nativeClassifications = [
@@ -53,6 +54,7 @@ export interface Finding extends Partial<PolicyReport> {
   classificationSource?: EffectiveEdit['classificationSource'];
   nativeEdits?: ReturnType<typeof nativeEvidence>[];
   analyzer?: EffectiveEdit['analyzer'];
+  schemaFormats?: EffectiveEdit['schemaFormats'];
   semanticResult?: EffectiveEdit['semanticResult'];
   operation?: string;
   direction?: EffectiveEdit['direction'];
@@ -157,7 +159,8 @@ export interface PreviewFinding {
   schemaPath: string;
   ruleId: string;
   reason: string;
-  analyzer: NonNullable<Finding['analyzer']>;
+  analyzer?: Finding['analyzer'];
+  schemaFormats?: Finding['schemaFormats'];
   active: (PreviewDecision & Pick<Finding, 'classificationSource' | 'path'>)[];
   proposed: PreviewDecision;
   native: (ReturnType<typeof nativeEvidence> & { applicable: boolean })[];
@@ -166,11 +169,18 @@ export interface PreviewFinding {
 function previewFindings(
   observations: ReturnType<typeof observePayloadChanges>['observations'],
   policy: CompatibilityPolicy,
-  analyzer: PayloadAnalyzer,
   effective: ReadonlyMap<EffectiveEdit, Finding>,
 ): PreviewFinding[] {
   return observations.map(
-    ({ operation, message, direction, verdict, native }) => {
+    ({
+      operation,
+      message,
+      direction,
+      verdict,
+      native,
+      analyzer,
+      schemaFormats,
+    }) => {
       const applicable = new Set(
         native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
       );
@@ -210,7 +220,8 @@ function previewFindings(
         schemaPath: verdict.path,
         ruleId: verdict.ruleId,
         reason: verdict.reason,
-        analyzer: { name: analyzer.name, version: analyzer.version },
+        analyzer,
+        schemaFormats,
         active,
         proposed: {
           classification,
@@ -274,13 +285,17 @@ export function resolveComparisonEngine(root: string) {
     const { document: after, references: afterReferences } = revision;
     let native: NativePayloadEdit[];
     try {
-      native = diff(before, after, {}).getOutput().changes;
+      const nativeBefore = nativeDocument(before);
+      const nativeAfter = nativeDocument(after);
+      native = diff(nativeBefore, nativeAfter, {}).getOutput().changes;
       if (override && Object.keys(override).length) {
-        const effective = diff(before, after, { override }).getOutput().changes;
+        const effective = diff(nativeBefore, nativeAfter, {
+          override,
+        }).getOutput().changes;
         // The native engine exposes classification but not the matched rule.
         // Change every override's classification while retaining all patterns.
         // Only edits that match an override can change classification.
-        const probe = diff(before, after, {
+        const probe = diff(nativeBefore, nativeAfter, {
           override: probeOverrides(override),
         }).getOutput().changes;
         native = native.map((edit, index) => {
@@ -335,12 +350,7 @@ export function resolveComparisonEngine(root: string) {
       findings: [...findings.values()],
       preview:
         shadow && analysis
-          ? previewFindings(
-              analysis.observations,
-              policy,
-              analyzer ?? builtinPayloadAnalyzer,
-              findings,
-            )
+          ? previewFindings(analysis.observations, policy, findings)
           : [],
     };
   }

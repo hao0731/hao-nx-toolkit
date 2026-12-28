@@ -274,3 +274,284 @@ it('keeps an uncovered dictionary constraint in review beside a narrower overrid
     },
   ]);
 });
+
+function senderBundle(schema: unknown, schemaFormat?: string) {
+  const payload =
+    schemaFormat === undefined ? schema : { schemaFormat, schema };
+  const document = {
+    asyncapi: '3.0.0',
+    channels: { orders: { messages: { order: { payload } } } },
+    operations: {
+      sendOrder: {
+        action: 'send',
+        channel: { $ref: '#/channels/orders' },
+      },
+    },
+  };
+  return { text: JSON.stringify(document), document, references: document };
+}
+
+it.each([
+  [undefined, undefined, 'asyncapi-3.0.0'],
+  [undefined, 'application/vnd.aai.asyncapi;version=3.0.0', 'asyncapi-3.0.0'],
+  [
+    'application/vnd.aai.asyncapi+json;version=3.0.0',
+    'application/vnd.aai.asyncapi+yaml;version=3.0.0',
+    'asyncapi-3.0.0',
+  ],
+  [
+    'application/schema+json;version=draft-07',
+    'application/schema+json;version=draft-07',
+    'json-schema-draft-07',
+  ],
+  [
+    'application/schema+yaml;version=draft-07',
+    'application/schema+yaml;version=draft-07',
+    'json-schema-draft-07',
+  ],
+  [
+    'application/schema+json;version=draft-07',
+    'application/schema+yaml;version=draft-07',
+    'json-schema-draft-07',
+  ],
+])(
+  'reports a sender enum expansion with format %s to %s under %s',
+  (beforeFormat, afterFormat, dialect) => {
+    diff.mockReturnValue({ getOutput: () => ({ changes: [] }) });
+    const findings = resolveComparisonEngine(process.cwd()).compare(
+      senderBundle({ type: 'string', enum: ['open'] }, beforeFormat),
+      senderBundle({ type: 'string', enum: ['open', 'closed'] }, afterFormat),
+      { mode: 'enforce', unclassified: 'error' },
+    );
+
+    expect(findings).toMatchObject([
+      {
+        classification: 'breaking',
+        action: 'fail',
+        operation: 'sendOrder',
+        direction: 'send',
+        schemaPath: '/enum',
+        analyzer: { name: 'builtin', version: '1', dialect },
+      },
+    ]);
+  },
+);
+
+it('reports a declared dialect change even when the schema itself is unchanged', () => {
+  const beforeFormat = 'application/vnd.aai.asyncapi+json;version=3.0.0';
+  const afterFormat = 'application/schema+json;version=draft-07';
+  const path = '/channels/orders/messages/order/payload/schemaFormat';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path,
+          action: 'edit',
+          type: 'unclassified',
+          before: beforeFormat,
+          after: afterFormat,
+        },
+      ],
+    }),
+  });
+  const schema = { type: 'string' };
+  const findings = resolveComparisonEngine(process.cwd()).compare(
+    senderBundle(schema, beforeFormat),
+    senderBundle(schema, afterFormat),
+    { mode: 'enforce', unclassified: 'warn' },
+  );
+
+  expect(findings).toMatchObject([
+    {
+      classification: 'unclassified',
+      action: 'warn',
+      operation: 'sendOrder',
+      direction: 'send',
+      ruleId: 'payload-dialect-changed',
+      schemaFormats: {
+        before: { mediaType: beforeFormat, dialect: 'asyncapi-3.0.0' },
+        after: { mediaType: afterFormat, dialect: 'json-schema-draft-07' },
+      },
+      message: expect.stringMatching(/different schema dialects/i),
+    },
+  ]);
+  expect(findings[0].analyzer).toBeUndefined();
+});
+
+it('retains a recursive review and an independent type break when native evidence must serialize', () => {
+  const recursive = {
+    type: 'object',
+    properties: {} as Record<string, unknown>,
+  };
+  recursive.properties.children = { type: 'array', items: recursive };
+  const saved = senderBundle({
+    type: 'object',
+    properties: {
+      children: {
+        type: 'array',
+        items: { $ref: '#/channels/orders/messages/order/payload' },
+      },
+    },
+  });
+  const before = { ...saved, document: structuredClone(saved.document) };
+  before.document.channels.orders.messages.order.payload = recursive;
+  const after = senderBundle({
+    type: 'object',
+    properties: { children: { type: 'array', items: { type: 'object' } } },
+  });
+  Object.assign(before.document.channels.orders.messages, {
+    independent: { payload: { type: 'string' } },
+  });
+  Object.assign(after.document.channels.orders.messages, {
+    independent: { payload: { type: 'integer' } },
+  });
+  const path =
+    '/channels/orders/messages/order/payload/properties/children/items';
+  diff.mockImplementation((baseline, revision) => ({
+    getOutput: () => ({
+      changes: JSON.parse(
+        JSON.stringify([
+          {
+            path,
+            type: 'unclassified',
+            action: 'edit',
+            before:
+              baseline.channels.orders.messages.order.payload.properties
+                .children.items,
+            after:
+              revision.channels.orders.messages.order.payload.properties
+                .children.items,
+          },
+        ]),
+      ),
+    }),
+  }));
+
+  const findings = resolveComparisonEngine(process.cwd()).compare(
+    before,
+    after,
+    { mode: 'enforce', unclassified: 'warn' },
+  );
+
+  expect(findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        classification: 'unclassified',
+        action: 'warn',
+        operation: 'sendOrder',
+        messageName: 'order',
+        direction: 'send',
+        schemaPath: '/properties/children/items',
+        ruleId: 'payload-schema-recursive',
+        message: expect.stringMatching(/recursive reference/i),
+      }),
+      expect.objectContaining({
+        classification: 'breaking',
+        action: 'fail',
+        operation: 'sendOrder',
+        messageName: 'independent',
+        schemaPath: '/type',
+      }),
+    ]),
+  );
+});
+
+it('treats an explicit equivalent default as compatible and preserves native-only results', () => {
+  const prefix = '/channels/orders/messages/order/payload';
+  const schema = { type: 'string', enum: ['open'] };
+  const format = 'application/vnd.aai.asyncapi;version=3.0.0';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: prefix + '/type',
+          action: 'remove',
+          type: 'unclassified',
+          before: 'string',
+        },
+        {
+          path: prefix + '/enum',
+          action: 'remove',
+          type: 'unclassified',
+          before: ['open'],
+        },
+        {
+          path: prefix + '/schemaFormat',
+          action: 'add',
+          type: 'unclassified',
+          after: format,
+        },
+        {
+          path: prefix + '/schema',
+          action: 'add',
+          type: 'unclassified',
+          after: schema,
+        },
+      ],
+    }),
+  });
+  const engine = resolveComparisonEngine(process.cwd());
+  const before = senderBundle(schema);
+  const after = senderBundle(schema, format);
+  const policy = { mode: 'enforce', unclassified: 'error' } as const;
+
+  const active = engine.compare(before, after, policy);
+  expect(active).toMatchObject([
+    {
+      classification: 'non-breaking',
+      action: 'pass',
+      operation: 'sendOrder',
+      analyzer: { name: 'builtin', version: '1', dialect: 'asyncapi-3.0.0' },
+    },
+  ]);
+  expect(engine.compare(before, after, policy, undefined, null)).toMatchObject(
+    ['/type', '/enum', '/schemaFormat', '/schema'].map((suffix) => ({
+      action: 'fail',
+      classificationSource: 'native',
+      location: prefix + suffix,
+    })),
+  );
+});
+
+it('attributes valid changes in an unsupported string payload format', () => {
+  const format = 'application/vnd.google.protobuf;version=3';
+  const path = '/channels/orders/messages/order/payload/schema';
+  const beforeSchema = 'message Order { string id = 1; }';
+  const afterSchema = 'message Order { string id = 1; string note = 2; }';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path,
+          action: 'edit',
+          type: 'unclassified',
+          before: beforeSchema,
+          after: afterSchema,
+        },
+      ],
+    }),
+  });
+
+  const findings = resolveComparisonEngine(process.cwd()).compare(
+    senderBundle(beforeSchema, format),
+    senderBundle(afterSchema, format),
+    { mode: 'enforce', unclassified: 'warn' },
+  );
+
+  expect(findings).toMatchObject([
+    {
+      classification: 'unclassified',
+      action: 'warn',
+      operation: 'sendOrder',
+      messageName: 'order',
+      direction: 'send',
+      ruleId: 'payload-format-unsupported',
+      schemaFormats: {
+        before: { mediaType: format },
+        after: { mediaType: format },
+      },
+      message: expect.stringContaining(format),
+    },
+  ]);
+  expect(findings[0].analyzer).toBeUndefined();
+});

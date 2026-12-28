@@ -67,3 +67,37 @@ it.each([
     );
   },
 );
+
+it('prints both formats and the affected use for an unresolved dialect change', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const report = startReport('events');
+  report.findings.push({
+    severity: 'review-required',
+    classification: 'unclassified',
+    action: 'warn',
+    ruleId: 'payload-dialect-changed',
+    operation: 'sendEvent',
+    messageName: 'order',
+    direction: 'send',
+    schemaPath: '',
+    schemaFormats: {
+      before: {
+        mediaType: 'application/vnd.aai.asyncapi+json;version=3.0.0',
+        dialect: 'asyncapi-3.0.0',
+      },
+      after: {
+        mediaType: 'application/schema+yaml;version=draft-07',
+        dialect: 'json-schema-draft-07',
+      },
+    },
+    location: '/channels/events/messages/order/payload',
+    message: 'The payload uses different schema dialects.',
+  });
+  finishReport(report);
+
+  await emitReport(context, report);
+
+  expect(log).toHaveBeenCalledWith(
+    '[unclassified/warn] payload-dialect-changed /channels/events/messages/order/payload [sendEvent send order /; formats: application/vnd.aai.asyncapi+json;version=3.0.0 (asyncapi-3.0.0) -> application/schema+yaml;version=draft-07 (json-schema-draft-07); native: no matched edit]: The payload uses different schema dialects.',
+  );
+});

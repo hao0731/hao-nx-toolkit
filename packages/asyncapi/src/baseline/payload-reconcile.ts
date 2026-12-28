@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import type {
+  AnalyzerIdentity,
   PayloadAnalyzer,
   PayloadCompatibility,
   PayloadDirection,
 } from './payload-analyzer';
+import type { SchemaFormats } from './formats/registry';
 import type { PayloadReferenceDocuments } from './payload-references';
 import { observePayloadChanges } from './semantic/preview';
 import { pointer, pointerSegment } from './pointer';
@@ -26,7 +28,8 @@ export interface EffectiveEdit {
   path?: string;
   nativeEdits?: NativePayloadEdit[];
   semanticResult?: PayloadCompatibility;
-  analyzer?: { name: string; version: string };
+  analyzer?: AnalyzerIdentity;
+  schemaFormats?: SchemaFormats;
   operation?: string;
   messageName?: string;
   direction?: PayloadDirection;
@@ -165,7 +168,10 @@ export function reconcilePayloadEdits(
       overrides.every(({ edit }) => edit.override === override?.override);
     const context = {
       nativeEdits,
-      analyzer: { name: analyzer.name, version: analyzer.version },
+      analyzer: observation.analyzer,
+      ...(observation.schemaFormats && {
+        schemaFormats: observation.schemaFormats,
+      }),
       operation,
       messageName: message,
       direction,
@@ -208,7 +214,9 @@ export function reconcilePayloadEdits(
           ),
       )
       .map(({ edit }) => edit);
-    const breaking = applicable.find(({ type }) => type === 'breaking');
+    const breaking = observation.representationOnly
+      ? undefined
+      : applicable.find(({ type }) => type === 'breaking');
     const winner = breaking ?? representative(applicable);
     const conflicting =
       breaking !== undefined && verdict.result === 'compatible';

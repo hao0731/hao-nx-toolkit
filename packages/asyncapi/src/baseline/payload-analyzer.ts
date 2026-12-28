@@ -1,5 +1,6 @@
 import { schemaValuesEqual } from './schema/equality';
 import { pointer } from './pointer';
+import { effectiveSchemaFormat } from './formats/registry';
 import {
   intersect,
   schemaAnnotations as annotations,
@@ -46,9 +47,14 @@ export interface PayloadFinding {
   coveredPaths: string[];
 }
 
-export interface PayloadAnalyzer {
+export interface AnalyzerIdentity {
   name: string;
   version: string;
+  dialect?: string;
+}
+
+export interface PayloadAnalyzer extends AnalyzerIdentity {
+  formatFor?: typeof effectiveSchemaFormat;
   analyze(input: PayloadInput): PayloadFinding[];
 }
 
@@ -934,16 +940,12 @@ function walkSchemas(
   return findings;
 }
 
-const schemaFormats = new Set([
-  'application/vnd.aai.asyncapi+json;version=3.0.0',
-  'application/vnd.aai.asyncapi+yaml;version=3.0.0',
-]);
-
 export const builtinPayloadAnalyzer: PayloadAnalyzer = {
   name: 'builtin',
   version: '1',
+  formatFor: effectiveSchemaFormat,
   analyze: ({ before, after, direction, schemaFormat }) => {
-    if (schemaFormat !== undefined && !schemaFormats.has(schemaFormat)) {
+    if (!effectiveSchemaFormat(schemaFormat).dialect) {
       return [
         finding(
           'unknown',
