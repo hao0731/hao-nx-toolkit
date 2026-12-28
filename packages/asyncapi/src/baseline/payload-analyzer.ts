@@ -354,7 +354,7 @@ function keywordReviewReason(
 
   switch (key) {
     case 'pattern':
-      return 'Containment between regular expression constraints could not be established.';
+      return 'Containment between regular expression pattern constraints could not be established.';
     case 'format':
       return 'Containment for format validators is outside the supported subset.';
     case 'not':
