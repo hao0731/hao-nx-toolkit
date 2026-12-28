@@ -91,8 +91,11 @@ function distinctTag(left?: Document, right?: Document) {
 }
 
 type Variants = ReturnType<typeof selectedVariants>;
+type Identity = string | undefined;
 
-export function changesDistinguishable(before: Variants, after: Variants) {
+export function overlappingChanges(before: Variants, after: Variants) {
+  const removed = new Set<Identity>();
+  const added = new Set<Identity>();
   for (const [oldId, oldMessage] of before) {
     for (const [newId, newMessage] of after) {
       if (oldId === newId || (after.has(oldId) && before.has(newId))) continue;
@@ -100,9 +103,11 @@ export function changesDistinguishable(before: Variants, after: Variants) {
         !disjoint(oldMessage.payload, newMessage.payload) &&
         !distinctTag(oldMessage.payload, newMessage.payload) &&
         !distinctTag(oldMessage.headers, newMessage.headers)
-      )
-        return false;
+      ) {
+        if (!after.has(oldId)) removed.add(oldId);
+        if (!before.has(newId)) added.add(newId);
+      }
     }
   }
-  return true;
+  return { removed, added };
 }

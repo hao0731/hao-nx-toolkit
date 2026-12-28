@@ -123,27 +123,35 @@ function selectedReferencePaths(
   return paths;
 }
 
-function mapScopes(
-  components: Record<string, unknown>,
-  sections: readonly string[],
-  selected: ReadonlyMap<string, ReadonlySet<string>>,
-) {
-  const scopes = new Set<string>();
-  if (!sections.length) return scopes;
+function componentMembers(
+  references: PayloadReferenceDocuments,
+  path: string,
+  action: NativePayloadEdit['action'],
+): string[] {
+  if (!definitionParents.has(path)) return [path];
+  const [source, other] =
+    action === 'add'
+      ? [references.after, references.before]
+      : [references.before, references.after];
+  const components = record(source.components);
+  const section = path.split('/')[2];
+  const previous =
+    section === undefined
+      ? other.components
+      : record(other.components)?.[section];
+  if (!components || previous !== undefined) return [];
 
-  for (const section of sections) {
-    if (section !== 'messages' && section !== 'schemas') return undefined;
-    const names = Object.keys(record(components[section]) ?? {});
-    if (!names.length) return undefined;
-    for (const name of names) {
-      const entry = selected.get(
-        '/components' + pointer(section) + pointer(name),
-      );
-      if (!entry) return undefined;
-      for (const scope of entry) scopes.add(scope);
-    }
+  const sections = section === undefined ? Object.keys(components) : [section];
+  const members: string[] = [];
+  for (const name of sections) {
+    if (name !== 'messages' && name !== 'schemas') return [];
+    const entries = Object.keys(record(components[name]) ?? {});
+    if (!entries.length) return [];
+    members.push(
+      ...entries.map((entry) => '/components' + pointer(name) + pointer(entry)),
+    );
   }
-  return scopes;
+  return members;
 }
 
 const definitionParents = new Set([
@@ -152,14 +160,19 @@ const definitionParents = new Set([
   '/components/schemas',
 ]);
 
+export interface SelectionMatch {
+  before: Operation;
+  after: Operation;
+  operation: string;
+  reply: boolean;
+}
+
 export function componentSelectionEvidence(
   references: PayloadReferenceDocuments,
-  before: Operation,
-  after: Operation,
-  operation: string,
-  reply: boolean,
+  matches: readonly SelectionMatch[],
   native: readonly NativePayloadEdit[],
-): ChangeObservation['native'] {
+) {
+  const result = new Map<Operation, ChangeObservation['native']>();
   const membership = native.filter(
     ({ path, action }) =>
       action !== 'edit' &&
@@ -167,44 +180,32 @@ export function componentSelectionEvidence(
         isComponentMembershipChange(references, 'messages', path, action) ||
         isComponentMembershipChange(references, 'schemas', path, action)),
   );
-  if (!membership.length) return [];
-  const removed = selectedReferencePaths(
-    references.before,
-    before,
-    after,
-    operation,
-    reply,
+  if (!membership.length) return result;
+
+  const removed = matches.map(({ before, after, operation, reply }) =>
+    selectedReferencePaths(references.before, before, after, operation, reply),
   );
-  const added = selectedReferencePaths(
-    references.after,
-    after,
-    before,
-    operation,
-    reply,
+  const added = matches.map(({ before, after, operation, reply }) =>
+    selectedReferencePaths(references.after, after, before, operation, reply),
   );
-  return membership.flatMap((edit) => {
-    const [source, other, selected] =
-      edit.action === 'add'
-        ? [references.after, references.before, added]
-        : [references.before, references.after, removed];
-    const { path } = edit;
-    if (definitionParents.has(path)) {
-      const components = record(source.components);
-      const otherComponents = record(other.components);
-      const section = path.split('/')[2];
-      const previous =
-        section === undefined ? other.components : otherComponents?.[section];
-      if (!components || previous !== undefined) return [];
-      const scopes = mapScopes(
-        components,
-        section === undefined ? Object.keys(components) : [section],
-        selected,
+  for (const edit of membership) {
+    const paths = componentMembers(references, edit.path, edit.action);
+    const selected = edit.action === 'add' ? added : removed;
+    if (
+      !paths.length ||
+      !paths.every((path) => selected.some((use) => use.has(path)))
+    )
+      continue;
+
+    matches.forEach(({ after }, index) => {
+      const scopes = new Set(
+        paths.flatMap((path) => [...(selected[index].get(path) ?? [])]),
       );
-      return scopes?.size
-        ? [{ edit, applicable: true, scopedPaths: [...scopes] }]
-        : [];
-    }
-    const scopes = selected.get(path);
-    return scopes ? [{ edit, applicable: true, scopedPaths: [...scopes] }] : [];
-  });
+      if (!scopes.size) return;
+      const evidence = result.get(after) ?? [];
+      evidence.push({ edit, applicable: true, scopedPaths: [...scopes] });
+      result.set(after, evidence);
+    });
+  }
+  return result;
 }

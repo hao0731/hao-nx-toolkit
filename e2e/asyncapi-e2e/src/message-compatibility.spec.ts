@@ -42,6 +42,7 @@ type Compare = (pair: Pair, modes: Mode[]) => Promise<CliResult>;
 async function installedComparison(
   run: (compare: Compare) => Promise<void>,
   overrides?: Document,
+  unclassified: 'error' | 'warn' = 'error',
 ) {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-messages-e2e-'));
   try {
@@ -55,7 +56,10 @@ async function installedComparison(
         reference: archive,
         nxVersion: process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0',
       },
-      async (workspace: { root: string }) => {
+      async (workspace: {
+        root: string;
+        nx(args: string[]): Promise<unknown>;
+      }) => {
         if (overrides) {
           const overrideFile = 'overrides.json';
           await writeFile(
@@ -74,7 +78,23 @@ async function installedComparison(
           };
           await writeFile(configFile, JSON.stringify(config));
         }
-        await run((pair, modes) => comparePair(workspace, pair, modes));
+        await run((pair, modes) =>
+          comparePair(
+            {
+              ...workspace,
+              nx: (args: string[]) =>
+                workspace.nx(
+                  args.map((arg) =>
+                    arg === '--policy.unclassified=error'
+                      ? '--policy.unclassified=' + unclassified
+                      : arg,
+                  ),
+                ),
+            },
+            pair,
+            modes,
+          ),
+        );
       },
     );
   } finally {
@@ -1284,5 +1304,268 @@ it('retains deliberate unclassified overrides on reconciled component paths', as
         ...keys,
       ].map((key) => [key, rule]),
     ),
+  );
+}, 120_000);
+
+it('reconciles a new schema map shared across implicit receivers', async () => {
+  const channelNames = ['a', 'b'];
+  const operations = Object.fromEntries(
+    channelNames.map((name) => [name, operation('receive', name)]),
+  );
+  const messages = { Constant: tagged('constant') };
+  function fixture(expanded: boolean, { reply = false, unused = false } = {}) {
+    const channels = Object.fromEntries(
+      channelNames.map((name) => [
+        name,
+        {
+          address: name,
+          messages: {
+            A: tagged('A'),
+            ...(expanded && {
+              B: { payload: { $ref: '#/components/schemas/' + name } },
+            }),
+          },
+        },
+      ]),
+    );
+    return contract(
+      {
+        ...channels,
+        ...(reply && {
+          requests: { address: 'requests', messages: { A: tagged('request') } },
+        }),
+      },
+      {
+        ...operations,
+        ...(reply && {
+          b: {
+            ...operation('send', 'requests'),
+            reply: { channel: { $ref: '#/channels/b' } },
+          },
+        }),
+      },
+      {
+        messages,
+        ...(expanded && {
+          schemas: {
+            ...Object.fromEntries(
+              channelNames.map((name) => [name, tagged('B').payload]),
+            ),
+            ...(unused && { Unused: tagged('unused').payload }),
+          },
+        }),
+      },
+    );
+  }
+
+  await installedComparison(async (compare) => {
+    const targets = channelNames.map((name) => ({
+      id: name,
+      channel: name,
+      operation: name,
+      direction: 'receive' as const,
+    }));
+    for (const reply of [false, true]) {
+      const { rows, details } = await compare(
+        {
+          before: fixture(false, { reply }),
+          after: fixture(true, { reply }),
+          rows: targets,
+        },
+        ['artifact'],
+      );
+      expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+        'pass',
+      );
+      expect(details.artifact?.unattributed).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: '/components/schemas' }),
+        ]),
+      );
+      for (const row of rows) {
+        expectSelectionDefinitions(
+          row.findings,
+          [{ path: '/components/schemas' }],
+          {
+            operation: row.operation,
+            location:
+              reply && row.operation === 'b'
+                ? '/operations/b/reply/messages'
+                : '/operations/' + row.operation + '/messages',
+          },
+        );
+      }
+    }
+
+    const withUnused = await compare(
+      {
+        before: fixture(false),
+        after: fixture(true, { unused: true }),
+        rows: targets,
+      },
+      ['artifact'],
+    );
+    expect(withUnused.details.artifact?.decision).toBe('fail');
+    expect(withUnused.details.artifact?.unattributed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/components/schemas',
+          classification: 'unclassified',
+          classificationSource: 'native',
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+function mixedSelection(
+  direction: Direction,
+  tags: Record<string, string>,
+  explicit = false,
+) {
+  const names = Object.keys(tags);
+  return contract(
+    {
+      events: {
+        address: 'events',
+        messages: Object.fromEntries(
+          names.map((name) => [
+            name,
+            { $ref: '#/components/messages/' + name },
+          ]),
+        ),
+      },
+    },
+    { subscribe: operation(direction, 'events', explicit ? names : undefined) },
+    {
+      messages: Object.fromEntries(
+        names.map((name) => [
+          name,
+          {
+            payload: {
+              type: 'object',
+              required: ['event'],
+              properties: { event: { type: 'string', const: tags[name] } },
+            },
+          },
+        ]),
+      ),
+    },
+  );
+}
+
+it('fails an implicit sender with a distinct new event alongside an ambiguous replacement', async () => {
+  await installedComparison(
+    async (compare) => {
+      const { details, rows } = await compare(
+        {
+          before: mixedSelection('send', { A: 'A' }),
+          after: mixedSelection('send', { B: 'A', C: 'C' }),
+          rows: [eventsRow('send')],
+        },
+        ['artifact'],
+      );
+      expect(details.artifact?.decision).toBe('fail');
+      expectIndependentSelectionBreak(rows[0].findings, 'send');
+      expect(rows[0].findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ruleId: 'operation-message-selection',
+            semanticResult: 'unknown',
+            classification: 'unclassified',
+            action: 'warn',
+            nativeEdits: expect.arrayContaining([
+              expect.objectContaining({ path: '/components/messages/B' }),
+            ]),
+          }),
+        ]),
+      );
+    },
+    undefined,
+    'warn',
+  );
+}, 120_000);
+
+function expectIndependentSelectionBreak(
+  findings: Document[],
+  direction: Direction,
+) {
+  const selectionBreak = findings.find(
+    (finding) =>
+      finding.ruleId === 'operation-message-selection' &&
+      finding.semanticResult === 'incompatible',
+  );
+  expect(selectionBreak).toMatchObject({
+    operation: 'subscribe',
+    direction,
+    classification: 'breaking',
+    action: 'fail',
+    nativeEdits: expect.arrayContaining([
+      expect.objectContaining({ path: '/components/messages/C' }),
+    ]),
+  });
+  expect(selectionBreak?.nativeEdits).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: '/components/messages/A' }),
+    ]),
+  );
+  expect(selectionBreak?.nativeEdits).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: '/components/messages/B' }),
+    ]),
+  );
+}
+
+it('fails on the independent event break when the overlapping event is overridden', async () => {
+  const rule = {
+    add: 'non-breaking',
+    remove: 'non-breaking',
+    edit: 'non-breaking',
+  };
+  await installedComparison(
+    async (compare) => {
+      for (const explicit of [false, true]) {
+        for (const direction of directions) {
+          const single = mixedSelection(direction, { A: 'A' }, explicit);
+          const multiple = mixedSelection(
+            direction,
+            { B: 'A', C: 'C' },
+            explicit,
+          );
+          const [before, after] =
+            direction === 'send' ? [single, multiple] : [multiple, single];
+          const { details, rows } = await compare(
+            { before, after, rows: [eventsRow(direction)] },
+            ['artifact'],
+          );
+          expect(
+            details.artifact?.decision,
+            `${direction} explicit=${explicit}`,
+          ).toBe('fail');
+          expectIndependentSelectionBreak(rows[0].findings, direction);
+          expect(rows[0].findings).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                path: '/components/messages/B',
+                classificationSource: 'override',
+                classification: 'non-breaking',
+                action: 'pass',
+              }),
+              expect.objectContaining({
+                ruleId: 'operation-message-selection',
+                semanticResult: 'unknown',
+                classification: 'unclassified',
+                action: 'warn',
+                nativeEdits: expect.arrayContaining([
+                  expect.objectContaining({ path: '/components/messages/A' }),
+                ]),
+              }),
+            ]),
+          );
+        }
+      }
+    },
+    { '/components/messages': rule, '/components/messages/B': rule },
+    'warn',
   );
 }, 120_000);

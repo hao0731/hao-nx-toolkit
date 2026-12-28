@@ -11,6 +11,7 @@ import { replyRouteChanges } from './reply-routes';
 import {
   channelSelectionEvidence,
   componentSelectionEvidence,
+  type SelectionMatch,
 } from './selection-evidence';
 import { parserAliasEvidence, permutedAliasEvidence } from './aliases';
 import { messageAnnotations } from './annotations';
@@ -20,7 +21,8 @@ import {
   replyUses,
   type ResolvedOperation as Operation,
 } from './uses';
-import { changesDistinguishable, selectedVariants } from './variants';
+import { overlappingChanges, selectedVariants } from './variants';
+import { partitionSelection } from './selection';
 
 function selection(use: Operation) {
   const names =
@@ -117,18 +119,30 @@ function addressChanges(
   );
 }
 
+function matchedSelections(
+  previous: ReadonlyMap<string, Operation>,
+  current: ReadonlyMap<string, Operation>,
+  reply: boolean,
+): SelectionMatch[] {
+  return [...current].flatMap(([operation, after]) => {
+    const before = previous.get(operation);
+    return before?.direction && before.direction === after.direction
+      ? [{ operation, before, after, reply }]
+      : [];
+  });
+}
+
 function observeSelections(
   baseline: ComparisonBundle,
   revision: ComparisonBundle,
   previous: ReadonlyMap<string, Operation>,
   current: ReadonlyMap<string, Operation>,
   native: readonly NativePayloadEdit[],
-  reply: boolean,
+  matches: readonly SelectionMatch[],
+  components: ReadonlyMap<Operation, ChangeObservation['native']>,
 ): ChangeObservation[] {
   const results: ChangeObservation[] = [];
-  for (const [operation, after] of current) {
-    const before = previous.get(operation);
-    if (!before?.direction || before.direction !== after.direction) continue;
+  for (const { operation, before, after, reply } of matches) {
     const oldMessages = selection(before);
     const newMessages = selection(after);
     const path =
@@ -159,14 +173,7 @@ function observeSelections(
         scopedPaths: [edit.path.slice(path.length)],
       })),
       ...channelSelectionEvidence(before, after, previous, current, native),
-      ...componentSelectionEvidence(
-        references,
-        before,
-        after,
-        operation,
-        reply,
-        native,
-      ),
+      ...(components.get(after) ?? []),
       ...(equivalent && resolved
         ? parserAliasEvidence(references, before, after, native)
         : []),
@@ -187,31 +194,37 @@ function observeSelections(
       oldMessages.every((name, index) => name === newMessages[index])
     )
       continue;
+    const overlaps =
+      resolved && !equivalent
+        ? overlappingChanges(
+            selectedVariants(baseline.document, before),
+            selectedVariants(revision.document, after),
+          )
+        : undefined;
+    const ambiguous =
+      overlaps && (overlaps.removed.size || overlaps.added.size);
     const result =
-      !resolved ||
-      (!equivalent &&
-        !changesDistinguishable(
-          selectedVariants(baseline.document, before),
-          selectedVariants(revision.document, after),
-        ))
+      !resolved || ambiguous
         ? 'unknown'
         : (after.direction === 'send' ? expanded : narrowed)
           ? 'incompatible'
           : 'compatible';
-    results.push({
+    const oldSelection =
+      before.selection === undefined
+        ? Object.fromEntries(before.messageIdentities)
+        : oldMessages;
+    const newSelection =
+      after.selection === undefined
+        ? Object.fromEntries(after.messageIdentities)
+        : newMessages;
+    const observation: ChangeObservation = {
       operation,
       message: after.selectedChannels[0] ?? '',
       direction: after.direction,
       payloadPath: path,
       reportPath: path,
-      before:
-        before.selection === undefined
-          ? Object.fromEntries(before.messageIdentities)
-          : oldMessages,
-      after:
-        after.selection === undefined
-          ? Object.fromEntries(after.messageIdentities)
-          : newMessages,
+      before: oldSelection,
+      after: newSelection,
       paths: [''],
       representationOnly: equivalent || result === 'unknown',
       verdict: {
@@ -229,7 +242,12 @@ function observeSelections(
                 : `The ${after.direction} operation's selected messages changed.`,
       },
       native: evidence,
-    });
+    };
+    results.push(
+      ...(overlaps && ambiguous
+        ? partitionSelection(observation, oldSelection, newSelection, overlaps)
+        : [observation]),
+    );
   }
   return results;
 }
@@ -308,17 +326,35 @@ export function observeMessageChanges(
       continue;
     }
   }
-  results.push(
-    ...observeSelections(baseline, revision, previous, current, native, false),
+  const selections = matchedSelections(previous, current, false);
+  const replySelections = matchedSelections(
+    previousReplies,
+    currentReplies,
+    true,
+  );
+  const components = componentSelectionEvidence(
+    { before: baseline.references, after: revision.references },
+    [...selections, ...replySelections],
+    native,
   );
   results.push(
+    ...observeSelections(
+      baseline,
+      revision,
+      previous,
+      current,
+      native,
+      selections,
+      components,
+    ),
     ...observeSelections(
       baseline,
       revision,
       previousReplies,
       currentReplies,
       native,
-      true,
+      replySelections,
+      components,
     ),
   );
   results.push(
