@@ -265,7 +265,7 @@ review of unclassified changes, configure the project as follows.
 }
 ```
 
-For a single run, pass `--policy.mode=warn` or `--policy.unclassified=warn`.
+With the default `policy.source=current`, you can override one run with `--policy.mode=warn` or `--policy.unclassified=warn`.
 Invalid inputs, missing required baselines, unavailable tools and report
 write errors always fail the check.
 
@@ -276,8 +276,8 @@ defaults, in a contract project's breaking settings, or on the command
 line. Pin both the selector and the comparison SHA in protected CI.
 
 ```sh
-pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline
 pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.source=baseline
+pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline
 ```
 
 Baseline mode reads the contract inventory and policy from the same resolved
@@ -300,11 +300,16 @@ separately. Continue running the independent deletion check.
 
 ### Payload compatibility and native classifications
 
-After upgrading, rerun `pnpm nx generate @hao-nx-toolkit/asyncapi:init` to
-install the workspace-local `@asyncapi/diff@0.6.1`. It compares validated,
+Upgrading from 0.6.0? The default `breaking.payloadAnalyzer=builtin` can
+change the result of a check without any change to your policy. If you
+previously allowed unclassified edits, a type change can now fail CI.
+For upgrades from 0.5.0, first rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init`
+to install `@asyncapi/diff@0.6.1` and commit the dependency and lockfile changes.
+
+The official diff engine compares validated,
 dereferenced AsyncAPI 3.0.0 documents for Git baselines, saved bundles and
 governed renames. An address edit is breaking under the upstream rules.
-The default `breaking.payloadAnalyzer=builtin` now analyzes eligible payload
+The built-in analyzer checks eligible payload
 edits that the native engine leaves unclassified. For a matched `send`
 operation, every current output must satisfy the baseline schema. For a
 matched `receive` operation, every baseline input must satisfy the current
@@ -317,9 +322,19 @@ JSON types, integer-to-number containment, string enums, required property
 sets, nested properties, single-schema array items, and boolean
 `additionalProperties`. It treats schema annotations such as `description`
 as documentation. A data property named `description` follows the ordinary
-property rules. For example, adding an optional string property to an open
-object is compatible for `send` and breaking for `receive`, because an older
-producer could send that property with a numeric value.
+property rules.
+
+| Change from baseline to current                                  | `send`     | `receive`  |
+| ---------------------------------------------------------------- | ---------- | ---------- |
+| Change `id` from string to integer                               | Breaking   | Breaking   |
+| Add a value to a string enum                                     | Breaking   | Compatible |
+| Make an existing optional property required                      | Compatible | Breaking   |
+| Add optional `note: string` to an open object                    | Compatible | Breaking   |
+| Add optional `note: string` to an object closed in both versions | Breaking   | Compatible |
+
+Each row assumes a single change to an otherwise unconstrained example.
+An open object already accepts `{"note": 42}`. A receiver that now requires
+`note` to be a string when present would reject that previously valid input.
 
 Unsupported formats and constraints, uncertain operation or message
 matches, and edits outside the analyzer's coverage keep their native
@@ -335,10 +350,13 @@ classification.
 Set `payloadAnalyzer` in the workspace plugin's `options.breaking`, in a
 project's `metadata.asyncapi.breaking`, or with the executor option. Project
 settings override the workspace and a CLI value overrides both. Use
-`none` for the native-only classification behavior from 0.6.0.
+`none` for the native-only classification behavior from 0.6.0. To see which
+findings change, run both commands against the same fetched commit and
+compare `classification`, `nativeClassification` and `classificationSource`.
 
 ```sh
-pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=none
+pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=none --format=json
+pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=builtin --format=json
 ```
 
 This registration uses the migration switch as a workspace default.

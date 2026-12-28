@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- The default `builtin` analyzer classifies supported payload edits by `send` or `receive`. Reports preserve native evidence. Set `payloadAnalyzer=none` for 0.6.0 classifications.
+- Overrides on referenced paths apply to uses that reach them in both revisions.
+- Use `policy.source=baseline` to read `mode` and `unclassified` from the comparison commit, including for verified renames. The default remains `current`.
+
 ## 0.6.0 (2026-12-27)
 
 - Rerun `pnpm nx g @hao-nx-toolkit/asyncapi:init` after upgrading to install the official `@asyncapi/diff@0.6.1` comparison engine.

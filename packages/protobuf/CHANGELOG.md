@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks and verified rename comparisons. Reports include policy provenance. Use the default `current` with standalone Buf images.
+
 ## 0.6.0 (2026-12-27)
 
 - Keep choosing rules in `buf.yaml`. Set `policy.mode` to `warn` for contracts where Buf findings should be advisory, including comparisons of declared renames.

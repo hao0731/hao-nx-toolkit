@@ -1,5 +1,9 @@
 # OpenAPI changelog
 
+## 0.7.0 (unreleased)
+
+- Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks, including verified renames. Reports include policy provenance. The default remains `current`.
+
 ## 0.6.0 (2026-12-27)
 
 - Use `severityLevels` to configure oasdiff rules and `failOn` to select the threshold. Set `policy.mode` to `warn` to keep findings without blocking the task.

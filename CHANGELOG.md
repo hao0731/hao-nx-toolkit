@@ -1,3 +1,12 @@
+## 0.7.0 (unreleased)
+
+- **AsyncAPI** — Check payload changes by operation direction. The built-in analyzer is on by default. Use `payloadAnalyzer=none` to keep 0.6.0 classifications ([#27](https://github.com/hao0731/hao-nx-toolkit/issues/27)).
+- **Contract policy** — Pin `--policy.source=baseline` in protected CI for OpenAPI, AsyncAPI and Protobuf. Reports show where each policy value came from. The default is `current` ([#28](https://github.com/hao0731/hao-nx-toolkit/issues/28)).
+- **OpenAPI Go** — Upgrade the adapter and OpenAPI together. The adapter expects Core `^0.7.0`.
+- **Golang and Project Boundary** — The version advances with the group. Existing settings still apply.
+
+See the [0.7.0 upgrade guide](./docs/releases/0.7.0.md).
+
 ## 0.6.0 (2026-12-27)
 
 - **Compatibility checks** — Choose whether breaking findings block CI or produce warnings for OpenAPI, AsyncAPI and Protobuf. Reports include the effective policy, decision and task outcome ([#22](https://github.com/hao0731/hao-nx-toolkit/issues/22)).

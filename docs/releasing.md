@@ -2,6 +2,14 @@
 
 This guide is for maintainers. To install a plugin in your own workspace, start with the [plugin guide](../README.md#choose-a-plugin).
 
+## Prepare 0.7.0
+
+**Unpublished.** Read the [upgrade guide](./releases/0.7.0.md) before testing. The six manifests on the preparation branch already specify 0.7.0. Skip versioning on this branch. Do not run the historical 0.1.0 commands below.
+
+1. Use a clean checkout of the preparation commit, Node.js 24, pnpm 11.20.0 and Go 1.26.2. Run `pnpm install --frozen-lockfile`.
+2. Follow the [fixed group build and pack steps](#current-fixed-release-group). Keep all six tarballs and their checksums together. Pass these files to the [example scripts](../examples/README.md#test-local-archives) and test all six together in a fresh consumer.
+3. Check the [CI matrix](../.github/workflows/ci.yml) and verify the exact files before publication. Keep 0.6.0 as the published version in the compatibility table until registry verification is complete.
+
 ## Current fixed release group
 
 The group includes `golang`, `project-boundary`, `openapi`, `openapi-go`, `asyncapi`, and `protobuf`. Nx builds all six in the pre-version command. AsyncAPI and Protobuf can each be installed from a local tarball and share the workspace with the OpenAPI plugins. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
@@ -12,6 +20,10 @@ pnpm nx run-many -t build -p golang,project-boundary,openapi,openapi-go,asyncapi
 artifacts="$(mktemp -d)"
 for plugin in golang project-boundary openapi openapi-go asyncapi protobuf; do
   pnpm --dir "packages/$plugin" pack --pack-destination "$artifacts"
+done
+(cd "$artifacts" && shasum -a 256 *.tgz > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+for archive in "$artifacts"/*.tgz; do
+  npm publish --dry-run --access public "$archive" || exit 1
 done
 ```
 
@@ -63,6 +75,9 @@ The release was previewed with `pnpm nx release 0.2.0 --skip-publish --dry-run`.
 The exact audited tarballs from preparation commit [`7953cd3`](https://github.com/hao0731/hao-nx-toolkit/commit/7953cd311481556a6185c623c8318ff25a209d49) were published after npm browser verification. Both public registry downloads match byte for byte and by SHA-512 integrity. A strict-peer public-registry smoke consumer passed on Nx 23.2.0, including Go model generation/compilation and workspace/project boundary reports. The [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.2.0) provides both tarballs and `SHA256SUMS`; only release-status documentation changes after the artifact build commit.
 
 Do not repeat version preparation or publication for `0.2.0`. For a future release, use a new shared version, preview it first, validate and inspect the prepared artifacts, and publish those exact files. The older commands below are historical records.
+
+<details>
+<summary>Historical two-package release, validation and registry commands for 0.1.0</summary>
 
 ## Historical 0.1.0 record
 
@@ -172,9 +187,16 @@ The explicit `nx.json` establishes the disposable directory as an Nx workspace b
 
 For inline boundary task diagnostics, pass `--output-style=static` before the executor's `--` separator, for example `npx nx run hao-nx-toolkit-0.1.0-smoke:check-boundaries-all --output-style=static -- --outputFile=reports/boundaries.json` (use the root name printed by initialization). Nx 23.3.0 can otherwise summarize noninteractive failures with a log-file reference. The exit status and JSON report retain their meaning in either output mode.
 
+</details>
+
 ## Recover a partial publication
 
-This recovery procedure applies only to an incomplete future publication. Both `0.1.0` packages are already published and verified; do not retry their publication.
+For the current six-package group, verify registry integrity and tags for each prepared tarball first. Retry only a confirmed missing version using its original verified tarball. If a published file differs, stop and plan a corrective release. Never replace the archived files during recovery.
+
+<details>
+<summary>Historical two-package recovery</summary>
+
+The following commands document the earlier two-package workflow. Both `0.1.0` packages are already published and verified.
 
 A release can publish one package successfully and fail on the other. Keep the prepared release commit, tag, package versions, and validated artifacts. Check the exact versions on npm using the `npm view` commands above; distinguish an actual missing version from an authentication, network, or registry error.
 
@@ -186,6 +208,8 @@ pnpm nx release publish --access public
 ```
 
 Nx 23.2.0 checks the registry during a real publish retry: it skips a version already published under the requested tag, or restores the tag if that version exists under another tag, and publishes missing versions. The dry run previews packages without making that registry existence check. Review the real retry output and recheck both registry versions and smoke tests. Do not rerun `nx release 0.1.0`, bump versions, delete release tags, or unpublish the successful package as a retry strategy. npm versions are immutable; if a published artifact itself is wrong, stop and plan a corrective release with a new shared version.
+
+</details>
 
 ## Future automated releases
 

@@ -14,7 +14,7 @@ openapi-merge-request:
       pnpm install --frozen-lockfile
       pnpm nx run openapi-governance:check-deletions --against="$NX_BASE" --output-style=static
       pnpm nx affected -t lint --output-style=static
-      pnpm nx affected -t breaking --against="$NX_BASE" --onMissingBaseline=skip-new \
+      pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --onMissingBaseline=skip-new \
         --format=json '--reportFile=dist/openapi-reports/{projectName}.json' --output-style=static
       pnpm nx affected -t check-generated --output-style=static
       pnpm nx affected -t build test --output-style=static

@@ -7,7 +7,7 @@ testing a service. You need Node.js 24, npm and Go 1.26.2.
 then run this command in the same shell.
 
 ```sh
-bash examples/asyncapi-only/smoke.sh "$artifacts/hao-nx-toolkit-asyncapi-0.6.0.tgz"
+bash examples/asyncapi-only/smoke.sh "$artifacts/hao-nx-toolkit-asyncapi-${toolkit_version}.tgz"
 ```
 
 The script creates an isolated npm workspace using Nx 24.0.0. Plugin initialization

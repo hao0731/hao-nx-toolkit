@@ -95,9 +95,10 @@ pnpm nx run shipping-api:breaking --baselineFile=artifacts/shipping-api-v1.yaml 
   --format=json --reportFile=dist/reports/shipping-api.json
 ```
 
-In protected CI, set `NX_BASE` to a fetched Git commit containing the contracts and pin the policy selector and comparison commit in the job.
+In protected CI, set `NX_BASE` to a fetched Git commit containing the contracts. After [enabling governance](#governance-and-troubleshooting), check for removed projects before running affected comparisons. The OpenAPI inventory task checks names and renames only. Pass the policy selector to `breaking`.
 
 ```sh
+pnpm nx run openapi-governance:check-deletions --against="$NX_BASE"
 pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --format=json \
   --reportFile='dist/reports/{protocol}/{projectName}.json'
 ```
@@ -106,7 +107,7 @@ pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --for
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `against`           | Git commit, branch, or ref. Defaults to `origin/main` when no source is configured.                                                                   |
 | `baselineFile`      | Workspace-relative path to a trusted, self-contained bundle, mutually exclusive with `against` at the same setting level.                             |
-| `baselineEntry`     | Workspace-relative path in the selected historical commit. Useful for older history that predates Core adoption.                                      |
+| `baselineEntry`     | Workspace-relative path in the selected historical commit. Use `current` policy for entries that predate Core adoption.                               |
 | `policy.source`     | `current` (default) applies current settings. `baseline` applies the mode recorded in the selected Git snapshot.                                      |
 | `policy.mode`       | `enforce` (default) fails when the oasdiff threshold is reached. `warn` records the same finding and succeeds with a warning.                         |
 | `severityLevels`    | Optional oasdiff severity file. Project metadata paths are relative to the contract root. Workspace and CLI paths are relative to the workspace root. |
