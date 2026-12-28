@@ -391,11 +391,24 @@ export function resolveComparisonEngine(root: string) {
           analysis,
         )
       : native.map(nativeDecision);
-    const findings = new Map(
-      effective.map((edit) => [edit, toFinding(edit, policy)]),
-    );
+    const findings = new Map<EffectiveEdit, Finding>();
+    const listOverrides = new Map<NativePayloadEdit, Finding>();
+    for (const edit of effective) {
+      const listOverride =
+        edit.classificationSource === 'override' &&
+        edit.ruleId === 'operation-message-selection' &&
+        edit.native?.path === edit.reportPath
+          ? edit.native
+          : undefined;
+      // Each semantic partition retains the governing list edit in its
+      // preview. The matched native override has one active policy decision.
+      const shared = listOverride && listOverrides.get(listOverride);
+      const finding = shared ?? toFinding(edit, policy);
+      if (listOverride && !shared) listOverrides.set(listOverride, finding);
+      findings.set(edit, finding);
+    }
     return {
-      findings: [...findings.values()],
+      findings: [...new Set(findings.values())],
       preview:
         shadow && analysis
           ? previewFindings(analysis.observations, policy, findings)

@@ -169,18 +169,32 @@ export function reconcilePayloadEdits(
     const scopes =
       schemaCoverage?.scopes ??
       overrides.flatMap(({ scopedPaths }) => scopedPaths);
-    const scopesExcept = (action: NativePayloadEdit['action']) =>
+    const scopesForSide = (side: 'before' | 'after') =>
       overrides.flatMap(({ edit, scopedPaths }) => {
         // Adding or removing the whole list changes selection of existing
         // channel members. Independent member changes need their own coverage.
         if (edit.path === reportPath && observation.selectionListScopes)
-          return observation.selectionListScopes;
-        return edit.action === action ? [] : scopedPaths;
+          return observation.selectionListScopes[side];
+        return edit.action === (side === 'before' ? 'add' : 'remove')
+          ? []
+          : scopedPaths;
       });
-    const sourceScopes = scopesExcept(direction === 'send' ? 'remove' : 'add');
-    const targetScopes = scopesExcept(direction === 'send' ? 'add' : 'remove');
+    const beforeScopes = scopesForSide('before');
+    const afterScopes = scopesForSide('after');
+    const [sourceScopes, targetScopes] =
+      direction === 'send'
+        ? [afterScopes, beforeScopes]
+        : [beforeScopes, afterScopes];
+    const hasListOverride =
+      observation.selectionListScopes !== undefined &&
+      overrides.some(({ edit }) => edit.path === reportPath);
     const remainder = override
-      ? (selectionRemainder(observation, sourceScopes) ??
+      ? (selectionRemainder(
+          observation,
+          sourceScopes,
+          targetScopes,
+          hasListOverride,
+        ) ??
         (analyzer === builtinPayloadAnalyzer
           ? (schemaRemainder(observation, sourceScopes, targetScopes) ??
             schemaCoverage?.replacement)
@@ -191,6 +205,7 @@ export function reconcilePayloadEdits(
     const fullyOverridden =
       override !== undefined &&
       remainder?.result !== 'incompatible' &&
+      remainder?.result !== 'unknown' &&
       paths.every((path) =>
         changesCovered(
           valueAt(observation.before, path),
@@ -256,18 +271,30 @@ export function reconcilePayloadEdits(
       verdict.ruleId.startsWith('kafka-key-') && proofReason !== verdict.reason
         ? `${verdict.reason} ${proofReason}`
         : proofReason;
+    // A list override only covers existing members selected by the list.
+    function evidenceCovered(
+      action: NativePayloadEdit['action'],
+      path: string,
+    ) {
+      if (!hasListOverride) return scopes.some((scope) => within(path, scope));
+      return (
+        (action === 'add' ||
+          beforeScopes.some((scope) => within(path, scope))) &&
+        (action === 'remove' ||
+          afterScopes.some((scope) => within(path, scope)))
+      );
+    }
     const applicable = native
       .filter(
         ({ scopedPaths, edit }) =>
           edit.override === undefined &&
-          scopedPaths.some(
-            (path) => !scopes.some((scope) => within(path, scope)),
-          ),
+          scopedPaths.some((path) => !evidenceCovered(edit.action, path)),
       )
       .map(({ edit }) => edit);
-    const breaking = observation.representationOnly
-      ? undefined
-      : applicable.find(({ type }) => type === 'breaking');
+    const breaking =
+      observation.representationOnly && remainder?.result !== 'unknown'
+        ? undefined
+        : applicable.find(({ type }) => type === 'breaking');
     const winner = breaking ?? representative(applicable);
     const conflicting =
       breaking !== undefined && semanticResult === 'compatible';

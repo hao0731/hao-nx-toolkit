@@ -239,10 +239,10 @@ function observeSelections(
       reportPath: path,
       ...((before.selection === undefined) !==
         (after.selection === undefined) && {
-        selectionListScopes:
-          after.direction === 'send'
-            ? stableSelectionScopes(after, before)
-            : stableSelectionScopes(before, after),
+        selectionListScopes: {
+          before: stableSelectionScopes(before, after),
+          after: stableSelectionScopes(after, before),
+        },
       }),
       before: oldSelection,
       after: newSelection,
@@ -265,7 +265,10 @@ function observeSelections(
       native: evidence,
     };
     results.push(
-      ...(overlaps && ambiguous
+      ...(overlaps &&
+      (ambiguous ||
+        (observation.selectionListScopes &&
+          positional.some(({ path: nativePath }) => nativePath === path)))
         ? partitionSelection(observation, oldSelection, newSelection, overlaps)
         : [observation]),
     );

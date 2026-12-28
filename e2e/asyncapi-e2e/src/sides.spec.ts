@@ -36,7 +36,15 @@ async function compare(
   after: Document,
   direction: Direction,
   overridePaths: readonly string[],
-  unclassified?: 'warn',
+  {
+    unclassified,
+    overrideAsUnclassified = false,
+    shadow = true,
+  }: {
+    unclassified?: 'warn';
+    overrideAsUnclassified?: boolean;
+    shadow?: boolean;
+  } = {},
 ): Promise<Comparison> {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-sides-'));
   try {
@@ -65,7 +73,7 @@ async function compare(
             Object.fromEntries(
               overridePaths.map((path) => [
                 path,
-                unclassified && path.startsWith('/operations')
+                overrideAsUnclassified && path.startsWith('/operations')
                   ? {
                       add: 'unclassified',
                       remove: 'unclassified',
@@ -82,6 +90,7 @@ async function compare(
             nx: (args: string[]) =>
               workspace.nx(
                 args
+                  .filter((arg) => shadow || arg !== '--shadow=true')
                   .map((arg) =>
                     unclassified && arg === '--policy.unclassified=error'
                       ? '--policy.unclassified=warn'
@@ -146,9 +155,9 @@ function taggedSelection(
   direction: Direction,
   explicit: boolean,
   reply: boolean,
-  extra: boolean,
+  messages: readonly string[],
+  unresolved = false,
 ): Document {
-  const messages = extra ? ['A', 'B', 'C'] : ['A', 'B'];
   const use = {
     channel: ref('/channels/events'),
     ...(explicit && { messages: [ref('/channels/events/messages/A')] }),
@@ -156,7 +165,21 @@ function taggedSelection(
   return {
     components: {
       messages: Object.fromEntries(
-        messages.map((kind) => [kind, { payload: tagged(kind) }]),
+        messages.map((kind) => {
+          const payload = tagged(kind);
+          return [
+            kind,
+            {
+              payload:
+                unresolved && kind === 'C'
+                  ? {
+                      ...payload,
+                      properties: { kind: { type: 'string', pattern: '^C$' } },
+                    }
+                  : payload,
+            },
+          ];
+        }),
       ),
     },
     channels: {
@@ -191,8 +214,13 @@ function selectionListTransition(
   wildcard: boolean,
   extra = false,
 ) {
-  const explicit = taggedSelection(direction, true, reply, false);
-  const implicit = taggedSelection(direction, false, reply, extra);
+  const explicit = taggedSelection(direction, true, reply, ['A', 'B']);
+  const implicit = taggedSelection(
+    direction,
+    false,
+    reply,
+    extra ? ['A', 'B', 'C'] : ['A', 'B'],
+  );
   const [before, after] =
     direction === 'send' ? [explicit, implicit] : [implicit, explicit];
   const base = '/operations/' + (wildcard ? '*' : 'exchange');
@@ -274,7 +302,9 @@ it.each([
       after,
       direction,
       rules,
-      decision === 'warn' ? 'warn' : undefined,
+      decision === 'warn'
+        ? { unclassified: 'warn', overrideAsUnclassified: true }
+        : undefined,
     );
     expect(details.artifact.decision).toBe(decision);
     const native = {
@@ -348,6 +378,276 @@ it('requires a separate override for a genuinely added channel variant', async (
     member,
   ]);
   expect(withMemberOverride.details.artifact.decision).toBe('pass');
+}, 120_000);
+
+it.each([
+  { channel: ['A'], unclassified: undefined, action: 'fail' },
+  { channel: ['A', 'B'], unclassified: 'warn', action: 'warn' },
+] as const)(
+  'keeps a newly added unresolved sender variant under review ($action)',
+  async ({ channel, unclassified, action }) => {
+    const path = '/operations/exchange/messages';
+    const { rows, details } = await compare(
+      taggedSelection('send', true, false, channel, true),
+      taggedSelection('send', false, false, [...channel, 'C'], true),
+      'send',
+      ['/operations', '/operations/exchange', path],
+      { unclassified },
+    );
+
+    expect(details.artifact.decision).toBe(action);
+    expect(rows[0].findings).toHaveLength(2);
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path,
+          classificationSource: 'override',
+          nativeAction: 'remove',
+          action: 'pass',
+        }),
+        expect.objectContaining({
+          direction: 'send',
+          ruleId: 'operation-message-selection',
+          semanticResult: 'unknown',
+          classification: 'unclassified',
+          action,
+          nativeEdits: expect.arrayContaining([
+            expect.objectContaining({
+              path: '/components/messages/C',
+              nativeAction: 'add',
+            }),
+          ]),
+        }),
+      ]),
+    );
+    const unresolved = rows[0].preview.find(
+      ({ proposed }) =>
+        (proposed as { classification: string }).classification ===
+        'unclassified',
+    );
+    expect(unresolved).toMatchObject({
+      ruleId: 'operation-message-selection',
+      proposed: { classification: 'unclassified', action },
+      native: expect.arrayContaining([
+        expect.objectContaining({ path: '/components/messages/C' }),
+      ]),
+    });
+    expect(unresolved?.native).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ path })]),
+    );
+  },
+  120_000,
+);
+
+it.each([
+  { side: 'primary', direction: 'send', nativeAction: 'remove' },
+  { side: 'primary', direction: 'receive', nativeAction: 'add' },
+  { side: 'reply', direction: 'send', nativeAction: 'remove' },
+  { side: 'reply', direction: 'receive', nativeAction: 'add' },
+] as const)(
+  'retains one whole-list override for both $side $direction verdicts on an unchanged channel',
+  async ({ side, direction, nativeAction }) => {
+    const reply = side === 'reply';
+    const operationPath = '/operations/exchange';
+    const use = operationPath + (reply ? '/reply' : '');
+    const path = use + '/messages';
+    const rules = [...new Set(['/operations', operationPath, use, path])];
+    const explicit = taggedSelection(
+      direction,
+      true,
+      reply,
+      ['A', 'B', 'C'],
+      true,
+    );
+    const implicit = taggedSelection(
+      direction,
+      false,
+      reply,
+      ['A', 'B', 'C'],
+      true,
+    );
+    const [before, after] =
+      direction === 'send' ? [explicit, implicit] : [implicit, explicit];
+    const { rows, details } = await compare(before, after, direction, rules);
+    const active = {
+      path,
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      action: 'pass',
+    };
+
+    expect(details.artifact.decision).toBe('pass');
+    expect(rows[0].findings).toEqual([
+      expect.objectContaining({
+        ...active,
+        ruleId: 'operation-message-selection',
+        nativeAction,
+      }),
+    ]);
+    expect(rows[0].preview).toEqual(
+      expect.arrayContaining(
+        ['breaking', 'unclassified'].map((classification) =>
+          expect.objectContaining({
+            location: path,
+            ruleId: 'operation-message-selection',
+            active: [active],
+            proposed: { classification, action: 'fail' },
+            native: [
+              expect.objectContaining({
+                path,
+                nativeAction,
+                overrideClassification: 'non-breaking',
+                applicable: true,
+              }),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    if (side === 'primary' && direction === 'send') {
+      const ordinary = await compare(before, after, direction, rules, {
+        shadow: false,
+      });
+      expect(ordinary.details.artifact.decision).toBe('pass');
+      expect(ordinary.rows[0].findings).toEqual(rows[0].findings);
+      expect(ordinary.rows[0].preview).toEqual([]);
+
+      const unmodified = await compare(before, after, direction, []);
+      expect(unmodified.details.artifact.decision).toBe('fail');
+      expect(unmodified.rows[0].findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path,
+            classificationSource: 'native',
+            semanticResult: 'incompatible',
+            action: 'fail',
+          }),
+        ]),
+      );
+    }
+  },
+  120_000,
+);
+
+it('warns about a newly accepted unresolved reply variant outside a whole-list override', async () => {
+  const path = '/operations/exchange/reply/messages';
+  const { rows, details } = await compare(
+    taggedSelection('receive', true, true, ['A'], true),
+    taggedSelection('receive', false, true, ['A', 'C'], true),
+    'receive',
+    ['/operations', '/operations/exchange', '/operations/exchange/reply', path],
+    { unclassified: 'warn', overrideAsUnclassified: true },
+  );
+
+  expect(details.artifact.decision).toBe('warn');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        nativeAction: 'remove',
+        action: 'warn',
+      }),
+      expect.objectContaining({
+        direction: 'receive',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'unknown',
+        classificationSource: 'payload-analyzer',
+        classification: 'unclassified',
+        action: 'warn',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/messages/C',
+            nativeAction: 'add',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('keeps a definitive native reply removal outside an overridden mixed selection', async () => {
+  const path = '/operations/exchange/reply/messages';
+  const member = '/channels/events/messages/C';
+  const { rows, details } = await compare(
+    taggedSelection('receive', false, true, ['A', 'B', 'C'], true),
+    taggedSelection('receive', true, true, ['A', 'B'], true),
+    'receive',
+    ['/operations', '/operations/exchange', '/operations/exchange/reply', path],
+    { unclassified: 'warn', overrideAsUnclassified: true },
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        nativeAction: 'add',
+        semanticResult: 'incompatible',
+        action: 'warn',
+      }),
+      expect.objectContaining({
+        path: member,
+        direction: 'receive',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'unknown',
+        classificationSource: 'native',
+        classification: 'breaking',
+        nativeAction: 'remove',
+        action: 'fail',
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('keeps the native conflict for compatible sender narrowing outside a whole-list override', async () => {
+  const path = '/operations/exchange/messages';
+  const member = '/channels/events/messages/B';
+  const { rows, details } = await compare(
+    taggedSelection('send', false, false, ['A', 'B']),
+    taggedSelection('send', true, false, ['A']),
+    'send',
+    ['/operations', '/operations/exchange', path],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        classificationSource: 'override',
+        nativeAction: 'add',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        path: member,
+        direction: 'send',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'compatible',
+        nativeClassification: 'breaking',
+        classification: 'unclassified',
+        action: 'fail',
+      }),
+    ]),
+  );
+  expect(rows[0].preview).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        location: path,
+        proposed: { classification: 'non-breaking', action: 'pass' },
+        native: [
+          expect.objectContaining({
+            path,
+            nativeAction: 'add',
+            overrideClassification: 'non-breaking',
+            applicable: true,
+          }),
+        ],
+      }),
+    ]),
+  );
 }, 120_000);
 
 it('rejects an incompatible sender selection replacement when only the removed message is overridden', async () => {

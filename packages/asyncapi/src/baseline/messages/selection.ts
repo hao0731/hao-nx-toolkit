@@ -6,14 +6,58 @@ type Identity = string | undefined;
 type Selection = Record<string, Identity> | Identity[];
 type Entries = [string, Identity][];
 type Result = ChangeObservation['verdict']['result'];
+type Partition = { result: Result; removed: Entries; added: Entries };
+
+function partitionListCoverage(
+  changes: Partition[],
+  scopes: NonNullable<ChangeObservation['selectionListScopes']>,
+): (Partition & { includesListEdit: boolean })[] {
+  const partitions = changes.flatMap(({ result, removed, added }) =>
+    [true, false].flatMap((includesListEdit) => {
+      const removedMembers = removed.filter(
+        ([slot]) => scopes.before.includes(pointer(slot)) === includesListEdit,
+      );
+      const addedMembers = added.filter(
+        ([slot]) => scopes.after.includes(pointer(slot)) === includesListEdit,
+      );
+      return removedMembers.length || addedMembers.length
+        ? [
+            {
+              result,
+              removed: removedMembers,
+              added: addedMembers,
+              includesListEdit,
+            },
+          ]
+        : [];
+    }),
+  );
+  if (!partitions.some(({ includesListEdit }) => includesListEdit)) {
+    partitions.push({
+      result: 'compatible',
+      removed: [],
+      added: [],
+      includesListEdit: true,
+    });
+  }
+  return partitions;
+}
 
 function partitionEvidence(
-  evidence: ChangeObservation['native'],
-  removed: Entries,
-  added: Entries,
-  result: Result,
+  observation: ChangeObservation,
+  {
+    removed,
+    added,
+    result,
+    includesListEdit,
+  }: Partition & {
+    includesListEdit: boolean;
+  },
 ): ChangeObservation['native'] {
-  return evidence.flatMap(({ edit, applicable, scopedPaths }) => {
+  const { native, reportPath, selectionListScopes } = observation;
+  return native.flatMap(({ edit, applicable, scopedPaths }) => {
+    if (edit.path === reportPath && selectionListScopes)
+      return includesListEdit ? [{ edit, applicable, scopedPaths }] : [];
     if (!scopedPaths.length)
       return result === 'unknown' ? [{ edit, applicable, scopedPaths }] : [];
 
@@ -97,23 +141,41 @@ export function partitionSelection(
       ];
     return [{ result, removed, added }];
   });
-  if (changes.length < 2) return [observation];
+  const listScopes = observation.native.some(
+    ({ edit }) => edit.path === observation.reportPath,
+  )
+    ? observation.selectionListScopes
+    : undefined;
+  const partitions = listScopes
+    ? partitionListCoverage(changes, listScopes)
+    : changes.map((change) => ({ ...change, includesListEdit: false }));
+  if (partitions.length < 2) return [observation];
 
+  const oneSidedListChange = listScopes && (!removed.length || !added.length);
   // Keep the original slots so positional overrides still target the same
   // message when another variant is governed by an independent verdict.
-  return changes.map(({ result, removed, added }) => ({
-    ...observation,
-    before: Object.fromEntries(removed),
-    after: Object.fromEntries(added),
-    representationOnly: result === 'unknown',
-    verdict: {
-      ...observation.verdict,
-      result,
-      reason:
-        result === 'unknown'
-          ? observation.verdict.reason
-          : `A distinguishable message changed the operation's selection in the ${observation.direction} direction.`,
-    },
-    native: partitionEvidence(observation.native, removed, added, result),
-  }));
+  return partitions.map((partition) => {
+    const { result, removed, added, includesListEdit } = partition;
+    const representationOnly = !removed.length && !added.length;
+    return {
+      ...observation,
+      before: Object.fromEntries(removed),
+      after: Object.fromEntries(added),
+      // A genuine channel member can disappear during a selection change.
+      // Preserve its native removal decision even when the variant overlaps.
+      representationOnly:
+        representationOnly ||
+        (result === 'unknown' && (!oneSidedListChange || includesListEdit)),
+      verdict: {
+        ...observation.verdict,
+        result,
+        reason: representationOnly
+          ? 'The message list did not independently change the selected variants.'
+          : result === 'unknown'
+            ? observation.verdict.reason
+            : `A distinguishable message changed the operation's selection in the ${observation.direction} direction.`,
+      },
+      native: partitionEvidence(observation, partition),
+    };
+  });
 }

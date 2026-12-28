@@ -239,11 +239,14 @@ export function schemaRemainder(
 
 export function selectionRemainder(
   { before, after, direction, verdict }: ChangeObservation,
-  scopes: readonly string[],
+  sourceScopes: readonly string[],
+  targetScopes: readonly string[],
+  checkUnresolved: boolean,
 ): Remainder | undefined {
   if (
     verdict.ruleId !== 'operation-message-selection' ||
-    verdict.result !== 'incompatible' ||
+    (verdict.result !== 'incompatible' &&
+      !(checkUnresolved && verdict.result === 'unknown')) ||
     !direction ||
     !before ||
     typeof before !== 'object' ||
@@ -253,22 +256,36 @@ export function selectionRemainder(
     return undefined;
   const [source, target] =
     direction === 'send' ? [after, before] : [before, after];
-  const retained = new Set(Object.values(target));
-  const added = Object.entries(source).filter(
-    ([, identity]) => !retained.has(identity),
-  );
-  if (!added.length) return undefined;
-  const uncovered = added.some(([slot]) => !scopedSlot('', slot, scopes));
+  const changesOn = (
+    members: object,
+    other: object,
+    scopes: readonly string[],
+  ) => {
+    const retained = new Set(Object.values(other));
+    return Object.entries(members)
+      .filter(([, identity]) => !retained.has(identity))
+      .map(([slot]) => scopedSlot('', slot, scopes));
+  };
+  const coverage = [
+    ...changesOn(source, target, sourceScopes),
+    ...(verdict.result === 'unknown'
+      ? changesOn(target, source, targetScopes)
+      : []),
+  ];
+  if (!coverage.length) return undefined;
+  const uncovered = coverage.includes(false);
   return uncovered
     ? {
-        result: 'incompatible',
+        result: verdict.result,
         reason:
-          'A distinct message outside the explicitly overridden paths changed the selection in the incompatible direction.',
+          verdict.result === 'unknown'
+            ? 'The compatibility of a message outside the explicitly overridden paths could not be established.'
+            : 'A distinct message outside the explicitly overridden paths changed the selection in the incompatible direction.',
       }
     : {
         result: 'compatible',
         reason:
-          'Every distinct message that changed the selection in the incompatible direction is covered by an explicit override.',
+          'Every relevant message change is covered by an explicit override.',
       };
 }
 
