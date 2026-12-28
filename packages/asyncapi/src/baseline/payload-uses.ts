@@ -1,5 +1,6 @@
 import type { PayloadDirection } from './payload-analyzer';
 import {
+  isComponentMembershipChange,
   referencePaths,
   type PayloadReferenceDocuments,
 } from './payload-references';
@@ -181,6 +182,10 @@ export function matchPayloadUses(
       priorSchemas.paths,
       priorScope,
     );
+    const currentReferencePathsAt = referenceOccurrences(
+      currentSchemas.paths,
+      currentScope,
+    );
     const formatChanged = prior.schemaFormat !== current.schemaFormat;
     const wrapperChanged =
       (prior.schemaFormat === undefined) !==
@@ -212,7 +217,7 @@ export function matchPayloadUses(
       },
       beforePayload: prior.payload,
       afterPayload: current.payload,
-      occurrences(path: string) {
+      occurrences(path: string, action: 'add' | 'remove' | 'edit') {
         const priorEvidence = pathsRelativeTo(
           before,
           path,
@@ -237,6 +242,13 @@ export function matchPayloadUses(
         for (const relative of referencePathsAt(path)) {
           if (currentScope(relative).has(path))
             relativePaths.set(relative, true);
+        }
+        if (isComponentMembershipChange(references, 'schemas', path, action)) {
+          const changedSide =
+            action === 'add' ? currentReferencePathsAt : referencePathsAt;
+          for (const relative of changedSide(path)) {
+            relativePaths.set(relative, true);
+          }
         }
         return relativePaths;
       },

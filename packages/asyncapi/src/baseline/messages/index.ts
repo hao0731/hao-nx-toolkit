@@ -8,7 +8,11 @@ import {
   type ChangeObservation,
 } from '../semantic/preview';
 import { replyRouteChanges } from './reply-routes';
-import { channelSelectionEvidence } from './selection-evidence';
+import {
+  channelSelectionEvidence,
+  componentSelectionEvidence,
+} from './selection-evidence';
+import { parserAliasEvidence } from './aliases';
 import { messageAnnotations } from './annotations';
 import { observeMetadataChanges, observeUnusedDefaultChange } from './metadata';
 import {
@@ -140,6 +144,14 @@ function observeSelections(
         after.selection?.[Number(index)]?.names[0]
       );
     });
+    const expanded = newMessages.some((name) => !oldMessages.includes(name));
+    const narrowed = oldMessages.some((name) => !newMessages.includes(name));
+    const equivalent = !expanded && !narrowed;
+    const resolved = unambiguous(before) && unambiguous(after);
+    const references = {
+      before: baseline.references,
+      after: revision.references,
+    };
     const evidence = [
       ...positional.map((edit) => ({
         edit,
@@ -147,6 +159,17 @@ function observeSelections(
         scopedPaths: [edit.path.slice(path.length)],
       })),
       ...channelSelectionEvidence(before, after, previous, current, native),
+      ...componentSelectionEvidence(
+        references,
+        before,
+        after,
+        operation,
+        reply,
+        native,
+      ),
+      ...(equivalent && resolved
+        ? parserAliasEvidence(references, before, after, native)
+        : []),
     ];
     if (
       !evidence.length &&
@@ -154,12 +177,8 @@ function observeSelections(
       oldMessages.every((name, index) => name === newMessages[index])
     )
       continue;
-    const expanded = newMessages.some((name) => !oldMessages.includes(name));
-    const narrowed = oldMessages.some((name) => !newMessages.includes(name));
-    const equivalent = !expanded && !narrowed;
     const result =
-      !unambiguous(before) ||
-      !unambiguous(after) ||
+      !resolved ||
       (!equivalent &&
         !changesDistinguishable(
           selectedVariants(baseline.document, before),

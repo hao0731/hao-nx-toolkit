@@ -1,5 +1,5 @@
 import { execa } from 'execa';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,7 +20,15 @@ type Row = {
 };
 type Pair = { before: Document; after: Document; rows: Row[] };
 type CliResult = {
-  details: Partial<Record<Mode, { decision: 'pass' | 'warn' | 'fail' }>>;
+  details: Partial<
+    Record<
+      Mode,
+      {
+        decision: 'pass' | 'warn' | 'fail';
+        unattributed: Record<string, unknown>[];
+      }
+    >
+  >;
   rows: (Row & {
     mode: Mode;
     semantic: string;
@@ -31,7 +39,10 @@ type CliResult = {
 };
 type Compare = (pair: Pair, modes: Mode[]) => Promise<CliResult>;
 
-async function installedComparison(run: (compare: Compare) => Promise<void>) {
+async function installedComparison(
+  run: (compare: Compare) => Promise<void>,
+  overrides?: Document,
+) {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-messages-e2e-'));
   try {
     const archive = join(temporary, 'asyncapi.tgz');
@@ -44,8 +55,27 @@ async function installedComparison(run: (compare: Compare) => Promise<void>) {
         reference: archive,
         nxVersion: process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0',
       },
-      (workspace: unknown) =>
-        run((pair, modes) => comparePair(workspace, pair, modes)),
+      async (workspace: { root: string }) => {
+        if (overrides) {
+          const overrideFile = 'overrides.json';
+          await writeFile(
+            join(workspace.root, overrideFile),
+            JSON.stringify(overrides),
+          );
+          const configFile = join(workspace.root, 'nx.json');
+          const config = JSON.parse(await readFile(configFile, 'utf8'));
+          const plugin = config.plugins.find(
+            (entry: { plugin?: string }) =>
+              entry.plugin === '@hao-nx-toolkit/asyncapi',
+          );
+          plugin.options = {
+            ...plugin.options,
+            breaking: { ...plugin.options?.breaking, overrideFile },
+          };
+          await writeFile(configFile, JSON.stringify(config));
+        }
+        await run((pair, modes) => comparePair(workspace, pair, modes));
+      },
     );
   } finally {
     await rm(temporary, { recursive: true, force: true });
@@ -487,4 +517,412 @@ it('keeps shared header and payload breaks separate across baseline modes', asyn
       ]);
     }
   });
+}, 120_000);
+
+function eventsRow(direction: Direction): Row {
+  return {
+    id: 'subscribe',
+    operation: 'subscribe',
+    channel: 'events',
+    direction,
+  };
+}
+
+function referencedVariants(
+  direction: Direction,
+  selected: string[],
+  defined = selected,
+) {
+  return contract(
+    {
+      events: {
+        address: 'events',
+        messages: {
+          event: {
+            payload: {
+              oneOf: selected.map((tag) => ({
+                $ref: '#/components/schemas/' + tag,
+              })),
+            },
+          },
+        },
+      },
+    },
+    { subscribe: operation(direction, 'events') },
+    {
+      schemas: Object.fromEntries(
+        defined.map((tag) => [
+          tag,
+          {
+            type: 'object',
+            properties: { event: { type: 'string', const: tag } },
+            required: ['event'],
+          },
+        ]),
+      ),
+    },
+  );
+}
+
+it('accepts a new referenced oneOf variant for a receiver', async () => {
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      {
+        before: referencedVariants('receive', ['A', 'B']),
+        after: referencedVariants('receive', ['A', 'B', 'C']),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          operation: 'subscribe',
+          classification: 'non-breaking',
+          schemaPath: '/oneOf',
+          nativeEdits: expect.arrayContaining([
+            expect.objectContaining({ path: '/components/schemas/C' }),
+          ]),
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+function referencedMessages(direction: Direction, selected: string[]) {
+  return contract(
+    {
+      events: {
+        address: 'events',
+        messages: Object.fromEntries(
+          selected.map((tag) => [
+            tag,
+            { $ref: '#/components/messages/' + tag },
+          ]),
+        ),
+      },
+    },
+    { subscribe: operation(direction, 'events') },
+    {
+      messages: Object.fromEntries(selected.map((tag) => [tag, tagged(tag)])),
+    },
+  );
+}
+
+it('accepts a new referenced message for an implicit receiver', async () => {
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      {
+        before: referencedMessages('receive', ['A']),
+        after: referencedMessages('receive', ['A', 'B']),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          operation: 'subscribe',
+          classification: 'non-breaking',
+          ruleId: 'operation-message-selection',
+          nativeEdits: expect.arrayContaining([
+            expect.objectContaining({ path: '/components/messages/B' }),
+          ]),
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+function selectedAlias(
+  name: string,
+  {
+    address = 'events',
+    parserId,
+    duplicate,
+  }: {
+    address?: string;
+    parserId?: string;
+    duplicate?: boolean;
+  } = {},
+) {
+  return contract(
+    {
+      events: {
+        address,
+        messages: {
+          [name]: { $ref: '#/components/messages/X' },
+          ...(duplicate && { another: { $ref: '#/components/messages/X' } }),
+        },
+      },
+    },
+    {
+      subscribe: operation('receive', 'events', duplicate ? undefined : [name]),
+    },
+    {
+      messages: {
+        X: {
+          ...tagged('X'),
+          ...(parserId !== undefined && {
+            'x-parser-unique-object-id': parserId,
+          }),
+        },
+      },
+    },
+  );
+}
+
+it('accepts a selected alias rename with an unchanged component message', async () => {
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      {
+        before: selectedAlias('A'),
+        after: selectedAlias('B'),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision, JSON.stringify(details.artifact)).toBe(
+      'pass',
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          operation: 'subscribe',
+          classification: 'non-breaking',
+          ruleId: 'operation-message-selection',
+          nativeEdits: expect.arrayContaining([
+            expect.objectContaining({
+              path: '/components/messages/X/x-parser-unique-object-id',
+              before: 'A',
+              after: 'B',
+            }),
+          ]),
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+it('reports breaking changes to referenced variants with their one-sided native evidence', async () => {
+  await installedComparison(async (compare) => {
+    const cases = [
+      {
+        direction: 'send',
+        before: referencedVariants('send', ['A', 'B']),
+        after: referencedVariants('send', ['A', 'B', 'C']),
+        path: '/components/schemas/C',
+        action: 'add',
+      },
+      {
+        direction: 'send',
+        before: referencedMessages('send', ['A']),
+        after: referencedMessages('send', ['A', 'B']),
+        path: '/components/messages/B',
+        action: 'add',
+      },
+      {
+        direction: 'receive',
+        before: referencedVariants('receive', ['A', 'B', 'C']),
+        after: referencedVariants('receive', ['A', 'B']),
+        path: '/components/schemas/C',
+        action: 'remove',
+      },
+      {
+        direction: 'receive',
+        before: referencedMessages('receive', ['A', 'B']),
+        after: referencedMessages('receive', ['A']),
+        path: '/components/messages/B',
+        action: 'remove',
+      },
+    ] as const;
+    for (const { direction, before, after, path, action } of cases) {
+      const { details, rows } = await compare(
+        { before, after, rows: [eventsRow(direction)] },
+        ['artifact'],
+      );
+      expect(details.artifact?.decision).toBe('fail');
+      expect(details.artifact?.unattributed).toEqual([]);
+      expect(rows[0].findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            operation: 'subscribe',
+            direction,
+            classification: 'breaking',
+            semanticResult: 'incompatible',
+            nativeEdits: expect.arrayContaining([
+              expect.objectContaining({ path, nativeAction: action }),
+            ]),
+          }),
+        ]),
+      );
+    }
+  });
+}, 120_000);
+
+it('accepts a receiver selecting another already defined branch', async () => {
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: referencedVariants('receive', ['A', 'B'], ['A', 'B', 'C']),
+        after: referencedVariants('receive', ['A', 'B', 'C']),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision).toBe('pass');
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          schemaPath: '/oneOf',
+          nativeEdits: expect.not.arrayContaining([
+            expect.objectContaining({ path: '/components/schemas/C' }),
+          ]),
+        }),
+      ]),
+    );
+
+    const withUnused = await compare(
+      {
+        before: referencedVariants('receive', ['A', 'B'], ['A', 'B', 'C']),
+        after: referencedVariants(
+          'receive',
+          ['A', 'B', 'C'],
+          ['A', 'B', 'C', 'Unused'],
+        ),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(withUnused.details.artifact?.decision).toBe('fail');
+    expect(withUnused.details.artifact?.unattributed).toEqual([
+      expect.objectContaining({
+        path: '/components/schemas/Unused',
+        classificationSource: 'native',
+        classification: 'unclassified',
+      }),
+    ]);
+  });
+}, 120_000);
+
+const parserAliasPath = '/components/messages/X/x-parser-unique-object-id';
+
+it('retains authored IDs, ambiguous aliases and independent address breaks', async () => {
+  await installedComparison(async (compare) => {
+    const cases = [
+      {
+        before: selectedAlias('A', { parserId: 'A' }),
+        after: selectedAlias('B', { parserId: 'B' }),
+      },
+      {
+        before: selectedAlias('A', { duplicate: true }),
+        after: selectedAlias('B', { duplicate: true }),
+      },
+    ];
+    for (const { before, after } of cases) {
+      const { details } = await compare(
+        { before, after, rows: [eventsRow('receive')] },
+        ['artifact'],
+      );
+      expect(details.artifact?.decision).toBe('fail');
+      expect(details.artifact?.unattributed).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: parserAliasPath,
+            classification: 'unclassified',
+            classificationSource: 'native',
+          }),
+        ]),
+      );
+    }
+    const { details, rows } = await compare(
+      {
+        before: selectedAlias('A'),
+        after: selectedAlias('B', { address: 'events.v2' }),
+        rows: [eventsRow('receive')],
+      },
+      ['artifact'],
+    );
+    expect(details.artifact?.decision).toBe('fail');
+    expect(details.artifact?.unattributed).toEqual([]);
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/channels/events/address',
+          nativeClassification: 'breaking',
+          classification: 'breaking',
+        }),
+        expect.objectContaining({
+          classification: 'non-breaking',
+          ruleId: 'operation-message-selection',
+          nativeEdits: expect.arrayContaining([
+            expect.objectContaining({ path: parserAliasPath }),
+          ]),
+        }),
+      ]),
+    );
+  });
+}, 120_000);
+
+it('retains deliberate unclassified overrides on reconciled component paths', async () => {
+  const keys = [
+    '/components/schemas/C',
+    '/components/messages/B',
+    parserAliasPath,
+  ];
+  const fixtures = [
+    [
+      referencedVariants('receive', ['A', 'B']),
+      referencedVariants('receive', ['A', 'B', 'C']),
+    ],
+    [
+      referencedMessages('receive', ['A']),
+      referencedMessages('receive', ['A', 'B']),
+    ],
+    [selectedAlias('A'), selectedAlias('B')],
+  ];
+  const rule = {
+    add: 'unclassified',
+    edit: 'unclassified',
+    remove: 'unclassified',
+  };
+  await installedComparison(
+    async (compare) => {
+      for (const [index, [before, after]] of fixtures.entries()) {
+        const { details, rows } = await compare(
+          { before, after, rows: [eventsRow('receive')] },
+          ['artifact'],
+        );
+        expect(details.artifact?.decision, keys[index]).toBe('fail');
+        expect([
+          ...rows[0].findings,
+          ...(details.artifact?.unattributed ?? []),
+        ]).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: keys[index],
+              classification: 'unclassified',
+              classificationSource: 'override',
+            }),
+          ]),
+        );
+      }
+    },
+    // The native diff requires a classifier at every prefix of an override path.
+    Object.fromEntries(
+      [
+        '/components/schemas',
+        '/components/messages',
+        '/components/messages/X',
+        ...keys,
+      ].map((key) => [key, rule]),
+    ),
+  );
 }, 120_000);

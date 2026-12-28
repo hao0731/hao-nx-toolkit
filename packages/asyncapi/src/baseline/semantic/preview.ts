@@ -74,7 +74,7 @@ export function observePayloadChanges(
     if (!formatChanged && isDeepStrictEqual(before, after)) return [];
     const evidence = native.map((edit) => ({
       edit,
-      paths: use.occurrences(edit.path),
+      paths: use.occurrences(edit.path, edit.action),
       representationPath: use.representationPath(edit.path),
     }));
     if (

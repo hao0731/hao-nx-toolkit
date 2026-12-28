@@ -25,6 +25,32 @@ function own(value: unknown, key: string): unknown {
     : undefined;
 }
 
+/** Identify an entry created or deleted in the source bundle itself. */
+export function isComponentMembershipChange(
+  documents: PayloadReferenceDocuments,
+  section: 'schemas' | 'messages',
+  path: string,
+  action: 'add' | 'remove' | 'edit',
+) {
+  const [root, collection, kind, segment, ...rest] = path.split('/');
+  if (
+    root !== '' ||
+    collection !== 'components' ||
+    kind !== section ||
+    segment === undefined ||
+    rest.length ||
+    action === 'edit'
+  )
+    return false;
+  const entry = (document: Document) =>
+    own(own(own(document, 'components'), section), pointerSegment(segment));
+  return action === 'add'
+    ? entry(documents.before) === undefined &&
+        entry(documents.after) !== undefined
+    : entry(documents.before) !== undefined &&
+        entry(documents.after) === undefined;
+}
+
 /** Trace the payload path through the references present in the bundle. */
 export function referencePaths(
   document: Document,
