@@ -2,6 +2,8 @@
 
 Add API checks, code generation, or dependency rules to an existing Nx workspace. Install only the plugins you need from npm.
 
+**Preparing 0.7.0.** The [upgrade guide](./docs/releases/0.7.0.md) covers the new AsyncAPI payload checks and Git baseline policy. For the published 0.6.0 packages, use the [0.6.0 documentation](https://github.com/hao0731/hao-nx-toolkit/tree/a87352ae0c010b96345a83e95d8db498dadbb4c5).
+
 ## Choose a plugin
 
 | I want to…                                      | Start here                                                 | First result                                                 |
@@ -15,7 +17,7 @@ Add API checks, code generation, or dependency rules to an existing Nx workspace
 
 ## Try it in your workspace
 
-From the root of an Nx workspace, create a small HTTP API and bundle it. The commands use pnpm. With npm, replace `pnpm nx` with `npx nx`.
+With Node.js 24 and stable Nx `^23.2.0 || ^24.0.0`, start at the workspace root. Create a small HTTP API and bundle it. Use the package manager that installed the workspace dependencies. The commands use pnpm. In an npm workspace, replace `pnpm nx` with `npx nx` throughout.
 
 ```sh
 pnpm nx add @hao-nx-toolkit/openapi
@@ -25,7 +27,7 @@ pnpm nx run shipping-api:bundle
 
 Open `dist/contracts/shipping-api/openapi.yaml` to see the result. Edit the source files in `contracts/openapi/shipping-api/` and rerun the last command. Nx runs lint before bundling. On Nx 24, a warning about the deprecated custom hasher can appear even when the task succeeds. To use an existing API, follow the [adoption steps](./packages/openapi/README.md#adopt-an-existing-contract) instead of creating the sample.
 
-Prefer a disposable workspace? The [runnable examples](./examples/README.md) use published packages and include a [checkout service with Go and Java](./examples/ecommerce-checkout/).
+Prefer a disposable workspace? The [runnable examples](./examples/README.md) can use published or local archives and include a [checkout service with Go and Java](./examples/ecommerce-checkout/).
 
 ## Working with contracts
 
@@ -35,28 +37,34 @@ Prefer a disposable workspace? The [runnable examples](./examples/README.md) use
 
 ### Decide which contract changes block CI
 
-With the default target names, run `pnpm nx run shipping-api:breaking --against=origin/main` once the contract exists on that branch. To check a change to an internal API whose consumers deploy with it, try `--policy.mode=warn`. This keeps breaking findings in the report and lets the task succeed with a warning. The default is `enforce`.
+For the HTTP example, [install oasdiff](./docs/contracts-tools.md#install-the-go-tools). Once the contract exists on `origin/main`, run `pnpm nx run shipping-api:breaking --against=origin/main`. For a new contract, [save a bundle before your first edit](./packages/openapi/README.md#compare-with-a-baseline).
 
-To keep the exception on one contract, set `"policy": { "mode": "warn" }` inside its `metadata.<protocol>.breaking` in `project.json`. CLI settings take precedence over project settings, then the plugin's `options.breaking` defaults in `nx.json`. Choose the native rules separately.
+To check a change to an internal API whose consumers deploy with it, try `--policy.mode=warn`. This keeps breaking findings in the report and lets the task succeed with a warning. The default is `enforce`.
 
-| Contract                                                                       | How to change what gets reported                                                                                         |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| [OpenAPI](./packages/openapi/README.md#compare-with-a-baseline)                | Set rule severities in an oasdiff file and use `failOn` to select the threshold.                                         |
-| [AsyncAPI](./packages/asyncapi/README.md#native-asyncapi-classifications)      | Override classifications in an AsyncAPI Diff file. Use `policy.unclassified` to handle changes the tool cannot classify. |
-| [Protobuf](./packages/protobuf/README.md#compatibility-and-contract-inventory) | Select Buf rule categories and exclusions in the contract's `buf.yaml`.                                                  |
+To keep the exception on one contract, set `"policy": { "mode": "warn" }` inside its `metadata.<protocol>.breaking` in `project.json`. With the default `policy.source=current`, CLI settings take precedence over project settings, then the plugin's `options.breaking` defaults in `nx.json`. Choose the native rules separately.
 
-In CI, set `NX_BASE` to the comparison commit and fetch its history. Run each plugin's `check-deletions` task separately to catch contracts missing from the current graph. Then run the affected checks.
+| Contract                                                                                   | How to change what gets reported                                                                                                           |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [OpenAPI](./packages/openapi/README.md#compare-with-a-baseline)                            | Set rule severities in an oasdiff file and use `failOn` to select the threshold.                                                           |
+| [AsyncAPI](./packages/asyncapi/README.md#payload-compatibility-and-native-classifications) | Review payload changes by operation direction in 0.7.0. Use `overrideFile` for explicit rules and `policy.unclassified` for unknown edits. |
+| [Protobuf](./packages/protobuf/README.md#compatibility-and-contract-inventory)             | Select Buf rule categories and exclusions in the contract's `buf.yaml`.                                                                    |
+
+### Use the policy in force before a merge request
+
+In 0.7.0, pin `--policy.source=baseline` and the comparison commit in protected CI. If a project changes `enforce` to `warn`, this comparison still enforces the old policy. A new policy takes effect once its commit becomes the baseline.
+
+Export `NX_BASE` as the trusted, fetched commit SHA. Run [each plugin's deletion check](./examples/gitlab/README.md) separately to catch projects missing from the current graph. Then run the affected checks.
 
 ```sh
-pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
+pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --format=json \
   '--reportFile=dist/reports/{protocol}/{projectName}.json'
 ```
+
+The Git baseline supplies `policy.mode` and, for AsyncAPI, `policy.unclassified`. Protect task selection, tool versions and comparison rules separately. Use `current` with a standalone `baselineFile` or a CLI mode override.
 
 Read `status` for what changed, `decision` for the policy outcome and `success` for the task result. Warning mode still fails on invalid inputs, tool errors, missing required baselines or failed report writes. Unexplained deletions still fail the inventory check.
 
 ## Nx version compatibility
-
-See the [0.6.0 upgrade guide](./docs/releases/0.6.0.md) before switching AsyncAPI comparisons to the official diff engine.
 
 Toolkit **[0.6.0](./docs/releases/0.6.0.md)** was published to npm on **2026-12-27** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 

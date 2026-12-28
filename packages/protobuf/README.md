@@ -295,7 +295,7 @@ Compatibility checks enforce Buf's findings by default. To let one internal cont
 }
 ```
 
-Set workspace defaults under the Protobuf plugin's `options.breaking` in `nx.json` and project settings under `metadata.protobuf.breaking`. The CLI's `--policy.source=current|baseline` takes precedence over project metadata and then plugin options. The default is `current`. In current mode, `--policy.mode=warn` or `--policy.mode=enforce` takes precedence over project and workspace mode. A CLI `baselineFile` replaces a configured Git comparison. Supply one comparison source at each configuration level.
+Set workspace defaults under the Protobuf plugin's `options.breaking` in `nx.json` and project settings under `metadata.protobuf.breaking`. The CLI selector takes precedence over project metadata and then plugin options. Use `--policy.source=current` (the default) to apply today’s settings or `--policy.source=baseline` to apply the historical mode. In current mode, `--policy.mode=warn` or `--policy.mode=enforce` takes precedence over project and workspace mode. A CLI `baselineFile` replaces a configured Git comparison. Supply one comparison source at each configuration level.
 
 ### Pin the policy to the Git baseline in CI
 
@@ -306,8 +306,14 @@ pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE" --policy.so
 pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --format=json --reportFile='dist/reports/{protocol}/{projectName}.json'
 ```
 
-Nx determines which projects are affected separately from the plugin's `--against` comparison. In baseline mode, policy comes from the tracked historical contract declaration in `project.json` or `package.json` (under `nx.metadata`), then the historical Protobuf registration that scans that project, then the `enforce` default. An explicit rename uses the original project's policy. The pinned commit supplies the inventory, policy, and historical Protobuf sources. Only the current invocation settings select the policy source. A verified new project receives `enforce`. Set `onMissingBaseline=skip-new` to let a verified new project pass without a comparison. Baseline mode rejects `baselineFile` and explicit invocation overrides of `policy.mode`.
+Nx selects affected projects independently of `--against`. The comparison reads the inventory, policy and Protobuf sources from the same Git commit.
+
+- Resolve `mode` from the historical project (`project.json` or `nx.metadata` in `package.json`), then the historical Protobuf registration that scans it, then `enforce`.
+- For a verified rename, use the original project's policy. A verified new project receives `enforce` and needs `--onMissingBaseline=skip-new` to pass without a comparison.
+- Switch to `--policy.source=current` when using `baselineFile` or overriding `policy.mode` on the command line.
 
 This protection covers only `policy.mode`. Protect the CI job, Nx task selection, Buf binaries and rules, and any trusted artifacts separately. Invalid configuration, unavailable baselines or tools, failed comparisons, report write failures, and inventory or Buf configuration review findings still fail the task in warn mode.
+
+### Read the compatibility report
 
 Use `--format=json` for structured output on stdout and in any requested `reportFile`. The report retains Buf rules, locations, and `toolVersions` and adds a common `engine`, effective `policy`, per-finding `classification` and `action`, and final `decision` and `success`. It includes the baseline commit or artifact identity and the current revision. If you previously inferred task success from `status`, use `success` or `decision` instead. A native break in warn mode has `status: "breaking"`, `decision: "warn"`, and `success: true`. Text and JSON both show the selected policy source. Baseline reports identify the resolved commit, historical project name when available, and whether the mode came from the project, workspace, or defaults. A verified new project is reported with the `new-project` reason. Rename inventory reports use `projectPolicies` to identify the policy for each renamed contract. Keep the literal `{protocol}` and `{projectName}` placeholders in shared CI commands. The plugin expands them for each contract.

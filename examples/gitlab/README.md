@@ -1,5 +1,16 @@
 # GitLab merge request checks
 
+These templates target Toolkit 0.7.0. Keep the job definition and the source
+of `NX_BASE` under trusted CI control. Both templates pass the merge request
+base to `--against` and use `--policy.source=baseline` for content comparisons.
+A project changing `enforce` to `warn` must still pass the policy at the base.
+Protect task selection, binaries, analyzer settings and native rules separately.
+
+AsyncAPI and Protobuf also compare renamed contracts during `check-deletions`.
+OpenAPI checks the inventory there and applies the policy in `breaking`.
+For a standalone `baselineFile`, use `--policy.source=current` on `breaking`.
+Keep the independent Git inventory check.
+
 ## OpenAPI
 
 Copy [.gitlab-ci.yml](./.gitlab-ci.yml) into your workspace or include it in your GitLab pipeline. The example expects a GitLab merge request pipeline and a commit checkout matching `CI_COMMIT_SHA`. It retrieves full history and verifies that the merge request base commit exists locally.

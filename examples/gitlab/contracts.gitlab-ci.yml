@@ -12,12 +12,12 @@ contracts-merge-request:
       git cat-file -e "$NX_BASE^{commit}"
       test "$(git rev-parse HEAD)" = "$NX_HEAD"
       pnpm install --frozen-lockfile
-      pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" \
+      pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.source=baseline \
         --format=json '--reportFile=dist/contract-reports/governance/{protocol}/{projectName}.json' --output-style=static
-      pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE" \
+      pnpm nx run protobuf-governance:check-deletions --against="$NX_BASE" --policy.source=baseline \
         --format=json '--reportFile=dist/contract-reports/governance/{protocol}/{projectName}.json' --output-style=static
       pnpm nx affected -t lint format-check --output-style=static
-      pnpm nx affected -t breaking --against="$NX_BASE" --format=json \
+      pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --format=json \
         '--reportFile=dist/contract-reports/{protocol}/{projectName}.json' --output-style=static
       pnpm nx affected -t check-generated --output-style=static
       pnpm nx affected -t build test --output-style=static
