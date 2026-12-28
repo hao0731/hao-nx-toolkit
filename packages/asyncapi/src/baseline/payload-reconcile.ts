@@ -229,11 +229,15 @@ export function reconcilePayloadEdits(
       (override && verdict.result === 'incompatible'
         ? 'unknown'
         : verdict.result);
-    const reason =
+    const proofReason =
       remainder?.reason ??
       (override && verdict.result === 'incompatible'
         ? 'Part of this constraint changed outside the explicitly overridden paths. Its independent compatibility could not be established.'
         : verdict.reason);
+    const reason =
+      verdict.ruleId.startsWith('kafka-key-') && proofReason !== verdict.reason
+        ? `${verdict.reason} ${proofReason}`
+        : proofReason;
     const applicable = native
       .filter(
         ({ scopedPaths, edit }) =>
@@ -265,19 +269,19 @@ export function reconcilePayloadEdits(
       native: winner,
       ...(winner === undefined ? { path: payloadPath + verdict.path } : {}),
       schemaPath: verdict.path,
-      ...(/^(payload|message-headers)-/.test(verdict.ruleId) &&
-      classification !== 'non-breaking'
-        ? (remainder?.evidence ??
-          counterexampleEvidence(
-            observation.before,
-            observation.after,
-            direction,
-            {
-              ...verdict,
-              result: semanticResult,
-            },
-          ))
-        : {}),
+      ...(remainder?.evidence ??
+        (/^(payload|message-headers)-/.test(verdict.ruleId) &&
+        classification !== 'non-breaking'
+          ? counterexampleEvidence(
+              observation.before,
+              observation.after,
+              direction,
+              {
+                ...verdict,
+                result: semanticResult,
+              },
+            )
+          : {})),
       reason: conflicting
         ? `Native classified this change as breaking, but semantic analysis proved it compatible. ${reason}`
         : reason,

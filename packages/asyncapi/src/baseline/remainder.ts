@@ -84,7 +84,8 @@ function valueSetRemainder(
     result !== 'incompatible' ||
     (keyword !== 'enum' && keyword !== 'type') ||
     (ruleId !== `payload-${keyword}-changed` &&
-      ruleId !== `message-headers-${keyword}-changed`)
+      ruleId !== `message-headers-${keyword}-changed` &&
+      ruleId !== `kafka-key-${keyword}-changed`)
   )
     return undefined;
   const source = direction === 'send' ? after : before;
@@ -134,7 +135,7 @@ function requiredRemainder(
   if (
     !direction ||
     result !== 'incompatible' ||
-    !/^(payload|message-headers)-required-changed$/.test(ruleId)
+    !/^(payload|message-headers|kafka-key)-required-changed$/.test(ruleId)
   )
     return undefined;
   const source = direction === 'send' ? after : before;
@@ -230,7 +231,7 @@ function compositionRemainder(
   if (
     !direction ||
     result !== 'incompatible' ||
-    !/^(payload|message-headers)-composition-changed$/.test(ruleId) ||
+    !/^(payload|message-headers|kafka-key)-composition-changed$/.test(ruleId) ||
     (keyword !== 'oneOf' && keyword !== 'anyOf') ||
     paths.length !== 1 ||
     paths[0] !== path

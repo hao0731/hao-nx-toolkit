@@ -24,6 +24,11 @@ including when the message payload is identical. Renaming a declared AMQP
 destination produces a breaking finding at that destination's name, even when
 the channel address is unchanged.
 
+An explicit override on an individual Kafka key constraint applies to its
+matched path. Conditions outside the override still undergo directional
+comparison. Proven breaks fail under the default enforcement policy, and
+unresolved material changes require review.
+
 ## Limits
 
 Other material binding changes on matched routes retain definitive native

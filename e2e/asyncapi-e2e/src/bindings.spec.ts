@@ -1,5 +1,5 @@
 import { execa } from 'execa';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,7 +28,10 @@ type CliResult = {
 };
 type Compare = (pair: Pair, modes: Mode[]) => Promise<CliResult>;
 
-async function installedComparison(run: (compare: Compare) => Promise<void>) {
+async function installedComparison(
+  run: (compare: Compare) => Promise<void>,
+  overrides?: Document,
+) {
   const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-bindings-e2e-'));
   try {
     const archive = join(temporary, 'asyncapi.tgz');
@@ -41,8 +44,27 @@ async function installedComparison(run: (compare: Compare) => Promise<void>) {
         reference: archive,
         nxVersion: process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0',
       },
-      (workspace: unknown) =>
-        run((pair, modes) => comparePair(workspace, pair, modes)),
+      async (workspace: { root: string }) => {
+        if (overrides) {
+          const overrideFile = 'overrides.json';
+          await writeFile(
+            join(workspace.root, overrideFile),
+            JSON.stringify(overrides),
+          );
+          const configFile = join(workspace.root, 'nx.json');
+          const config = JSON.parse(await readFile(configFile, 'utf8'));
+          const plugin = config.plugins.find(
+            (entry: { plugin?: string }) =>
+              entry.plugin === '@hao-nx-toolkit/asyncapi',
+          );
+          plugin.options = {
+            ...plugin.options,
+            breaking: { ...plugin.options?.breaking, overrideFile },
+          };
+          await writeFile(configFile, JSON.stringify(config));
+        }
+        await run((pair, modes) => comparePair(workspace, pair, modes));
+      },
     );
   } finally {
     await rm(temporary, { recursive: true, force: true });
@@ -555,4 +577,270 @@ it('attributes an unsupported binding change only to operations selecting that r
     ]);
     expect(details.artifact?.decision).toBe('fail');
   });
+}, 120_000);
+
+const kafkaKeyPath = '/channels/c/messages/A/bindings/kafka/key';
+
+function kafkaKeyFixture(key: Document, direction: Direction) {
+  return contract(
+    {
+      c: {
+        address: 'orders.created',
+        messages: {
+          A: {
+            payload: { type: 'string' },
+            bindings: { kafka: { bindingVersion: '0.5.0', key } },
+          },
+        },
+      },
+    },
+    [route(direction, 'c')],
+  );
+}
+
+function kafkaKeyOverride(suffix: string) {
+  const path = kafkaKeyPath + suffix;
+  const segments = path.slice(1).split('/');
+  const classifier = {
+    add: 'non-breaking',
+    remove: 'non-breaking',
+    edit: 'non-breaking',
+  };
+  // The native diff requires a classifier at each override prefix.
+  return Object.fromEntries(
+    segments.map((_, index) => [
+      '/' + segments.slice(0, index + 1).join('/'),
+      classifier,
+    ]),
+  );
+}
+
+it('blocks an independently rejected Kafka key value outside a partial override', async () => {
+  const routes = [route('receive', 'c')];
+  function fixture(values: number[]) {
+    return kafkaKeyFixture({ type: 'integer', enum: values }, 'receive');
+  }
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      { before: fixture([1, 2, 3]), after: fixture([4, 5, 3]), rows: routes },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          path: kafkaKeyPath + '/enum/0',
+          operation: 'receive',
+          direction: 'receive',
+        }),
+        expect.objectContaining({
+          classification: 'breaking',
+          classificationSource: 'payload-analyzer',
+          ruleId: 'kafka-key-enum-changed',
+          path: kafkaKeyPath + '/enum/1',
+          counterexample: 2,
+          changedConstraint: { before: [1, 2, 3], after: [4, 5, 3] },
+          operation: 'receive',
+          direction: 'receive',
+          message: expect.stringContaining('orders.created'),
+        }),
+      ]),
+    );
+    expect(details.artifact?.decision).toBe('fail');
+  }, kafkaKeyOverride('/enum/0'));
+}, 120_000);
+
+it('blocks an independently required Kafka key property outside a partial override', async () => {
+  const routes = [route('receive', 'c')];
+  function fixture(required: string[]) {
+    return kafkaKeyFixture(
+      {
+        type: 'object',
+        properties: {
+          a: { type: 'integer' },
+          b: { type: 'integer' },
+          c: { type: 'integer' },
+        },
+        required,
+      },
+      'receive',
+    );
+  }
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      { before: fixture(['c']), after: fixture(['a', 'b', 'c']), rows: routes },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          path: kafkaKeyPath + '/required/0',
+        }),
+        expect.objectContaining({
+          classification: 'breaking',
+          classificationSource: 'payload-analyzer',
+          ruleId: 'kafka-key-required-changed',
+          operation: 'receive',
+          direction: 'receive',
+          message: expect.stringContaining('orders.created'),
+        }),
+      ]),
+    );
+    expect(details.artifact?.decision).toBe('fail');
+  }, kafkaKeyOverride('/required/0'));
+}, 120_000);
+
+it('blocks an independently rejected Kafka key branch outside a partial override', async () => {
+  const routes = [route('receive', 'c')];
+  function fixture(...types: string[]) {
+    return kafkaKeyFixture(
+      { anyOf: types.map((type) => ({ type })) },
+      'receive',
+    );
+  }
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: fixture('boolean', 'integer', 'string'),
+        after: fixture('boolean'),
+        rows: routes,
+      },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          path: kafkaKeyPath + '/anyOf/1',
+        }),
+        expect.objectContaining({
+          classification: 'breaking',
+          classificationSource: 'payload-analyzer',
+          ruleId: 'kafka-key-composition-changed',
+          path: kafkaKeyPath + '/anyOf/2',
+          operation: 'receive',
+          direction: 'receive',
+          message: expect.stringContaining('orders.created'),
+        }),
+      ]),
+    );
+    expect(details.artifact?.decision).toBe('fail');
+  }, kafkaKeyOverride('/anyOf/1'));
+}, 120_000);
+
+it('blocks a newly emitted Kafka key type outside a partial override', async () => {
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: kafkaKeyFixture({ type: ['boolean'] }, 'send'),
+        after: kafkaKeyFixture(
+          { type: ['boolean', 'integer', 'string'] },
+          'send',
+        ),
+        rows: [route('send', 'c')],
+      },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          path: kafkaKeyPath + '/type/1',
+        }),
+        expect.objectContaining({
+          classification: 'breaking',
+          ruleId: 'kafka-key-type-changed',
+          path: kafkaKeyPath + '/type/2',
+          direction: 'send',
+          counterexample: expect.any(String),
+        }),
+      ]),
+    );
+    expect(details.artifact?.decision).toBe('fail');
+  }, kafkaKeyOverride('/type/1'));
+}, 120_000);
+
+it('passes when the Kafka key changes outside a partial override preserve receiver compatibility', async () => {
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: kafkaKeyFixture(
+          { type: 'integer', enum: [1, 2, 3] },
+          'receive',
+        ),
+        after: kafkaKeyFixture(
+          { type: 'integer', enum: [4, 2, 3, 5] },
+          'receive',
+        ),
+        rows: [route('receive', 'c')],
+      },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual([
+      expect.objectContaining({
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        path: kafkaKeyPath + '/enum/0',
+      }),
+      expect.objectContaining({
+        classification: 'non-breaking',
+        classificationSource: 'payload-analyzer',
+        ruleId: 'kafka-key-enum-changed',
+        path: kafkaKeyPath + '/enum/3',
+        semanticResult: 'compatible',
+      }),
+    ]);
+    expect(details.artifact?.decision).toBe('pass');
+  }, kafkaKeyOverride('/enum/0'));
+}, 120_000);
+
+it('requires review when a partial Kafka key branch override leaves compatibility unresolved', async () => {
+  function fixture(values: number[], labels: string[]) {
+    return kafkaKeyFixture(
+      {
+        anyOf: [
+          { type: 'integer', enum: values },
+          { type: 'string', enum: labels },
+        ],
+      },
+      'receive',
+    );
+  }
+
+  await installedComparison(async (compare) => {
+    const { details, rows } = await compare(
+      {
+        before: fixture([1, 2], ['x']),
+        after: fixture([4, 2], ['x', 'y']),
+        rows: [route('receive', 'c')],
+      },
+      ['artifact'],
+    );
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          path: kafkaKeyPath + '/anyOf/0/enum/0',
+        }),
+        expect.objectContaining({
+          classification: 'unclassified',
+          severity: 'review-required',
+          ruleId: 'kafka-key-composition-changed',
+          location: kafkaKeyPath + '/anyOf',
+          operation: 'receive',
+          message: expect.stringContaining('orders.created'),
+        }),
+      ]),
+    );
+    expect(details.artifact?.decision).toBe('fail');
+  }, kafkaKeyOverride('/anyOf/0/enum/0'));
 }, 120_000);
