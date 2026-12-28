@@ -53,6 +53,7 @@ export interface Finding extends Partial<PolicyReport> {
   classificationSource?: EffectiveEdit['classificationSource'];
   nativeEdits?: ReturnType<typeof nativeEvidence>[];
   analyzer?: EffectiveEdit['analyzer'];
+  semanticResult?: EffectiveEdit['semanticResult'];
   operation?: string;
   direction?: EffectiveEdit['direction'];
   messageName?: string;
@@ -123,8 +124,9 @@ function nativeEvidence({
 }
 
 function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
-  const { native, nativeEdits, classification, reason, ...metadata } = edit;
-  const evidence = nativeEvidence(native);
+  const { native, nativeEdits, classification, reason, path, ...metadata } =
+    edit;
+  const evidence = native === undefined ? { path } : nativeEvidence(native);
   return {
     ...evidence,
     ...metadata,
@@ -135,10 +137,10 @@ function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
     action: contentAction(classification, policy),
     severity:
       classification === 'unclassified' ? 'review-required' : classification,
-    location: native.path,
+    location: native?.path ?? path ?? '',
     message:
       reason ??
-      `AsyncAPI ${native.action} at ${native.path || '/'} classified as ${classification}.`,
+      `AsyncAPI ${native?.action ?? 'change'} at ${native?.path || edit.path || '/'} classified as ${classification}.`,
   };
 }
 
@@ -162,34 +164,39 @@ export interface PreviewFinding {
 }
 
 function previewFindings(
-  baseline: ComparisonBundle,
-  revision: ComparisonBundle,
+  observations: ReturnType<typeof observePayloadChanges>['observations'],
   policy: CompatibilityPolicy,
   analyzer: PayloadAnalyzer,
-  native: readonly NativePayloadEdit[],
-  effective: readonly EffectiveEdit[],
+  effective: ReadonlyMap<EffectiveEdit, Finding>,
 ): PreviewFinding[] {
-  return observePayloadChanges(baseline, revision, analyzer, native).map(
+  return observations.map(
     ({ operation, message, direction, verdict, native }) => {
       const applicable = new Set(
         native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
       );
-      const active = effective
+      const active = [...effective.keys()]
         .filter((edit) =>
           edit.operation === undefined
-            ? applicable.has(edit.native)
+            ? edit.native !== undefined && applicable.has(edit.native)
             : edit.operation === operation &&
               edit.messageName === message &&
               edit.direction === direction &&
               edit.schemaPath !== undefined &&
               pathsOverlap(edit.schemaPath, verdict.path),
         )
-        .map(({ classification, classificationSource, native }) => ({
-          classification,
-          classificationSource,
-          action: contentAction(classification, policy),
-          path: native.path,
-        }));
+        .flatMap((edit) => {
+          const finding = effective.get(edit);
+          return finding
+            ? [
+                {
+                  classification: edit.classification,
+                  classificationSource: edit.classificationSource,
+                  action: finding.action,
+                  path: finding.path,
+                },
+              ]
+            : [];
+        });
       const classification =
         verdict.result === 'incompatible'
           ? 'breaking'
@@ -299,24 +306,42 @@ export function resolveComparisonEngine(root: string) {
         { cause },
       );
     }
-    const effective = analyzer
-      ? reconcilePayloadEdits(before, after, native, analyzer, {
-          before: beforeReferences,
-          after: afterReferences,
-        })
-      : native.map(nativeDecision);
-    return {
-      findings: effective.map((edit) => toFinding(edit, policy)),
-      preview: shadow
-        ? previewFindings(
+    const analysis =
+      analyzer || shadow
+        ? observePayloadChanges(
             baseline,
             revision,
-            policy,
             analyzer ?? builtinPayloadAnalyzer,
             native,
-            effective,
           )
-        : [],
+        : undefined;
+    const effective = analyzer
+      ? reconcilePayloadEdits(
+          before,
+          after,
+          native,
+          analyzer,
+          {
+            before: beforeReferences,
+            after: afterReferences,
+          },
+          analysis,
+        )
+      : native.map(nativeDecision);
+    const findings = new Map(
+      effective.map((edit) => [edit, toFinding(edit, policy)]),
+    );
+    return {
+      findings: [...findings.values()],
+      preview:
+        shadow && analysis
+          ? previewFindings(
+              analysis.observations,
+              policy,
+              analyzer ?? builtinPayloadAnalyzer,
+              findings,
+            )
+          : [],
     };
   }
   return {

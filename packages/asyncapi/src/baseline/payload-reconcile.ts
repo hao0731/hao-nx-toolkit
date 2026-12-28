@@ -1,14 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   PayloadAnalyzer,
+  PayloadCompatibility,
   PayloadDirection,
-  PayloadFinding,
 } from './payload-analyzer';
 import type { PayloadReferenceDocuments } from './payload-references';
-import {
-  indexDocumentSchemas,
-  isSchemaIdPath,
-  matchPayloadUses,
-} from './payload-uses';
+import { observePayloadChanges } from './semantic/preview';
+import { pointer, pointerSegment } from './pointer';
+import { indexDocumentSchemas, isSchemaIdPath } from './payload-uses';
 
 export interface NativePayloadEdit {
   path: string;
@@ -23,8 +22,10 @@ export interface NativePayloadEdit {
 export interface EffectiveEdit {
   classification: NativePayloadEdit['type'];
   classificationSource: 'native' | 'override' | 'payload-analyzer';
-  native: NativePayloadEdit;
+  native?: NativePayloadEdit;
+  path?: string;
   nativeEdits?: NativePayloadEdit[];
+  semanticResult?: PayloadCompatibility;
   analyzer?: { name: string; version: string };
   operation?: string;
   messageName?: string;
@@ -44,13 +45,6 @@ export function nativeDecision(native: NativePayloadEdit): EffectiveEdit {
 
 type Document = Record<string, unknown>;
 
-const within = (path: string, parent: string) =>
-  path === parent || path.startsWith(parent + '/');
-
-function covers(finding: PayloadFinding, path: string) {
-  return finding.coveredPaths.some((covered) => within(path, covered));
-}
-
 function representative(
   edits: NativePayloadEdit[],
 ): NativePayloadEdit | undefined {
@@ -59,10 +53,6 @@ function representative(
     edits.find(({ path }) => path.startsWith('/operations/')) ??
     edits[0]
   );
-}
-
-function isUndecided({ type, override }: NativePayloadEdit) {
-  return type === 'unclassified' && override === undefined;
 }
 
 const anonymousSchemaId = /^<anonymous-schema-[1-9]\d*>$/;
@@ -79,117 +69,175 @@ function isSchemaIdRenumbering(edit: NativePayloadEdit) {
   );
 }
 
+function within(path: string, parent: string) {
+  return path === parent || path.startsWith(parent + '/');
+}
+
+function valueAt(value: unknown, path: string) {
+  return path
+    ? path
+        .slice(1)
+        .split('/')
+        .reduce<unknown>((parent, segment) => {
+          const key = pointerSegment(segment);
+          return parent &&
+            typeof parent === 'object' &&
+            Object.hasOwn(parent, key)
+            ? (parent as Document)[key]
+            : undefined;
+        }, value)
+    : value;
+}
+
+function changesCovered(
+  before: unknown,
+  after: unknown,
+  path: string,
+  scopes: readonly string[],
+): boolean {
+  if (scopes.some((scope) => within(path, scope))) return true;
+  if (isDeepStrictEqual(before, after)) return true;
+  if (
+    !scopes.some((scope) => within(scope, path)) ||
+    !before ||
+    typeof before !== 'object' ||
+    !after ||
+    typeof after !== 'object' ||
+    Array.isArray(before) !== Array.isArray(after)
+  ) {
+    return false;
+  }
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].every(
+    (key) =>
+      changesCovered(
+        (before as Document)[key],
+        (after as Document)[key],
+        path + pointer(key),
+        scopes,
+      ),
+  );
+}
+
 export function reconcilePayloadEdits(
   before: Document,
   after: Document,
   edits: NativePayloadEdit[],
   analyzer: PayloadAnalyzer,
   references: PayloadReferenceDocuments,
+  { observations, unresolved } = observePayloadChanges(
+    { document: before, references: references.before },
+    { document: after, references: references.after },
+    analyzer,
+    edits,
+  ),
 ): EffectiveEdit[] {
   const results: EffectiveEdit[] = [];
   const consumed = new Set<NativePayloadEdit>();
-  const authoritative = new Map<NativePayloadEdit, Set<NativePayloadEdit>>();
-  const unresolved = new Set<NativePayloadEdit>();
-  for (const use of matchPayloadUses(before, after, references)) {
-    const occurrences = new Map<string, Map<NativePayloadEdit, boolean>>();
-    for (const edit of edits) {
-      for (const [relative, applicable] of use.occurrences(edit.path)) {
-        const group = occurrences.get(relative) ?? new Map();
-        group.set(edit, applicable);
-        occurrences.set(relative, group);
-      }
-    }
-    const related = new Map<NativePayloadEdit, Map<string, boolean>>();
-    for (const [relative, group] of occurrences) {
-      const applicable = [...group.keys()].filter((edit) => group.get(edit));
-      const overrides = applicable.filter(
-        ({ override }) => override !== undefined,
+  for (const observation of observations) {
+    const {
+      operation,
+      message,
+      direction,
+      verdict,
+      native,
+      payloadPath,
+      paths,
+    } = observation;
+    if (verdict.result === 'compatible' && !native.length) continue;
+    const nativeEdits = native.map(({ edit }) => edit);
+    const overrides = native.filter(
+      ({ applicable, edit }) => applicable && edit.override !== undefined,
+    );
+    const scopes = overrides.flatMap(({ scopedPaths }) => scopedPaths);
+    const override = overrides[0]?.edit;
+    const fullyOverridden =
+      override !== undefined &&
+      paths.every((path) =>
+        changesCovered(
+          valueAt(observation.before, path),
+          valueAt(observation.after, path),
+          path,
+          scopes,
+        ),
       );
-      const native = applicable.filter(({ type }) => type !== 'unclassified');
-      const winners = overrides.length ? overrides : native;
-      const undecided = [...group.keys()].filter(isUndecided);
-      if (winners.length) {
-        for (const winner of winners) {
-          const evidence =
-            authoritative.get(winner) ?? new Set<NativePayloadEdit>();
-          for (const edit of group.keys()) evidence.add(edit);
-          authoritative.set(winner, evidence);
-        }
-        for (const edit of undecided) consumed.add(edit);
-        if (overrides.length) for (const edit of native) consumed.add(edit);
-      } else if (undecided.length) {
-        // The decision is local to this use, but its evidence includes every alias.
-        for (const [edit, applicable] of group) {
-          const paths = related.get(edit) ?? new Map();
-          paths.set(relative, applicable);
-          related.set(edit, paths);
+    const singleOverrideDecision =
+      fullyOverridden &&
+      overrides.every(({ edit }) => edit.override === override?.override);
+    const context = {
+      nativeEdits,
+      analyzer: { name: analyzer.name, version: analyzer.version },
+      operation,
+      messageName: message,
+      direction,
+      ruleId: verdict.ruleId,
+      semanticResult: verdict.result,
+    };
+    for (const edit of nativeEdits) {
+      if (
+        edit.override === undefined ||
+        overrides.some((rule) => rule.edit === edit)
+      ) {
+        consumed.add(edit);
+      }
+    }
+    if (override) {
+      const localOverrides = singleOverrideDecision
+        ? overrides.slice(0, 1)
+        : overrides;
+      for (const { edit, scopedPaths } of localOverrides) {
+        for (const schemaPath of singleOverrideDecision
+          ? [verdict.path]
+          : scopedPaths) {
+          results.push({
+            ...context,
+            ...nativeDecision(edit),
+            schemaPath,
+            reason: `Explicit override classified this edit as ${edit.override}. ${verdict.reason}`,
+          });
         }
       }
     }
-    if (!related.size) continue;
-    if (!use.direction) {
-      for (const edit of related.keys()) {
-        if (isUndecided(edit)) unresolved.add(edit);
-      }
-      continue;
-    }
-    const findings = analyzer.analyze({
-      before: use.before,
-      after: use.after,
-      schemaFormat: use.schemaFormat,
-      direction: use.direction,
+    if (fullyOverridden) continue;
+
+    const applicable = native
+      .filter(
+        ({ scopedPaths, edit }) =>
+          edit.override === undefined &&
+          scopedPaths.some(
+            (path) => !scopes.some((scope) => within(path, scope)),
+          ),
+      )
+      .map(({ edit }) => edit);
+    const breaking = applicable.find(({ type }) => type === 'breaking');
+    const winner = breaking ?? representative(applicable);
+    const conflicting =
+      breaking !== undefined && verdict.result === 'compatible';
+    const classification = conflicting
+      ? 'unclassified'
+      : breaking || (verdict.result === 'incompatible' && !override)
+        ? 'breaking'
+        : verdict.result === 'compatible'
+          ? 'non-breaking'
+          : 'unclassified';
+    results.push({
+      ...context,
+      classification,
+      classificationSource:
+        breaking && !conflicting ? 'native' : 'payload-analyzer',
+      native: winner,
+      ...(winner === undefined ? { path: payloadPath + verdict.path } : {}),
+      schemaPath: verdict.path,
+      reason: conflicting
+        ? `Native classified this change as breaking, but semantic analysis proved it compatible. ${verdict.reason}`
+        : override
+          ? `Part of this constraint changed outside the explicitly overridden paths. ${verdict.reason}`
+          : verdict.reason,
     });
-    const covered = new Map<NativePayloadEdit, Set<string>>();
-    for (const finding of findings) {
-      if (finding.result === 'unknown') continue;
-      const nativeEdits: NativePayloadEdit[] = [];
-      const applicableEdits: NativePayloadEdit[] = [];
-      for (const [edit, relatives] of related) {
-        const paths = [...relatives.keys()].filter((path) =>
-          covers(finding, path),
-        );
-        if (!paths.length) continue;
-        nativeEdits.push(edit);
-        if (paths.some((path) => relatives.get(path)))
-          applicableEdits.push(edit);
-        if (isUndecided(edit)) consumed.add(edit);
-        const previous = covered.get(edit) ?? new Set();
-        for (const path of paths) previous.add(path);
-        covered.set(edit, previous);
-      }
-      if (!nativeEdits.length) continue;
-      const native =
-        representative(applicableEdits) ??
-        representative(nativeEdits.filter(isUndecided));
-      if (!native) continue;
-      results.push({
-        classification:
-          finding.result === 'compatible' ? 'non-breaking' : 'breaking',
-        classificationSource: 'payload-analyzer',
-        native,
-        nativeEdits,
-        analyzer: { name: analyzer.name, version: analyzer.version },
-        operation: use.operation,
-        messageName: use.message,
-        direction: use.direction,
-        schemaPath: finding.path,
-        ruleId: finding.ruleId,
-        reason: finding.reason,
-      });
-    }
-    for (const [edit, relatives] of related) {
-      if (isUndecided(edit) && covered.get(edit)?.size !== relatives.size) {
-        unresolved.add(edit);
-      }
-    }
   }
   const priorSchemas = indexDocumentSchemas(before);
   const currentSchemas = indexDocumentSchemas(after);
   return [
     ...edits.flatMap<EffectiveEdit>((edit) => {
-      const evidence = authoritative.get(edit);
-      if (evidence)
-        return [{ ...nativeDecision(edit), nativeEdits: [...evidence] }];
       if (consumed.has(edit) && !unresolved.has(edit)) return [];
       if (
         isSchemaIdRenumbering(edit) &&

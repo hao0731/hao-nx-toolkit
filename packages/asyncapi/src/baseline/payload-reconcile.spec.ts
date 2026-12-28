@@ -104,15 +104,18 @@ it('keeps a definitive override for a shared edit and preserves unrelated native
     ),
   ).toEqual([
     expect.objectContaining({
-      classification: 'unclassified',
-      classificationSource: 'override',
-      nativeEdits: explicit,
-    }),
-    expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'native',
       native: address,
     }),
+    ...['publish', 'consume'].map((operation) =>
+      expect.objectContaining({
+        operation,
+        classification: 'unclassified',
+        classificationSource: 'override',
+        nativeEdits: explicit,
+      }),
+    ),
   ]);
 });
 
@@ -199,7 +202,10 @@ it('keeps a nested edit under a non-string enum for review alongside a separate 
   ).toEqual([
     expect.objectContaining({
       classification: 'unclassified',
-      classificationSource: 'native',
+      classificationSource: 'payload-analyzer',
+      operation: 'consume',
+      schemaPath: '/items/type',
+      semanticResult: 'unknown',
       native: items,
     }),
     expect.objectContaining({
@@ -437,7 +443,7 @@ it.each([
     );
     expect(
       results.map(({ native, classification, classificationSource }) => ({
-        path: native.path,
+        path: native?.path,
         classification,
         classificationSource,
       })),
@@ -841,7 +847,7 @@ it.each([
   },
 );
 
-it('does not apply a component message decision to a separate message sharing its schema', () => {
+it('reconciles a non-breaking component alias with the break for each message sharing its schema', () => {
   const first: NativePayloadEdit = {
     ...typeEdit('/components/messages/First/payload/type'),
     type: 'non-breaking',
@@ -869,8 +875,9 @@ it('does not apply a component message decision to a separate message sharing it
     ),
   ).toEqual([
     expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'native',
+      messageName: 'first',
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
       native: first,
       nativeEdits: native,
     }),
@@ -941,12 +948,15 @@ it('honors an override on a shared schema across both channels', () => {
       { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
-    expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'override',
-      native: shared,
-      nativeEdits: native,
-    }),
+    ...['consume', 'publish'].map((operation) =>
+      expect.objectContaining({
+        operation,
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        native: shared,
+        nativeEdits: native,
+      }),
+    ),
   ]);
 });
 
@@ -1035,11 +1045,18 @@ it('scopes a nested override to each occurrence of its component schema', () => 
       { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
-    expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'override',
-      native: nested,
-    }),
+    ...[
+      '/properties/first/properties/orderId/type',
+      '/properties/list/items/properties/orderId/type',
+    ].map((schemaPath) =>
+      expect.objectContaining({
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        operation: 'publish',
+        schemaPath,
+        native: nested,
+      }),
+    ),
     expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'payload-analyzer',
@@ -1223,15 +1240,23 @@ it('applies an inline definition override to its sibling references without clas
   ).toEqual([
     expect.objectContaining({
       classification: 'unclassified',
-      classificationSource: 'override',
-      native: definition,
-      nativeEdits: [definition, ...aliases],
-    }),
-    expect.objectContaining({
-      classification: 'unclassified',
       classificationSource: 'native',
       native: header,
     }),
+    ...[
+      '/properties/original/type',
+      '/properties/copy/type',
+      '/properties/list/items/type',
+    ].map((schemaPath) =>
+      expect.objectContaining({
+        classification: 'unclassified',
+        classificationSource: 'override',
+        operation: 'consume',
+        schemaPath,
+        native: definition,
+        nativeEdits: [definition, ...aliases],
+      }),
+    ),
     expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'payload-analyzer',
@@ -1295,15 +1320,15 @@ it('honors an explicit definition pointer outside standard schema locations', ()
     ),
   ).toEqual([
     expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: example,
+    }),
+    expect.objectContaining({
       classification: 'non-breaking',
       classificationSource: 'override',
       native: definition,
       nativeEdits: native,
-    }),
-    expect.objectContaining({
-      classification: 'unclassified',
-      classificationSource: 'native',
-      native: example,
     }),
   ]);
 });

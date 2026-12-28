@@ -245,6 +245,13 @@ export function matchPayloadUses(
         }
         return relativePaths;
       },
+      payloadPath:
+        '/channels' +
+        pointer(current.channelName) +
+        '/messages' +
+        pointer(current.message) +
+        '/payload' +
+        (current.schemaFormat === undefined ? '' : '/schema'),
       operation: current.operation,
       message: current.message,
       direction:
@@ -258,6 +265,24 @@ export function matchPayloadUses(
     });
   }
   return pairs;
+}
+
+const compositionKeywords = new Set(['allOf', 'anyOf', 'oneOf']);
+
+function schemaChild(schema: Document, keyword: string, name?: string) {
+  if (keyword === 'items' || keyword === 'additionalProperties') {
+    return { value: record(schema[keyword]), depth: 1 };
+  }
+  if (name !== undefined && keyword === 'properties') {
+    return { value: record(record(schema.properties)?.[name]), depth: 2 };
+  }
+  if (name !== undefined && compositionKeywords.has(keyword)) {
+    const branches = schema[keyword];
+    if (Array.isArray(branches) && Object.hasOwn(branches, name)) {
+      return { value: record(branches[Number(name)]), depth: 2 };
+    }
+  }
+  return undefined;
 }
 
 function indexPayloadSchemas(root: Document) {
@@ -274,8 +299,19 @@ function indexPayloadSchemas(root: Document) {
     occurrences.push(path);
     bySchema.set(schema, occurrences);
     const next = [...ancestors, schema];
-    const items = record(schema.items);
-    if (items) visit(items, path + '/items', next);
+    for (const key of ['items', 'additionalProperties']) {
+      const child = record(schema[key]);
+      if (child) visit(child, path + pointer(key), next);
+    }
+    for (const key of compositionKeywords) {
+      const branches = schema[key];
+      if (!Array.isArray(branches)) continue;
+      branches.forEach((branch, index) => {
+        const child = record(branch);
+        if (child)
+          visit(child, path + pointer(key) + pointer(String(index)), next);
+      });
+    }
     for (const [name, value] of Object.entries(
       record(schema.properties) ?? {},
     )) {
@@ -344,18 +380,16 @@ function pathsRelativeTo(
       evidence = occurrences.map((relative) => relative + suffix);
     }
 
-    if (segments[index] === 'items') {
-      cursor = record(cursor.items);
-      index++;
-    } else if (
-      segments[index] === 'properties' &&
-      index + 1 < segments.length
-    ) {
-      cursor = record(
-        record(cursor.properties)?.[pointerSegment(segments[index + 1])],
-      );
-      index += 2;
-    } else break;
+    const child = schemaChild(
+      cursor,
+      segments[index],
+      segments[index + 1] === undefined
+        ? undefined
+        : pointerSegment(segments[index + 1]),
+    );
+    if (!child) break;
+    cursor = child.value;
+    index += child.depth;
   }
   return evidence;
 }

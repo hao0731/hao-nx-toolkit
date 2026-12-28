@@ -309,8 +309,8 @@ to install `@asyncapi/diff@0.6.1` and commit the dependency and lockfile changes
 The official diff engine compares validated,
 dereferenced AsyncAPI 3.0.0 documents for Git baselines, saved bundles and
 governed renames. An address edit is breaking under the upstream rules.
-The built-in analyzer checks eligible payload
-edits that the native engine leaves unclassified. For a matched `send`
+The built-in analyzer compares matched payload uses independently of the
+native diff, then reconciles both results for each operation. For a matched `send`
 operation, every current output must satisfy the baseline schema. For a
 matched `receive` operation, every baseline input must satisfy the current
 schema. An operation uses its declared messages or all messages on its
@@ -336,11 +336,13 @@ Each row assumes a single change to an otherwise unconstrained example.
 An open object already accepts `{"note": 42}`. A receiver that now requires
 `note` to be a string when present would reject that previously valid input.
 
-Unsupported formats and constraints, uncertain operation or message
-matches, and edits outside the analyzer's coverage keep their native
-classification. The plugin follows local JSON Pointer `$ref` chains retained
-in each revision's bundle through operations, channels, messages and payload
-schemas, including nested properties and single-schema array items. The
+When the analyzer cannot resolve a material change for a matched use, the
+change requires review unless the native diff already reports a break.
+Uncertain operation or message matches and edits outside the analyzer's
+coverage keep their native classification. The plugin follows local JSON
+Pointer `$ref` chains in each revision's bundle through operations, channels,
+messages and payload schemas. It tracks aliases at nested property, item,
+additional-property and composition positions. The
 operation's reference identifies the selected channel or message key even
 when several keys resolve to the same object. An older flattened bundle can
 still be compared. Ambiguous selections and component edits whose
@@ -352,7 +354,10 @@ project's `metadata.asyncapi.breaking`, or with the executor option. Project
 settings override the workspace and a CLI value overrides both. Use
 `none` for the native-only classification behavior from 0.6.0. To see which
 findings change, run both commands against the same fetched commit and
-compare `classification`, `nativeClassification` and `classificationSource`.
+compare `classification`, `classificationSource`, `nativeEdits` and
+`semanticResult`. Review newly reported breaks and review findings before
+switching your workspace default to `builtin`. You can keep the native-only
+setting for a specific project while migrating the workspace.
 
 ```sh
 pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=none --format=json
@@ -372,14 +377,24 @@ This registration uses the migration switch as a workspace default.
 }
 ```
 
-Explicitly matched overrides take precedence, including overrides set to
-`unclassified`. Definitive native classifications take precedence over
-the analyzer. An override on a referenced path applies to uses that reach
-that path in both revisions. For example, a rule at a selected message alias
-can affect just that use, and a rule at a shared definition can affect
-every use that reaches it. The report retains the original native paths.
-Policy then determines whether each effective classification passes,
-warns or fails.
+For matched uses without an override, the effective classification follows
+this table. The outcomes assume the default enforcement policy.
+
+| Native classification        | Proven incompatible | Proven compatible    | Unresolved material change |
+| ---------------------------- | ------------------- | -------------------- | -------------------------- |
+| Breaking                     | Breaking, fail      | Unclassified, review | Breaking, fail             |
+| Non-breaking or unclassified | Breaking, fail      | Non-breaking, pass   | Unclassified, review       |
+| No matching native edit      | Breaking, fail      | No finding           | Unclassified, review       |
+
+Under default enforcement, a finding marked unclassified fails for review.
+Explicitly matched overrides take precedence within their scope, including
+overrides set to `unclassified`. An override on a referenced path applies to
+uses that reach that path in both revisions. A rule at a selected message
+alias can affect just that use, and a rule at a shared definition can affect
+every use that reaches it. The report retains the original native paths as
+evidence for each effective finding. Git baselines, saved bundles and
+verified renames use the same reconciliation. Policy applies to the resulting
+classification and determines whether it passes, warns or fails.
 
 To treat address edits as non-breaking, save the following JSON as
 `diff-rules.json` beside the contract's entry file and set

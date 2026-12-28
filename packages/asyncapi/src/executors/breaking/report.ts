@@ -244,7 +244,9 @@ export async function emitReport(
             schemaPath === '' ? '/' : schemaPath,
           ]
             .filter((part) => part !== undefined)
-            .join(' ')}; native: ${finding.nativeClassification}]`
+            .join(
+              ' ',
+            )}; native: ${finding.nativeClassification ?? 'no matched edit'}${finding.semanticResult ? '; semantic: ' + finding.semanticResult : ''}]`
         : '';
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,

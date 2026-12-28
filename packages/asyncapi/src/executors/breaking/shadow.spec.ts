@@ -216,7 +216,18 @@ it('uses the same pinned Git baseline for active and preview decisions', async (
 
   const { shadow, ...activeReport } = preview.report;
   expect(activeReport).toEqual(standard.report);
-  expect(standard.result).toEqual({ success: true });
+  expect(standard.result).toEqual({ success: false });
+  expect(activeReport.findings).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      direction: 'receive',
+      schemaPath: '/type',
+      classification: 'breaking',
+      action: 'fail',
+      nativeEdits: [],
+      analyzer: { name: 'builtin' },
+    },
+  ]);
   expect(preview.result).toEqual(standard.result);
   expect(activeReport.baseline).toMatchObject({
     kind: 'git',
@@ -224,13 +235,324 @@ it('uses the same pinned Git baseline for active and preview decisions', async (
   });
   expect(shadow).toMatchObject([
     {
-      active: [],
+      active: [{ classification: 'breaking', action: 'fail' }],
       native: [],
       proposed: { classification: 'breaking', action: 'fail' },
       schemaPath: '/type',
       operation: 'receiveOrder',
     },
   ]);
+});
+
+it('fails a proven semantic break despite a native non-breaking type edit', async () => {
+  write('archived.yaml', document({ type: 'string' }));
+  write(bundleOutput, document({ type: 'integer' }));
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: schemaType,
+          action: 'edit',
+          type: 'non-breaking',
+          before: 'string',
+          after: 'integer',
+        },
+      ],
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result).toEqual({ success: false });
+  expect(report.findings).toMatchObject([
+    {
+      classification: 'breaking',
+      action: 'fail',
+      operation: 'receiveOrder',
+      schemaPath: '/type',
+      analyzer: { name: 'builtin' },
+      nativeEdits: [
+        {
+          path: schemaType,
+          nativeClassification: 'non-breaking',
+          before: 'string',
+          after: 'integer',
+        },
+      ],
+    },
+  ]);
+});
+
+it('requires review when native reports a break and semantic analysis proves compatibility', async () => {
+  write('archived.yaml', document({ type: 'string', enum: ['placed'] }));
+  write(
+    bundleOutput,
+    document({ type: 'string', enum: ['placed', 'cancelled'] }),
+  );
+  const path = '/channels/orders/messages/order/payload/enum/1';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [{ path, action: 'add', type: 'breaking', after: 'cancelled' }],
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result).toEqual({ success: false });
+  expect(report.findings).toMatchObject([
+    {
+      classification: 'unclassified',
+      severity: 'review-required',
+      action: 'fail',
+      operation: 'receiveOrder',
+      schemaPath: '/enum',
+      message: expect.stringMatching(/Native.*breaking.*semantic.*compatible/i),
+      nativeEdits: [{ path, nativeClassification: 'breaking' }],
+      analyzer: { name: 'builtin' },
+    },
+  ]);
+});
+
+it('requires review of an unresolved constraint even with a native non-breaking decision', async () => {
+  write('archived.yaml', document({ type: 'string', pattern: '^order-' }));
+  write(bundleOutput, document({ type: 'string', pattern: '^invoice-' }));
+  const path = '/channels/orders/messages/order/payload/pattern';
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [{ path, action: 'edit', type: 'non-breaking' }],
+    }),
+  });
+
+  const { result, report } = await run({ baselineFile: 'archived.yaml' });
+
+  expect(result).toEqual({ success: false });
+  expect(report.findings).toMatchObject([
+    {
+      classification: 'unclassified',
+      action: 'fail',
+      operation: 'receiveOrder',
+      direction: 'receive',
+      schemaPath: '/pattern',
+      semanticResult: 'unknown',
+      message: expect.stringContaining('pattern'),
+      nativeEdits: [{ path, nativeClassification: 'non-breaking' }],
+    },
+  ]);
+});
+
+// Supplemental decision-table coverage for outcomes already handled by reconciliation.
+it.each([
+  ['breaking', { type: 'integer' }, 'breaking', false],
+  ['breaking', { type: 'string', pattern: '^new' }, 'breaking', false],
+  [
+    'unclassified',
+    { type: 'string', enum: ['old', 'new'] },
+    'non-breaking',
+    true,
+  ],
+  [
+    'non-breaking',
+    { type: 'string', enum: ['old', 'new'] },
+    'non-breaking',
+    true,
+  ],
+] as const)(
+  'reconciles native %s and revision %j as %s',
+  async (type, revision, classification, success) => {
+    const field =
+      'pattern' in revision ? 'pattern' : 'enum' in revision ? 'enum' : 'type';
+    const path =
+      field === 'type'
+        ? schemaType
+        : '/channels/orders/messages/order/payload/' + field;
+    write(
+      'archived.yaml',
+      document(
+        field === 'enum'
+          ? { type: 'string', enum: ['old'] }
+          : { type: 'string' },
+      ),
+    );
+    write(bundleOutput, document(revision));
+    diff.mockReturnValue({
+      getOutput: () => ({ changes: [{ path, action: 'edit', type }] }),
+    });
+
+    const result = await run({ baselineFile: 'archived.yaml' });
+
+    expect(result.result).toEqual({ success });
+    expect(result.report.findings).toMatchObject([
+      {
+        classification,
+        operation: 'receiveOrder',
+        schemaPath: '/' + field,
+        nativeEdits: [{ path, nativeClassification: type }],
+      },
+    ]);
+  },
+);
+
+it('retains native unclassified with payloadAnalyzer=none for the same change that normally breaks', async () => {
+  write('archived.yaml', document({ type: 'string' }));
+  write(bundleOutput, document({ type: 'integer' }));
+  diff.mockReturnValue({
+    getOutput: () => ({
+      changes: [
+        {
+          path: schemaType,
+          action: 'edit',
+          type: 'unclassified',
+          before: 'string',
+          after: 'integer',
+        },
+      ],
+    }),
+  });
+  const options = { baselineFile: 'archived.yaml' };
+  const nativeOnly = await run({ ...options, payloadAnalyzer: 'none' });
+  const reconciled = await run(options);
+
+  expect(nativeOnly.result).toEqual({ success: false });
+  expect(nativeOnly.report.findings).toMatchObject([
+    {
+      path: schemaType,
+      classification: 'unclassified',
+      classificationSource: 'native',
+      action: 'fail',
+    },
+  ]);
+  expect(nativeOnly.report.findings[0]).not.toHaveProperty('semanticResult');
+  expect(reconciled.result).toEqual({ success: false });
+  expect(reconciled.report.findings).toMatchObject([
+    {
+      operation: 'receiveOrder',
+      schemaPath: '/type',
+      classification: 'breaking',
+      semanticResult: 'incompatible',
+      nativeEdits: [{ path: schemaType, nativeClassification: 'unclassified' }],
+    },
+  ]);
+});
+
+it('preserves the same scoped override and both breaks across Git, saved bundles and verified renames', async () => {
+  function shared(type: string, address: string) {
+    const value = document({ $ref: '#/components/schemas/Order' });
+    return {
+      ...value,
+      channels: {
+        orders: {
+          address,
+          messages: {
+            ...value.channels.orders.messages,
+            outgoing: value.channels.orders.messages.order,
+          },
+        },
+      },
+      operations: {
+        receiveOrder: {
+          ...value.operations.receiveOrder,
+          messages: [{ $ref: '#/channels/orders/messages/order' }],
+        },
+        sendOrder: {
+          ...value.operations.receiveOrder,
+          action: 'send',
+          messages: [{ $ref: '#/channels/orders/messages/outgoing' }],
+        },
+      },
+      components: { schemas: { Order: { type } } },
+    };
+  }
+  const baseline = shared('string', 'orders');
+  const revision = shared('integer', 'orders-v2');
+  const against = commitBaseline('orders', baseline);
+  write('archived.yaml', baseline);
+  write('contracts/orders/asyncapi.json', revision);
+  write(bundleOutput, revision);
+  const overrideFile = 'rules.json';
+  const operationAlias = '/operations/receiveOrder/messages/0/payload/type';
+  const outgoing = '/channels/orders/messages/outgoing/payload/type';
+  const component = '/components/schemas/Order/type';
+  const address = '/channels/orders/address';
+  write(overrideFile, {
+    [operationAlias]: {
+      add: 'unclassified',
+      remove: 'unclassified',
+      edit: 'unclassified',
+    },
+  });
+  const override = { overrideFile } as const;
+  const payloadPaths = [schemaType, operationAlias, outgoing, component];
+  diff.mockImplementation((_, __, options) => ({
+    getOutput: () => ({
+      changes: [
+        ...payloadPaths.map((path) => ({
+          path,
+          action: 'edit',
+          type: options.override?.[path]?.edit ?? 'unclassified',
+          before: 'string',
+          after: 'integer',
+        })),
+        {
+          path: address,
+          action: 'edit',
+          type: 'breaking',
+          before: 'orders',
+          after: 'orders-v2',
+        },
+      ],
+    }),
+  }));
+
+  const git = await run({ ...override, against });
+  const saved = await run({ ...override, baselineFile: 'archived.yaml' });
+  const renameBaseline = commitBaseline('orders-v1', baseline);
+  write('contracts/orders/asyncapi.json', revision);
+  context.projectName = 'asyncapi-governance';
+  context.targetName = 'check-deletions';
+  const renamed = await run(
+    {
+      ...override,
+      against: renameBaseline,
+      renames: { 'orders-v1': 'orders' },
+    },
+    checkDeletions,
+  );
+  const expected = [
+    {
+      path: address,
+      classification: 'breaking',
+      classificationSource: 'native',
+      action: 'fail',
+    },
+    {
+      operation: 'receiveOrder',
+      schemaPath: '/type',
+      classification: 'unclassified',
+      classificationSource: 'override',
+      action: 'fail',
+      nativeEdits: expect.arrayContaining([
+        {
+          path: operationAlias,
+          nativeAction: 'edit',
+          nativeClassification: 'unclassified',
+          overrideClassification: 'unclassified',
+          before: 'string',
+          after: 'integer',
+        },
+      ]),
+    },
+    {
+      operation: 'sendOrder',
+      schemaPath: '/type',
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      action: 'fail',
+    },
+  ];
+  for (const comparison of [git, saved, renamed]) {
+    expect(comparison.result).toEqual({ success: false });
+    expect(comparison.report.findings).toMatchObject(expected);
+  }
 });
 
 it('reports both directions once for a verified rename with aliased native edits', async () => {
