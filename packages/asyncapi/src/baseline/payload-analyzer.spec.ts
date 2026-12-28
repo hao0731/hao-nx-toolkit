@@ -171,6 +171,41 @@ it('leaves a type edit unknown when an unsupported constraint can determine comp
   ]);
 });
 
+it.each([
+  {
+    kind: 'object',
+    before: { enum: [{ id: 1 }], properties: { id: { type: 'integer' } } },
+    after: { enum: [{ id: 1 }], properties: { id: { type: 'number' } } },
+    path: '/properties/id/type',
+  },
+  {
+    kind: 'array',
+    before: { enum: [[1]], items: { type: 'number' } },
+    after: { enum: [[1]], items: { type: 'integer' } },
+    path: '/items/type',
+  },
+])(
+  'leaves nested edits under a non-string $kind enum for review and covers documentation',
+  ({ kind, before, after, path }) => {
+    for (const direction of ['send', 'receive'] as const) {
+      expect(
+        builtinPayloadAnalyzer.analyze({
+          before: { ...before, type: kind, description: 'Old wording' },
+          after: { ...after, type: kind, description: 'New wording' },
+          direction,
+        }),
+      ).toEqual([
+        expect.objectContaining({ path, result: 'unknown', coveredPaths: [] }),
+        expect.objectContaining({
+          path: '/description',
+          result: 'compatible',
+          coveredPaths: ['/description'],
+        }),
+      ]);
+    }
+  },
+);
+
 it('treats changed object and array constraints as vacuous for string payloads', () => {
   const before = { type: 'string', required: ['old'] };
   const after = {

@@ -378,6 +378,7 @@ function applicableTo(
 function hasUnsupportedConstraint(schema: Schema) {
   return (
     (schema.type !== undefined && !jsonTypes.has(schema.type)) ||
+    (schema.enum !== undefined && !stringEnum(schema.enum)) ||
     Object.keys(schema).some(
       (key) => !constraints.has(key) && !annotations.has(key),
     )

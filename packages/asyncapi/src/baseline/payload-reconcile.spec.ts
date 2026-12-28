@@ -148,6 +148,56 @@ it('covers native paths of nested referenced schemas without suppressing their u
   ]);
 });
 
+it('keeps a nested edit under a non-string enum for review alongside a separate break', () => {
+  function document(itemType: string, independentType: string) {
+    const messages = {
+      constrained: {
+        payload: { type: 'array', enum: [[1]], items: { type: itemType } },
+      },
+      independent: { payload: { type: independentType } },
+    };
+    const channel = { address: 'events', messages };
+    return {
+      channels: { events: channel },
+      operations: { consume: { action: 'receive', channel } },
+    };
+  }
+  const items: NativePayloadEdit = {
+    path: '/channels/events/messages/constrained/payload/items/type',
+    type: 'unclassified',
+    action: 'edit',
+    before: 'number',
+    after: 'integer',
+  };
+  const independent: NativePayloadEdit = {
+    path: '/channels/events/messages/independent/payload/type',
+    type: 'unclassified',
+    action: 'edit',
+    before: 'string',
+    after: 'integer',
+  };
+  expect(
+    reconcilePayloadEdits(
+      document('number', 'string'),
+      document('integer', 'integer'),
+      [items, independent],
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: items,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      nativeEdits: [independent],
+      direction: 'receive',
+    }),
+  ]);
+});
+
 it('classifies a whole properties-map addition only when its child changes are supported', () => {
   function document(payload: Record<string, unknown>) {
     const channel = { messages: { message: { payload } } };
