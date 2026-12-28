@@ -309,8 +309,8 @@ export async function emitReport(
         const active =
           row.active
             .map(
-              ({ classification, action, classificationSource }) =>
-                `${classification}/${action}${classificationSource === 'override' ? ' (override)' : ''}`,
+              ({ classification, action, classificationSource, path }) =>
+                `${classification}/${action}${classificationSource === 'override' ? ' (override)' : ''}${path === undefined ? '' : ' at ' + (path || '/')}`,
             )
             .join(', ') || 'no active finding';
         const native =

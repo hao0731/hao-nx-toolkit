@@ -615,6 +615,12 @@ it('reports both directions once for a verified rename with aliased native edits
         direction: 'receive',
         schemaPath: '/enum',
         proposed: { classification: 'non-breaking', action: 'pass' },
+        active: [
+          expect.objectContaining({
+            classification: 'non-breaking',
+            action: 'pass',
+          }),
+        ],
       }),
       expect.objectContaining({
         project: 'orders',
@@ -622,6 +628,12 @@ it('reports both directions once for a verified rename with aliased native edits
         direction: 'send',
         schemaPath: '/enum',
         proposed: { classification: 'breaking', action: 'fail' },
+        active: [
+          expect.objectContaining({
+            classification: 'breaking',
+            action: 'fail',
+          }),
+        ],
       }),
     ]),
   );
@@ -1144,4 +1156,83 @@ it('passes a sender selection narrowing when native evidence agrees', async () =
       action: 'pass',
     },
   ]);
+});
+
+it('assigns one active decision to each selection observation sharing a parent override', async () => {
+  function tagged(tag: string) {
+    return {
+      type: 'object',
+      required: ['event'],
+      properties: { event: { type: 'string', const: tag } },
+    };
+  }
+
+  const baseline = document(tagged('A'));
+  baseline.operations.receiveOrder.action = 'send';
+  const components = {
+    messages: {
+      alias: { payload: tagged('A') },
+      distinct: { payload: tagged('C') },
+    },
+  };
+  const revision = {
+    ...baseline,
+    components,
+    channels: {
+      orders: {
+        ...baseline.channels.orders,
+        messages: {
+          ...baseline.channels.orders.messages,
+          alias: { $ref: '#/components/messages/alias' },
+          distinct: { $ref: '#/components/messages/distinct' },
+        },
+      },
+    },
+  };
+  const parent = '/components/messages';
+  const rule = {
+    add: 'non-breaking',
+    remove: 'non-breaking',
+    edit: 'non-breaking',
+  };
+  write('overrides.json', { [parent]: rule });
+  write('archived.yaml', baseline);
+  write(bundleOutput, revision);
+  diff.mockImplementation((_, __, { override }) => ({
+    getOutput: () => ({
+      changes: [
+        {
+          path: parent,
+          type: override?.[parent]?.add ?? 'unclassified',
+          action: 'add',
+          after: components.messages,
+        },
+      ],
+    }),
+  }));
+
+  const { result, report } = await run({
+    baselineFile: 'archived.yaml',
+    overrideFile: 'overrides.json',
+    shadow: true,
+  });
+
+  expect(result.success).toBe(true);
+  expect(report.shadow).toMatchObject(
+    ['breaking', 'unclassified'].map((classification) => ({
+      operation: 'receiveOrder',
+      direction: 'send',
+      ruleId: 'operation-message-selection',
+      proposed: { classification, action: 'fail' },
+      native: [{ path: parent, applicable: true }],
+      active: [
+        {
+          classification: 'non-breaking',
+          classificationSource: 'override',
+          action: 'pass',
+          path: parent,
+        },
+      ],
+    })),
+  );
 });

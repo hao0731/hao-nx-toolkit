@@ -21,7 +21,10 @@ import {
   type NativeOverride,
 } from './governance/override';
 import { nativeDocument } from './semantic/native-document';
-import { observePayloadChanges, pathsOverlap } from './semantic/preview';
+import {
+  observePayloadChanges,
+  type ChangeObservation,
+} from './semantic/preview';
 
 export type { NativeClassification } from './governance/override';
 export type Classification = NativeClassification | 'review-required' | 'error';
@@ -139,13 +142,76 @@ export interface PreviewFinding {
   native: (ReturnType<typeof nativeEvidence> & { applicable: boolean })[];
 }
 
+function matchesObservation(
+  edit: EffectiveEdit,
+  observation: ChangeObservation,
+): boolean {
+  const { operation, message, direction, reportPath, verdict, native } =
+    observation;
+  const nativeEdits = new Set(native.map(({ edit }) => edit));
+  const scoped = edit.nativeEdits;
+  // Reply reconciliation may omit anonymous parser IDs from the evidence.
+  if (
+    scoped === undefined ||
+    (!observation.reply && scoped.length !== native.length) ||
+    !scoped.every((edit) => nativeEdits.has(edit))
+  ) {
+    return false;
+  }
+  if (
+    edit.operation !== operation ||
+    edit.messageName !== message ||
+    edit.direction !== direction ||
+    edit.reportPath !== reportPath ||
+    edit.ruleId !== verdict.ruleId
+  ) {
+    return false;
+  }
+
+  if (edit.classificationSource === 'override') {
+    return native.some(
+      (entry) =>
+        entry.applicable &&
+        entry.edit === edit.native &&
+        (edit.schemaPath === verdict.path ||
+          entry.scopedPaths.some((path) => path === edit.schemaPath)),
+    );
+  }
+  return (
+    edit.schemaPath === verdict.path &&
+    (edit.semanticResult === verdict.result ||
+      native.some(
+        (entry) => entry.applicable && entry.edit.override !== undefined,
+      ))
+  );
+}
+
 function previewFindings(
-  observations: ReturnType<typeof observePayloadChanges>['observations'],
+  observations: ChangeObservation[],
   policy: CompatibilityPolicy,
   effective: ReadonlyMap<EffectiveEdit, Finding>,
 ): PreviewFinding[] {
-  return observations.map(
-    ({
+  type Result = [EffectiveEdit, Finding];
+  const unscoped: Result[] = [];
+  const scoped = new Map<NativePayloadEdit[], Result[]>();
+  for (const result of effective) {
+    const [edit] = result;
+    if (edit.operation === undefined || edit.nativeEdits === undefined) {
+      unscoped.push(result);
+      continue;
+    }
+    const group = scoped.get(edit.nativeEdits) ?? [];
+    group.push(result);
+    scoped.set(edit.nativeEdits, group);
+  }
+  // Reconciliation shares one evidence array across all decisions from an
+  // observation and emits the groups in observation order. Consume each
+  // group once so distinct observations can share even identical evidence.
+  const groups = scoped.values();
+  let nextGroup = groups.next().value;
+
+  return observations.map((observation) => {
+    const {
       operation,
       message,
       direction,
@@ -154,62 +220,50 @@ function previewFindings(
       analyzer,
       schemaFormats,
       reportPath,
-    }) => {
-      const applicable = new Set(
-        native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
-      );
-      const active = [...effective.keys()]
-        .filter((edit) =>
-          edit.operation === undefined
-            ? edit.native !== undefined && applicable.has(edit.native)
-            : edit.operation === operation &&
-              edit.messageName === message &&
-              edit.direction === direction &&
-              edit.reportPath === reportPath &&
-              edit.schemaPath !== undefined &&
-              pathsOverlap(edit.schemaPath, verdict.path),
-        )
-        .flatMap((edit) => {
-          const finding = effective.get(edit);
-          return finding
-            ? [
-                {
-                  classification: edit.classification,
-                  classificationSource: edit.classificationSource,
-                  action: finding.action,
-                  path: finding.path,
-                },
-              ]
-            : [];
-        });
-      const classification =
-        verdict.result === 'incompatible'
-          ? 'breaking'
-          : verdict.result === 'compatible'
-            ? 'non-breaking'
-            : 'unclassified';
-      return {
-        operation,
-        messageName: message,
-        direction,
-        ...(reportPath && { location: reportPath }),
-        schemaPath: verdict.path,
-        ruleId: verdict.ruleId,
-        reason: verdict.reason,
-        analyzer,
-        schemaFormats,
-        active,
-        proposed: {
-          classification,
-          action: contentAction(classification, policy),
-        },
-        native: native.map(({ edit, applicable }) => ({
-          ...nativeEvidence(edit),
-          applicable,
-        })),
-      };
-    },
-  );
+    } = observation;
+    const applicable = new Set(
+      native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
+    );
+    const decisions = unscoped.filter(
+      ([{ native }]) => native !== undefined && applicable.has(native),
+    );
+    if (nextGroup?.some(([edit]) => matchesObservation(edit, observation))) {
+      decisions.push(...nextGroup);
+      nextGroup = groups.next().value;
+    }
+    const active = decisions.map(([edit, finding]) => ({
+      classification: edit.classification,
+      classificationSource: edit.classificationSource,
+      action: finding.action,
+      path: finding.path,
+    }));
+    const classification =
+      verdict.result === 'incompatible'
+        ? 'breaking'
+        : verdict.result === 'compatible'
+          ? 'non-breaking'
+          : 'unclassified';
+    return {
+      operation,
+      messageName: message,
+      direction,
+      ...(reportPath && { location: reportPath }),
+      schemaPath: verdict.path,
+      ruleId: verdict.ruleId,
+      reason: verdict.reason,
+      analyzer,
+      schemaFormats,
+      active,
+      proposed: {
+        classification,
+        action: contentAction(classification, policy),
+      },
+      native: native.map(({ edit, applicable }) => ({
+        ...nativeEvidence(edit),
+        applicable,
+      })),
+    };
+  });
 }
 
 const differentClassification = (value: NativeClassification) =>
