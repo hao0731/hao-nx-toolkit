@@ -14,6 +14,7 @@ import {
 } from './payload-reconcile';
 
 import { observeMessageChanges } from './messages';
+import { observeBindingChanges } from './bindings';
 import {
   readNativeOverride,
   type NativeClassification,
@@ -61,6 +62,9 @@ export interface Finding extends Partial<PolicyReport> {
   direction?: EffectiveEdit['direction'];
   messageName?: string;
   schemaPath?: string;
+  counterexample?: unknown;
+  counterexampleReason?: string;
+  changedConstraint?: { before?: unknown; after?: unknown };
   isArrayIndex?: boolean;
   before?: unknown;
   after?: unknown;
@@ -310,7 +314,15 @@ export function resolveComparisonEngine(root: string) {
         analyzer ?? builtinPayloadAnalyzer,
       );
       analysis.observations.unshift(...addresses);
-      analysis.observations.push(...messages);
+      analysis.observations.push(
+        ...messages,
+        ...observeBindingChanges(
+          baseline,
+          revision,
+          native,
+          analyzer ?? builtinPayloadAnalyzer,
+        ),
+      );
     }
     const effective = analyzer
       ? reconcilePayloadEdits(
