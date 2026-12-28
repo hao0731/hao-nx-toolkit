@@ -180,6 +180,151 @@ it.each([
   },
 );
 
+it.each([
+  ['send', 'compatible'],
+  ['receive', 'incompatible'],
+] as const)(
+  'recognizes a forbidden required key beside an unsupported optional property (%s)',
+  (direction, result) => {
+    const payload = {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        label: { type: 'string', minLength: 1 },
+      },
+      additionalProperties: false,
+    };
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: { ...payload, required: ['id'] },
+        after: { ...payload, required: ['absent'] },
+        direction,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/required',
+        result,
+        coveredPaths: ['/required'],
+      }),
+    ]);
+  },
+);
+
+it.each([
+  { lock: { type: 'string', enum: [1] }, result: 'unknown' },
+  { lock: { type: 'object', not: {} }, result: 'unknown' },
+  { lock: { type: 'integer' }, result: 'incompatible' },
+] as const)(
+  'checks whether a required lock can exist before deciding a required edit ($lock)',
+  ({ lock, result }) => {
+    const payload = {
+      type: 'object',
+      properties: { lock, id: { type: 'integer' } },
+    };
+    const looser = { ...payload, required: ['lock'] };
+    const stricter = { ...payload, required: ['lock', 'id'] };
+    for (const [direction, before, after] of [
+      ['send', stricter, looser],
+      ['receive', looser, stricter],
+    ] as const) {
+      expect(
+        builtinPayloadAnalyzer.analyze({ before, after, direction }),
+      ).toEqual([
+        expect.objectContaining({
+          path: '/required',
+          result,
+          coveredPaths: result === 'unknown' ? [] : ['/required'],
+        }),
+      ]);
+    }
+  },
+);
+
+it.each([
+  { required: ['lock'], result: 'unknown' },
+  { required: [], result: 'incompatible' },
+] as const)(
+  'checks a sibling type change with required properties $required',
+  ({ required, result }) => {
+    const payload = (type: string) => ({
+      type: 'object',
+      properties: {
+        lock: { type: 'object', not: {} },
+        id: { type },
+      },
+      required,
+    });
+    const path = '/properties/id/type';
+    for (const direction of ['send', 'receive'] as const) {
+      expect(
+        builtinPayloadAnalyzer.analyze({
+          before: payload('string'),
+          after: payload('integer'),
+          direction,
+        }),
+      ).toEqual([
+        expect.objectContaining({
+          path,
+          result,
+          coveredPaths: result === 'unknown' ? [] : [path],
+        }),
+      ]);
+    }
+  },
+);
+
+it('propagates a forbidden key through required children with irrelevant item constraints', () => {
+  const detail = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { id: { type: 'string' } },
+    items: { not: {} },
+  };
+  const payload = (required: string[], detailRequired: string[]) => ({
+    type: 'object',
+    properties: { detail: { ...detail, required: detailRequired } },
+    required,
+  });
+  const feasible = payload(['detail', 'token'], ['id']);
+  const impossible = payload(['detail'], ['absent']);
+  for (const [direction, before, after] of [
+    ['send', feasible, impossible],
+    ['receive', impossible, feasible],
+  ] as const) {
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual(
+      ['/required', '/properties/detail/required'].map((path) =>
+        expect.objectContaining({
+          path,
+          result: 'compatible',
+          coveredPaths: [path],
+        }),
+      ),
+    );
+  }
+});
+
+it('keeps a required edit in review when a required child recurses', () => {
+  const properties: Record<string, unknown> = {};
+  const lock = { type: 'object', properties, required: ['next'] };
+  properties.next = lock;
+  const payload = { type: 'object', properties: { lock } };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: { ...payload, required: ['lock', 'id'] },
+      after: { ...payload, required: ['lock'] },
+      direction: 'send',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/required',
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
 it('keeps a required edit under an unsupported object constraint in review', () => {
   const before = {
     type: 'object',

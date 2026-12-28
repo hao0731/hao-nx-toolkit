@@ -166,25 +166,55 @@ function supportedSchema(
   );
 }
 
-// These helpers operate on supported schemas. An array can always be empty,
-// and object-only constraints leave all non-object values unaffected.
-function schemaIsEmpty(schema: Schema): boolean {
+type Feasibility = 'feasible' | 'empty' | 'unknown';
+
+// An array can always be empty within the supported subset, and object-only
+// constraints leave non-object values available when no type is specified.
+function schemaFeasibility(
+  schema: Schema,
+  ancestors: readonly Schema[] = [],
+): Feasibility {
+  if (hasUnsupportedConstraint(schema)) return 'unknown';
   const enumValues = allowedEnumValues(schema);
-  return enumValues !== undefined
-    ? enumValues.length === 0
-    : schema.type === 'object' && objectIsEmpty(schema);
+  if (enumValues !== undefined)
+    return enumValues.length === 0 ? 'empty' : 'feasible';
+  return schema.type === 'object'
+    ? objectFeasibility(schema, ancestors)
+    : 'feasible';
 }
 
-function objectIsEmpty(schema: Schema): boolean {
-  if (!stringEnum(schema.required)) return false;
-  const properties = schemaRecord(schema.properties) ?? {};
-  return schema.required.some((name) => {
-    if (!Object.hasOwn(properties, name)) {
-      return schema.additionalProperties === false;
+function objectFeasibility(
+  schema: Schema,
+  ancestors: readonly Schema[] = [],
+): Feasibility {
+  if (ancestors.includes(schema) || hasUnsupportedConstraint(schema))
+    return 'unknown';
+  if (schema.required === undefined) return 'feasible';
+  if (!stringEnum(schema.required)) return 'unknown';
+  if (schema.required.length === 0) return 'feasible';
+
+  const properties = schemaRecord(schema.properties);
+  if (schema.properties !== undefined && properties === undefined)
+    return 'unknown';
+
+  const next = [...ancestors, schema];
+  let feasibility: Feasibility = 'feasible';
+  for (const name of schema.required) {
+    if (!properties || !Object.hasOwn(properties, name)) {
+      if (schema.additionalProperties === false) return 'empty';
+      if (
+        schema.additionalProperties !== undefined &&
+        schema.additionalProperties !== true
+      )
+        feasibility = 'unknown';
+      continue;
     }
     const child = schemaRecord(properties[name]);
-    return child !== undefined && schemaIsEmpty(child);
-  });
+    const childFeasibility = child ? schemaFeasibility(child, next) : 'unknown';
+    if (childFeasibility === 'empty') return 'empty';
+    if (childFeasibility === 'unknown') feasibility = 'unknown';
+  }
+  return feasibility;
 }
 
 function unconstrained(schema: Schema | undefined): boolean {
@@ -330,7 +360,7 @@ function compareObject(
         supported &&
         (sourceHas
           ? target.additionalProperties !== false ||
-            schemaIsEmpty(changedProperty)
+            schemaFeasibility(changedProperty) === 'empty'
           : source.additionalProperties === false ||
             unconstrained(changedProperty));
       propertyFindings.push(
@@ -385,26 +415,35 @@ function applicableTo(
   findings: PayloadFinding[],
   source: Schema,
   kind: 'array' | 'object',
-  impossible = false,
+  feasibility: Feasibility = 'feasible',
 ) {
-  if (
-    !impossible &&
+  const applicable =
     (source.type === undefined || source.type === kind) &&
-    !stringEnum(source.enum)
-  )
-    return findings;
-  return coverVacuousFindings(
+    !stringEnum(source.enum);
+  return accountForFeasibility(
     findings,
+    applicable ? feasibility : 'empty',
     `The source does not permit ${kind} values.`,
   );
 }
 
-function coverVacuousFindings(findings: PayloadFinding[], reason: string) {
-  return findings.map((result): PayloadFinding =>
-    result.result === 'incompatible'
-      ? { ...result, result: 'compatible', reason }
-      : result,
-  );
+function accountForFeasibility(
+  findings: PayloadFinding[],
+  feasibility: Feasibility,
+  emptyReason: string,
+): PayloadFinding[] {
+  if (feasibility === 'feasible') return findings;
+  return findings.map((result) => {
+    if (result.result !== 'incompatible') return result;
+    return feasibility === 'empty'
+      ? { ...result, result: 'compatible', reason: emptyReason }
+      : finding(
+          'unknown',
+          result.path,
+          'payload-constraint-unsupported',
+          'The source required property constraints may prevent a counterexample.',
+        );
+  });
 }
 
 function hasUnsupportedConstraint(schema: Schema) {
@@ -473,19 +512,16 @@ function walkSchemas(
   }
   const source = direction === 'send' ? newSchema : oldSchema;
   findings.push(...applicableTo(itemFindings, source, 'array'));
-  const impossibleObject =
-    (source.type === undefined || source.type === 'object') &&
-    stringEnum(source.required) &&
-    source.required.length > 0 &&
-    supportedSchema(oldSchema) &&
-    supportedSchema(newSchema) &&
-    objectIsEmpty(source);
+  const sourceObjects =
+    source.type === undefined || source.type === 'object'
+      ? objectFeasibility(source)
+      : 'empty';
   findings.push(
     ...applicableTo(
       compareObject(oldSchema, newSchema, direction, path, nextAncestors),
       source,
       'object',
-      impossibleObject,
+      sourceObjects,
     ),
   );
   if (
@@ -507,8 +543,12 @@ function walkSchemas(
     }
   }
   findings.push(...compareKeywords(oldSchema, newSchema, path));
-  return impossibleObject && source.type === 'object'
-    ? coverVacuousFindings(findings, 'The source does not permit any values.')
+  return source.type === 'object'
+    ? accountForFeasibility(
+        findings,
+        sourceObjects,
+        'The source does not permit any values.',
+      )
     : findings;
 }
 
