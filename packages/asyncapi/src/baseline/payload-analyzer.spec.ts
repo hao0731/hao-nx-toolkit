@@ -211,7 +211,7 @@ it.each([
 );
 
 it.each([
-  { lock: { type: 'string', enum: [1] }, result: 'unknown' },
+  { lock: { type: 'string', enum: [1] }, result: 'compatible' },
   { lock: { type: 'object', not: {} }, result: 'unknown' },
   { lock: { type: 'integer' }, result: 'incompatible' },
 ] as const)(
@@ -325,7 +325,7 @@ it('keeps a required edit in review when a required child recurses', () => {
   ]);
 });
 
-it('keeps a required edit under an unsupported object constraint in review', () => {
+it('recognizes an empty source with a required undeclared property and minProperties', () => {
   const before = {
     type: 'object',
     properties: { id: { type: 'string' } },
@@ -342,8 +342,8 @@ it('keeps a required edit under an unsupported object constraint in review', () 
   ).toEqual([
     expect.objectContaining({
       path: '/required',
-      result: 'unknown',
-      coveredPaths: [],
+      result: 'compatible',
+      coveredPaths: ['/required'],
     }),
   ]);
 });
@@ -492,7 +492,7 @@ it.each([
     path: '/items/type',
   },
 ])(
-  'leaves nested edits under an unsupported nullable $kind type for review',
+  'compares nested value changes independently of nullable $kind types',
   ({ kind, constraints, path }) => {
     const nullable = [kind, 'null'];
     for (const [oldType, newType] of [
@@ -502,19 +502,27 @@ it.each([
     ]) {
       const before = { type: oldType, ...constraints('string') };
       const after = { type: newType, ...constraints('integer') };
-      const paths = oldType === newType ? [path] : ['/type', path];
       for (const direction of ['send', 'receive'] as const) {
+        const sourceType = direction === 'send' ? newType : oldType;
         expect(
           builtinPayloadAnalyzer.analyze({ before, after, direction }),
-        ).toEqual(
-          paths.map((path) =>
-            expect.objectContaining({
-              path,
-              result: 'unknown',
-              coveredPaths: [],
-            }),
-          ),
-        );
+        ).toEqual([
+          ...(oldType === newType
+            ? []
+            : [
+                expect.objectContaining({
+                  path: '/type',
+                  result:
+                    sourceType === nullable ? 'incompatible' : 'compatible',
+                  coveredPaths: ['/type'],
+                }),
+              ]),
+          expect.objectContaining({
+            path,
+            result: 'incompatible',
+            coveredPaths: [path],
+          }),
+        ]);
       }
     }
   },
@@ -584,15 +592,15 @@ it.each([
     coveredPaths: ['/properties/note'],
   },
   {
-    name: 'items with an unsupported type',
+    name: 'items with a supported type union',
     before: { type: 'array' },
     after: {
       type: 'array',
       items: { type: ['object', 'null'], properties: {} },
     },
     path: '/items',
-    result: 'unknown',
-    coveredPaths: [],
+    result: 'incompatible',
+    coveredPaths: ['/items'],
   },
   {
     name: 'an optional property with unsupported child constraints',
@@ -613,3 +621,430 @@ it.each([
     ).toEqual([expect.objectContaining({ path, result, coveredPaths })]);
   },
 );
+
+it('keeps an integer range equivalent when its bound gains no multiple', () => {
+  const before = { type: 'integer', minimum: 0, maximum: 10, multipleOf: 2 };
+  const after = { ...before, maximum: 11 };
+  for (const direction of ['send', 'receive'] as const) {
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/maximum',
+        result: 'compatible',
+        coveredPaths: ['/maximum'],
+      }),
+    ]);
+  }
+});
+
+const directionalCases = [
+  [
+    { type: 'integer', minimum: 0 },
+    { type: 'integer', minimum: 10 },
+    '/minimum',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'number', maximum: 100 },
+    { type: 'number', maximum: 200 },
+    '/maximum',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { type: 'number', minimum: 0 },
+    { type: 'number', exclusiveMinimum: 0 },
+    '/exclusiveMinimum',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'integer', exclusiveMaximum: 11 },
+    { type: 'integer', maximum: 10 },
+    '/maximum',
+    'compatible',
+    'compatible',
+  ],
+  [
+    { type: 'number', multipleOf: 0.1 },
+    { type: 'number', multipleOf: 0.2 },
+    '/multipleOf',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'number', minimum: -0.3, maximum: -0.3, multipleOf: 0.1 },
+    { type: 'number', minimum: -0.3, maximum: -0.3, multipleOf: 0.2 },
+    '/multipleOf',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'string', minLength: 1 },
+    { type: 'string', minLength: 5 },
+    '/minLength',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'string', maxLength: 50 },
+    { type: 'string', maxLength: 100 },
+    '/maxLength',
+    'incompatible',
+    'compatible',
+  ],
+] as const;
+
+it.each(directionalCases)(
+  'compares scalar constraints from %j to %j',
+  (before, after, path, send, receive) => {
+    for (const [direction, result] of [
+      ['send', send],
+      ['receive', receive],
+    ] as const) {
+      expect(
+        builtinPayloadAnalyzer.analyze({ before, after, direction }),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path, result, coveredPaths: [path] }),
+        ]),
+      );
+    }
+  },
+);
+
+it.each([
+  [
+    { type: 'integer', enum: [1] },
+    { type: 'integer', enum: [1, 2] },
+    '/enum',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { enum: [true, false] },
+    { enum: [true] },
+    '/enum',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { enum: [null, 1] },
+    { enum: [1, null] },
+    '/enum',
+    'compatible',
+    'compatible',
+  ],
+  [{ const: 1 }, { const: '1' }, '/const', 'incompatible', 'incompatible'],
+  [
+    { const: 'created' },
+    { enum: ['created'] },
+    '/const',
+    'compatible',
+    'compatible',
+  ],
+  [
+    { type: 'string' },
+    { type: ['string', 'null'] },
+    '/type',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { type: ['integer', 'null'] },
+    { type: ['number', 'null'] },
+    '/type',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { type: 'integer', enum: [1, 2] },
+    { type: 'number', enum: [1, 2] },
+    '/type',
+    'compatible',
+    'compatible',
+  ],
+  [
+    { const: '🚀', maxLength: 2 },
+    { const: '🚀', maxLength: 1 },
+    '/maxLength',
+    'compatible',
+    'compatible',
+  ],
+  [
+    { type: 'number', enum: [0.2, 0.3], multipleOf: 0.1 },
+    { type: 'number', enum: [0.2, 0.3], multipleOf: 0.2 },
+    '/multipleOf',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'integer', minimum: 0, maximum: 1 },
+    { enum: [0, 1] },
+    '/enum',
+    'compatible',
+    'compatible',
+  ],
+] as const)(
+  'evaluates scalar value sets from %j to %j',
+  (before, after, path, send, receive) => {
+    for (const [direction, result] of [
+      ['send', send],
+      ['receive', receive],
+    ] as const) {
+      const findings = builtinPayloadAnalyzer.analyze({
+        before,
+        after,
+        direction,
+      });
+      expect(findings).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path, result })]),
+      );
+      expect(findings.map((finding) => finding.result)).not.toContain(
+        'unknown',
+      );
+      if (result === 'compatible')
+        expect(findings.map((finding) => finding.result)).not.toContain(
+          'incompatible',
+        );
+    }
+  },
+);
+
+it.each([
+  [
+    { type: 'array', items: { type: 'integer' }, minItems: 0 },
+    { type: 'array', items: { type: 'integer' }, minItems: 1 },
+    '/minItems',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'array', items: { type: 'integer' }, maxItems: 5 },
+    { type: 'array', items: { type: 'integer' }, maxItems: 10 },
+    '/maxItems',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { type: 'array', uniqueItems: false },
+    { type: 'array', uniqueItems: true },
+    '/uniqueItems',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'object', minProperties: 1 },
+    { type: 'object', minProperties: 2 },
+    '/minProperties',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'object', maxProperties: 5 },
+    { type: 'object', maxProperties: 10 },
+    '/maxProperties',
+    'incompatible',
+    'compatible',
+  ],
+  [
+    { type: 'object', additionalProperties: { type: 'number' } },
+    { type: 'object', additionalProperties: { type: 'integer' } },
+    '/additionalProperties',
+    'compatible',
+    'incompatible',
+  ],
+  [
+    { type: 'object', additionalProperties: { type: 'string' } },
+    { type: 'object', additionalProperties: { type: 'boolean' } },
+    '/additionalProperties',
+    'incompatible',
+    'incompatible',
+  ],
+  [
+    { type: 'array', items: { type: 'integer' }, maxItems: 1 },
+    {
+      type: 'array',
+      items: { type: 'integer' },
+      maxItems: 1,
+      uniqueItems: true,
+    },
+    '/uniqueItems',
+    'compatible',
+    'compatible',
+  ],
+  [
+    {
+      type: 'array',
+      items: { type: 'boolean' },
+      uniqueItems: true,
+      maxItems: 2,
+    },
+    {
+      type: 'array',
+      items: { type: 'boolean' },
+      uniqueItems: true,
+      maxItems: 3,
+    },
+    '/maxItems',
+    'compatible',
+    'compatible',
+  ],
+  [
+    {
+      type: 'object',
+      properties: { note: { type: 'integer' } },
+      additionalProperties: false,
+      maxProperties: 2,
+    },
+    {
+      type: 'object',
+      properties: { note: { type: 'integer' } },
+      additionalProperties: false,
+      maxProperties: 1,
+    },
+    '/maxProperties',
+    'compatible',
+    'compatible',
+  ],
+  [
+    { type: 'object', additionalProperties: { type: 'integer' } },
+    {
+      type: 'object',
+      additionalProperties: { type: 'integer' },
+      properties: { note: { type: 'string' } },
+    },
+    '/properties',
+    'incompatible',
+    'incompatible',
+  ],
+] as const)(
+  'compares complete collection constraints from %j to %j',
+  (before, after, path, send, receive) => {
+    for (const [direction, result] of [
+      ['send', send],
+      ['receive', receive],
+    ] as const) {
+      expect(
+        builtinPayloadAnalyzer.analyze({ before, after, direction }),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path, result, coveredPaths: [path] }),
+        ]),
+      );
+    }
+  },
+);
+
+it('locates a receiver string limit under the nested array item', () => {
+  const payload = (maxLength: number) => ({
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { id: { type: 'string', maxLength } },
+    },
+  });
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload(20),
+      after: payload(10),
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/items/properties/id/maxLength',
+      result: 'incompatible',
+      coveredPaths: ['/items/properties/id/maxLength'],
+    }),
+  ]);
+});
+
+it('leaves a changed length in review when a regex can make the bound redundant', () => {
+  const before = { type: 'string', pattern: '^x$', maxLength: 8 };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before,
+      after: { ...before, maxLength: 1 },
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/maxLength',
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
+it('recognizes an implied required key in a closed object', () => {
+  const before = {
+    type: 'object',
+    minProperties: 1,
+    additionalProperties: false,
+    properties: { note: { type: 'string' } },
+  };
+  const after = { ...before, required: ['note'] };
+  for (const direction of ['send', 'receive'] as const) {
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([
+      expect.objectContaining({ path: '/required', result: 'compatible' }),
+    ]);
+  }
+});
+
+it('accepts an item type change when both schemas admit only the empty array', () => {
+  const before = { type: 'array', maxItems: 0, items: { type: 'integer' } };
+  const after = { ...before, items: { type: 'string' } };
+  for (const direction of ['send', 'receive'] as const) {
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([
+      expect.objectContaining({ path: '/items/type', result: 'compatible' }),
+    ]);
+  }
+});
+
+it('leaves unsupported object enum values in review', () => {
+  const before = { type: 'object', enum: [{ id: 1 }] };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before,
+      after: { ...before, enum: [{ id: 2 }] },
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/enum',
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
+it('returns review when an unknown child is needed to meet an object count', () => {
+  const before = {
+    type: 'object',
+    minProperties: 2,
+    additionalProperties: false,
+    properties: {
+      id: { type: 'integer' },
+      note: { type: 'string', pattern: '^a$' },
+    },
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before,
+      after: { ...before, maxProperties: 1 },
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/maxProperties',
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
