@@ -227,6 +227,54 @@ it('classifies a whole properties-map addition only when its child changes are s
   }
 });
 
+it.each([
+  [false, 'send', 'non-breaking'],
+  [false, 'receive', 'non-breaking'],
+  [true, 'send', 'breaking'],
+  [true, 'receive', 'non-breaking'],
+] as const)(
+  'classifies adding an optional object with additionalProperties=%s to a closed payload (%s)',
+  (additionalProperties, direction, classification) => {
+    function document(payload: Record<string, unknown>) {
+      const channel = { messages: { message: { payload } } };
+      return {
+        channels: { events: channel },
+        operations: { events: { action: direction, channel } },
+      };
+    }
+    const payload = { type: 'object', additionalProperties: false };
+    const properties = {
+      note: {
+        type: 'object',
+        properties: { id: { type: 'string' } },
+        required: ['other'],
+        additionalProperties,
+      },
+    };
+    const edit: NativePayloadEdit = {
+      path: '/channels/events/messages/message/payload/properties',
+      type: 'unclassified',
+      action: 'add',
+      after: properties,
+    };
+    expect(
+      reconcilePayloadEdits(
+        document(payload),
+        document({ ...payload, properties }),
+        [edit],
+        builtinPayloadAnalyzer,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        direction,
+        classification,
+        classificationSource: 'payload-analyzer',
+        nativeEdits: [edit],
+      }),
+    ]);
+  },
+);
+
 it('accepts a replacement implementing the same schema and direction contract', () => {
   const replacement = {
     name: 'fixture',

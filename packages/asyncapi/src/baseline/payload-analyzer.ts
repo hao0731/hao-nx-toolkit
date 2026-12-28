@@ -47,6 +47,13 @@ function stringEnum(value: unknown): value is string[] {
   );
 }
 
+function allowedEnumValues(schema: Schema): string[] | undefined {
+  if (!stringEnum(schema.enum)) return undefined;
+  return schema.type === undefined || schema.type === 'string'
+    ? schema.enum
+    : [];
+}
+
 function compareValues(
   before: Schema,
   after: Schema,
@@ -60,11 +67,7 @@ function compareValues(
       (type === undefined || jsonTypes.has(type)) &&
       (values === undefined || stringEnum(values)),
   );
-  const sourceValues = stringEnum(source.enum)
-    ? source.enum.filter(
-        () => source.type === undefined || source.type === 'string',
-      )
-    : undefined;
+  const sourceValues = allowedEnumValues(source);
   const typeFits =
     target.type === undefined ||
     target.type === source.type ||
@@ -161,6 +164,27 @@ function supportedSchema(
           supportedSchema(property, next),
         )))
   );
+}
+
+// These helpers operate on supported schemas. An array can always be empty,
+// and object-only constraints leave all non-object values unaffected.
+function schemaIsEmpty(schema: Schema): boolean {
+  const enumValues = allowedEnumValues(schema);
+  return enumValues !== undefined
+    ? enumValues.length === 0
+    : schema.type === 'object' && objectIsEmpty(schema);
+}
+
+function objectIsEmpty(schema: Schema): boolean {
+  if (!stringEnum(schema.required)) return false;
+  const properties = schemaRecord(schema.properties) ?? {};
+  return schema.required.some((name) => {
+    if (!Object.hasOwn(properties, name)) {
+      return schema.additionalProperties === false;
+    }
+    const child = schemaRecord(properties[name]);
+    return child !== undefined && schemaIsEmpty(child);
+  });
 }
 
 function unconstrained(schema: Schema | undefined): boolean {
@@ -293,19 +317,22 @@ function compareObject(
           typeof additionalProperties !== 'boolean',
       );
       // An undeclared property accepts any value in an open object and is
-      // forbidden in a closed object.
-      const targetProperty = schemaRecord(properties(target)[name]);
-      const changedProperty = sourceHas
-        ? properties(source)[name]
-        : targetProperty;
+      // forbidden in a closed object. A declared property whose schema
+      // permits no values is also forbidden.
+      const changedProperty = schemaRecord(
+        sourceHas ? properties(source)[name] : properties(target)[name],
+      );
       const supported =
-        !hasSchemaAdditional && supportedSchema(changedProperty);
+        !hasSchemaAdditional &&
+        changedProperty !== undefined &&
+        supportedSchema(changedProperty);
       const compatible =
         supported &&
         (sourceHas
-          ? target.additionalProperties !== false
+          ? target.additionalProperties !== false ||
+            schemaIsEmpty(changedProperty)
           : source.additionalProperties === false ||
-            unconstrained(targetProperty));
+            unconstrained(changedProperty));
       propertyFindings.push(
         finding(
           !supported ? 'unknown' : compatible ? 'compatible' : 'incompatible',
@@ -358,19 +385,24 @@ function applicableTo(
   findings: PayloadFinding[],
   source: Schema,
   kind: 'array' | 'object',
+  impossible = false,
 ) {
   if (
+    !impossible &&
     (source.type === undefined || source.type === kind) &&
     !stringEnum(source.enum)
   )
     return findings;
+  return coverVacuousFindings(
+    findings,
+    `The source does not permit ${kind} values.`,
+  );
+}
+
+function coverVacuousFindings(findings: PayloadFinding[], reason: string) {
   return findings.map((result): PayloadFinding =>
     result.result === 'incompatible'
-      ? {
-          ...result,
-          result: 'compatible',
-          reason: `The source does not permit ${kind} values.`,
-        }
+      ? { ...result, result: 'compatible', reason }
       : result,
   );
 }
@@ -441,11 +473,19 @@ function walkSchemas(
   }
   const source = direction === 'send' ? newSchema : oldSchema;
   findings.push(...applicableTo(itemFindings, source, 'array'));
+  const impossibleObject =
+    (source.type === undefined || source.type === 'object') &&
+    stringEnum(source.required) &&
+    source.required.length > 0 &&
+    supportedSchema(oldSchema) &&
+    supportedSchema(newSchema) &&
+    objectIsEmpty(source);
   findings.push(
     ...applicableTo(
       compareObject(oldSchema, newSchema, direction, path, nextAncestors),
       source,
       'object',
+      impossibleObject,
     ),
   );
   if (
@@ -467,7 +507,9 @@ function walkSchemas(
     }
   }
   findings.push(...compareKeywords(oldSchema, newSchema, path));
-  return findings;
+  return impossibleObject && source.type === 'object'
+    ? coverVacuousFindings(findings, 'The source does not permit any values.')
+    : findings;
 }
 
 const schemaFormats = new Set([

@@ -91,6 +91,118 @@ it('compares complete open and closed object constraints in each direction', () 
   }
 });
 
+it.each([
+  [false, 'send', 'compatible'],
+  [false, 'receive', 'incompatible'],
+  [true, 'send', 'incompatible'],
+  [true, 'receive', 'incompatible'],
+] as const)(
+  'compares an optional object with additionalProperties=%s after replacing a required field (%s)',
+  (additionalProperties, direction, result) => {
+    const note = {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+      additionalProperties,
+    };
+    const payload = (note: object) => ({
+      type: 'object',
+      properties: { note },
+    });
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: payload(note),
+        after: payload({ ...note, required: ['other'] }),
+        direction,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/properties/note/required',
+        result,
+        coveredPaths: ['/properties/note/required'],
+      }),
+    ]);
+  },
+);
+
+it.each([
+  ['object', 'compatible'],
+  [undefined, 'incompatible'],
+] as const)(
+  'compares a schema with impossible objects against string when its type is %s',
+  (type, result) => {
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: {
+          type: 'string',
+          additionalProperties: false,
+          required: ['id'],
+        },
+        after: { type, additionalProperties: false, required: ['id'] },
+        direction: 'send',
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/type',
+        result,
+        coveredPaths: ['/type'],
+      }),
+    ]);
+  },
+);
+
+it.each([
+  [false, 'compatible'],
+  [true, 'incompatible'],
+] as const)(
+  'checks the parent required set when its required child has additionalProperties=%s',
+  (additionalProperties, result) => {
+    const detail = {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      additionalProperties,
+    };
+    const payload = (required: string[], detailRequired: string[]) => ({
+      type: 'object',
+      properties: { detail: { ...detail, required: detailRequired } },
+      required,
+    });
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: payload(['detail', 'token'], ['id']),
+        after: payload(['detail'], ['other']),
+        direction: 'send',
+      }),
+    ).toEqual([
+      expect.objectContaining({ path: '/required', result }),
+      expect.objectContaining({ path: '/properties/detail/required', result }),
+    ]);
+  },
+);
+
+it('keeps a required edit under an unsupported object constraint in review', () => {
+  const before = {
+    type: 'object',
+    properties: { id: { type: 'string' } },
+    required: ['id'],
+    additionalProperties: false,
+    minProperties: 1,
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before,
+      after: { ...before, required: ['other'] },
+      direction: 'send',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/required',
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
 it('treats string enums as unordered sets and combines them with the type', () => {
   const schema = (values: string[]) => ({ type: 'string', enum: values });
   for (const [before, after, send, receive] of [
