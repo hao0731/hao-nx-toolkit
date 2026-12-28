@@ -187,3 +187,137 @@ it('treats changed object and array constraints as vacuous for string payloads',
     ]);
   }
 });
+
+it.each([
+  {
+    kind: 'object',
+    constraints: (type: string) => ({ properties: { id: { type } } }),
+    path: '/properties/id/type',
+  },
+  {
+    kind: 'array',
+    constraints: (type: string) => ({ items: { type } }),
+    path: '/items/type',
+  },
+])(
+  'leaves nested edits under an unsupported nullable $kind type for review',
+  ({ kind, constraints, path }) => {
+    const nullable = [kind, 'null'];
+    for (const [oldType, newType] of [
+      [nullable, nullable],
+      [nullable, kind],
+      [kind, nullable],
+    ]) {
+      const before = { type: oldType, ...constraints('string') };
+      const after = { type: newType, ...constraints('integer') };
+      const paths = oldType === newType ? [path] : ['/type', path];
+      for (const direction of ['send', 'receive'] as const) {
+        expect(
+          builtinPayloadAnalyzer.analyze({ before, after, direction }),
+        ).toEqual(
+          paths.map((path) =>
+            expect.objectContaining({
+              path,
+              result: 'unknown',
+              coveredPaths: [],
+            }),
+          ),
+        );
+      }
+    }
+  },
+);
+
+it.each([
+  {
+    name: 'array items with an empty property map',
+    before: { type: 'array' },
+    after: { type: 'array', items: { properties: {} } },
+    path: '/items',
+  },
+  {
+    name: 'an optional property allowing additional properties',
+    before: { type: 'object', properties: {} },
+    after: {
+      type: 'object',
+      properties: { note: { additionalProperties: true } },
+    },
+    path: '/properties/note',
+  },
+  {
+    name: 'array items with recursively unconstrained children',
+    before: { type: 'array' },
+    after: {
+      type: 'array',
+      items: {
+        required: [],
+        properties: { note: { items: { description: 'Any value' } } },
+      },
+    },
+    path: '/items',
+  },
+])('accepts receive inputs after adding $name', ({ before, after, path }) => {
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({
+      path,
+      result: 'compatible',
+      coveredPaths: [path],
+    }),
+  ]);
+});
+
+it.each([
+  {
+    name: 'items with a recursive property restriction',
+    before: { type: 'array' },
+    after: {
+      type: 'array',
+      items: { properties: { note: { required: ['text'] } } },
+    },
+    path: '/items',
+    result: 'incompatible',
+    coveredPaths: ['/items'],
+  },
+  {
+    name: 'an optional property that rejects additional properties',
+    before: { type: 'object', properties: {} },
+    after: {
+      type: 'object',
+      properties: { note: { additionalProperties: false } },
+    },
+    path: '/properties/note',
+    result: 'incompatible',
+    coveredPaths: ['/properties/note'],
+  },
+  {
+    name: 'items with an unsupported type',
+    before: { type: 'array' },
+    after: {
+      type: 'array',
+      items: { type: ['object', 'null'], properties: {} },
+    },
+    path: '/items',
+    result: 'unknown',
+    coveredPaths: [],
+  },
+  {
+    name: 'an optional property with unsupported child constraints',
+    before: { type: 'object', properties: {} },
+    after: {
+      type: 'object',
+      properties: { note: { items: { oneOf: [{}] } } },
+    },
+    path: '/properties/note',
+    result: 'unknown',
+    coveredPaths: [],
+  },
+])(
+  'preserves receive restrictions or review after adding $name',
+  ({ before, after, path, result, coveredPaths }) => {
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+    ).toEqual([expect.objectContaining({ path, result, coveredPaths })]);
+  },
+);

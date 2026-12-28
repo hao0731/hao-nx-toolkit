@@ -163,8 +163,31 @@ function supportedSchema(
   );
 }
 
-function unconstrained(schema: Schema | undefined) {
-  return schema && Object.keys(schema).every((key) => annotations.has(key));
+function unconstrained(schema: Schema | undefined): boolean {
+  return (
+    schema !== undefined &&
+    Object.entries(schema).every(([key, value]) => {
+      switch (key) {
+        case 'required':
+          return Array.isArray(value) && value.length === 0;
+        case 'additionalProperties':
+          return value === true;
+        case 'properties': {
+          const properties = schemaRecord(value);
+          return (
+            properties !== undefined &&
+            Object.values(properties).every((property) =>
+              unconstrained(schemaRecord(property)),
+            )
+          );
+        }
+        case 'items':
+          return unconstrained(schemaRecord(value));
+        default:
+          return annotations.has(key);
+      }
+    })
+  );
 }
 
 function compareKeywords(before: Schema, after: Schema, path: string) {
@@ -272,20 +295,20 @@ function compareObject(
       // An undeclared property accepts any value in an open object and is
       // forbidden in a closed object.
       const targetProperty = schemaRecord(properties(target)[name]);
-      const compatible = sourceHas
-        ? target.additionalProperties !== false
-        : source.additionalProperties === false ||
-          unconstrained(targetProperty);
       const changedProperty = sourceHas
         ? properties(source)[name]
         : targetProperty;
+      const supported =
+        !hasSchemaAdditional && supportedSchema(changedProperty);
+      const compatible =
+        supported &&
+        (sourceHas
+          ? target.additionalProperties !== false
+          : source.additionalProperties === false ||
+            unconstrained(targetProperty));
       propertyFindings.push(
         finding(
-          hasSchemaAdditional || !supportedSchema(changedProperty)
-            ? 'unknown'
-            : compatible
-              ? 'compatible'
-              : 'incompatible',
+          !supported ? 'unknown' : compatible ? 'compatible' : 'incompatible',
           at,
           'payload-property-changed',
           compatible
@@ -352,9 +375,12 @@ function applicableTo(
   );
 }
 
-function hasUnsupportedKeyword(schema: Schema) {
-  return Object.keys(schema).some(
-    (key) => !constraints.has(key) && !annotations.has(key),
+function hasUnsupportedConstraint(schema: Schema) {
+  return (
+    (schema.type !== undefined && !jsonTypes.has(schema.type)) ||
+    Object.keys(schema).some(
+      (key) => !constraints.has(key) && !annotations.has(key),
+    )
   );
 }
 
@@ -421,7 +447,10 @@ function walkSchemas(
       'object',
     ),
   );
-  if (hasUnsupportedKeyword(oldSchema) || hasUnsupportedKeyword(newSchema)) {
+  if (
+    hasUnsupportedConstraint(oldSchema) ||
+    hasUnsupportedConstraint(newSchema)
+  ) {
     for (const [index, result] of findings.entries()) {
       if (
         result.result === 'unknown' ||
