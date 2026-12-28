@@ -1,0 +1,511 @@
+import { execa } from 'execa';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const packageRoot = new URL('../../../packages/asyncapi/', import.meta.url);
+const workspaceHelper = new URL(
+  '../../../tools/asyncapi-benchmark/workspace.mjs',
+  import.meta.url,
+);
+
+type Direction = 'send' | 'receive';
+type Document = Record<string, unknown>;
+type Comparison = {
+  rows: { findings: Document[] }[];
+  details: { artifact: { decision: string } };
+};
+
+const ref = (path: string) => ({ $ref: '#' + path });
+const allow = {
+  add: 'non-breaking',
+  remove: 'non-breaking',
+  edit: 'non-breaking',
+} as const;
+
+function tagged(kind: string) {
+  return {
+    type: 'object',
+    required: ['kind'],
+    properties: { kind: { type: 'string', const: kind } },
+  };
+}
+
+async function compare(
+  before: Document,
+  after: Document,
+  direction: Direction,
+  overridePaths: string[],
+): Promise<Comparison> {
+  const temporary = await mkdtemp(join(tmpdir(), 'asyncapi-sides-'));
+  try {
+    const archive = join(temporary, 'asyncapi.tgz');
+    await execa('pnpm', ['pack', '--out', archive], { cwd: packageRoot });
+    const { withInstalledWorkspace, comparePair } = await import(
+      workspaceHelper.href
+    );
+    const document = (contract: Document) => ({
+      asyncapi: '3.0.0',
+      info: { title: 'Events', version: '1.0.0' },
+      ...contract,
+    });
+    return await withInstalledWorkspace(
+      {
+        reference: archive,
+        nxVersion: process.env.TOOLKIT_E2E_NX_VERSION ?? '24.0.0',
+      },
+      async (workspace: {
+        root: string;
+        nx(args: string[]): Promise<unknown>;
+      }) => {
+        await writeFile(
+          join(workspace.root, 'overrides.json'),
+          JSON.stringify(
+            Object.fromEntries(overridePaths.map((path) => [path, allow])),
+          ),
+        );
+        return comparePair(
+          {
+            ...workspace,
+            nx: (args: string[]) =>
+              workspace.nx(
+                args.concat(
+                  args.includes('compatibility-events:breaking')
+                    ? ['--overrideFile=overrides.json']
+                    : [],
+                ),
+              ),
+          },
+          {
+            before: document(before),
+            after: document(after),
+            rows: [
+              {
+                id: 'exchange',
+                operation: 'exchange',
+                direction,
+                channel: 'events',
+              },
+            ],
+          },
+          ['artifact'],
+        );
+      },
+    );
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+function selectedMessage(
+  kind: string,
+  action: 'send' | 'receive',
+  alias = kind,
+  explicit = true,
+) {
+  return {
+    components: { messages: { [kind]: { payload: tagged(kind) } } },
+    channels: {
+      events: {
+        address: 'events',
+        messages: { [alias]: ref('/components/messages/' + kind) },
+      },
+    },
+    operations: {
+      exchange: {
+        action,
+        channel: ref('/channels/events'),
+        ...(explicit && {
+          messages: [ref('/channels/events/messages/' + alias)],
+        }),
+      },
+    },
+  };
+}
+
+it('rejects an incompatible sender selection replacement when only the removed message is overridden', async () => {
+  const { rows, details } = await compare(
+    selectedMessage('A', 'send'),
+    selectedMessage('B', 'send'),
+    'send',
+    ['/components/messages', '/components/messages/A'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'send',
+        ruleId: 'operation-message-selection',
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        nativeAction: 'remove',
+        path: '/components/messages/A',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'send',
+        ruleId: 'operation-message-selection',
+        classification: 'breaking',
+        action: 'fail',
+        semanticResult: 'incompatible',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/messages/B',
+            nativeAction: 'add',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+function referencedSchema(
+  kind: string,
+  action: Direction,
+  shape: 'direct' | 'nested' | 'oneOf' | 'anyOf',
+  field: 'payload' | 'headers' = 'payload',
+  reply = false,
+) {
+  const schema = ref('/components/schemas/' + kind);
+  const data =
+    shape === 'direct'
+      ? schema
+      : shape === 'nested'
+        ? {
+            type: 'object',
+            required: ['details'],
+            properties: { details: schema },
+          }
+        : {
+            ...(field === 'headers' && { type: 'object' }),
+            [shape]: [ref('/components/schemas/Stable'), schema],
+          };
+  return {
+    components: { schemas: { Stable: tagged('Stable'), [kind]: tagged(kind) } },
+    channels: {
+      events: {
+        address: 'events',
+        messages: { event: { payload: { type: 'string' }, [field]: data } },
+      },
+      ...(reply && {
+        requests: {
+          address: 'requests',
+          messages: { request: { payload: { type: 'string' } } },
+        },
+      }),
+    },
+    operations: {
+      exchange: reply
+        ? {
+            action: action === 'send' ? 'receive' : 'send',
+            channel: ref('/channels/requests'),
+            reply: { channel: ref('/channels/events') },
+          }
+        : { action, channel: ref('/channels/events') },
+    },
+  };
+}
+
+it('rejects a oneOf replacement when only the removed branch is overridden', async () => {
+  const { rows, details } = await compare(
+    referencedSchema('A', 'send', 'oneOf'),
+    referencedSchema('B', 'send', 'oneOf'),
+    'send',
+    ['/components/schemas', '/components/schemas/A'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'payload-composition-changed',
+        classificationSource: 'override',
+        nativeAction: 'remove',
+        path: '/components/schemas/A',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'send',
+        schemaPath: '/oneOf',
+        ruleId: 'payload-composition-changed',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/schemas/B',
+            nativeAction: 'add',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('rejects a nested reply header replacement when only the new schema is overridden', async () => {
+  const { rows, details } = await compare(
+    referencedSchema('A', 'receive', 'nested', 'headers', true),
+    referencedSchema('B', 'receive', 'nested', 'headers', true),
+    'receive',
+    ['/components/schemas', '/components/schemas/B'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'receive',
+        ruleId: 'message-headers-const-changed',
+        classificationSource: 'override',
+        nativeAction: 'add',
+        path: '/components/schemas/B',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'receive',
+        location:
+          '/operations/exchange/reply/channel/messages/event/headers/properties/details/properties/kind/const',
+        ruleId: 'message-headers-const-changed',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        counterexample: { details: { kind: 'A' } },
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/schemas/A',
+            nativeAction: 'remove',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('rejects loss of an implicitly selected receiver variant when its stable alias is retargeted', async () => {
+  const { rows, details } = await compare(
+    selectedMessage('A', 'receive', 'Event', false),
+    selectedMessage('B', 'receive', 'Event', false),
+    'receive',
+    ['/components/messages', '/components/messages/B'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'operation-message-selection',
+        classificationSource: 'override',
+        nativeAction: 'add',
+        path: '/components/messages/B',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'receive',
+        ruleId: 'operation-message-selection',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/messages/A',
+            nativeAction: 'remove',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('rejects an uncovered anyOf replacement in sender headers', async () => {
+  const { rows, details } = await compare(
+    referencedSchema('A', 'send', 'anyOf', 'headers'),
+    referencedSchema('B', 'send', 'anyOf', 'headers'),
+    'send',
+    ['/components/schemas', '/components/schemas/A'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'message-headers-composition-changed',
+        classificationSource: 'override',
+        nativeAction: 'remove',
+        path: '/components/schemas/A',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'send',
+        schemaPath: '/anyOf',
+        ruleId: 'message-headers-composition-changed',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+      }),
+    ]),
+  );
+}, 120_000);
+
+it.each([
+  {
+    direction: 'send',
+    shape: 'oneOf',
+    overridden: 'B',
+    nativeAction: 'add',
+    ruleId: 'payload-composition-changed',
+  },
+  {
+    direction: 'receive',
+    shape: 'direct',
+    overridden: 'A',
+    nativeAction: 'remove',
+    ruleId: 'payload-const-changed',
+  },
+] as const)(
+  'honors the matched $nativeAction of schema $overridden for a $direction replacement',
+  async ({ direction, shape, overridden, nativeAction, ruleId }) => {
+    const path = '/components/schemas/' + overridden;
+    const { rows, details } = await compare(
+      referencedSchema('A', direction, shape),
+      referencedSchema('B', direction, shape),
+      direction,
+      ['/components/schemas', path],
+    );
+
+    expect(details.artifact.decision).toBe('pass');
+    expect(rows[0].findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          operation: 'exchange',
+          direction,
+          ruleId,
+          classificationSource: 'override',
+          nativeAction,
+          path,
+          action: 'pass',
+        }),
+      ]),
+    );
+  },
+  120_000,
+);
+
+it('rejects a previously declared replacement when only the removed definition is overridden', async () => {
+  const before = referencedSchema('A', 'send', 'direct');
+  Object.assign(before.components.schemas, { B: tagged('B') });
+
+  const { rows, details } = await compare(
+    before,
+    referencedSchema('B', 'send', 'direct'),
+    'send',
+    ['/components/schemas', '/components/schemas/A'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'payload-const-changed',
+        classificationSource: 'override',
+        nativeAction: 'remove',
+        path: '/components/schemas/A',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'send',
+        ruleId: 'payload-const-changed',
+        semanticResult: 'incompatible',
+        classification: 'breaking',
+        action: 'fail',
+        counterexample: { kind: 'B' },
+      }),
+    ]),
+  );
+}, 120_000);
+
+function patternReference(kind: string) {
+  return {
+    ...referencedSchema(kind, 'receive', 'direct'),
+    components: {
+      schemas: { [kind]: { type: 'string', pattern: '^' + kind } },
+    },
+  };
+}
+
+it('requires review for a replacement with unresolved pattern containment', async () => {
+  const { rows, details } = await compare(
+    patternReference('A'),
+    patternReference('B'),
+    'receive',
+    ['/components/schemas', '/components/schemas/B'],
+  );
+
+  expect(details.artifact.decision).toBe('fail');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'payload-keyword-unsupported',
+        classificationSource: 'override',
+        nativeAction: 'add',
+        path: '/components/schemas/B',
+        action: 'pass',
+      }),
+      expect.objectContaining({
+        operation: 'exchange',
+        direction: 'receive',
+        schemaPath: '/pattern',
+        ruleId: 'payload-keyword-unsupported',
+        classification: 'unclassified',
+        semanticResult: 'unknown',
+        action: 'fail',
+      }),
+    ]),
+  );
+}, 120_000);
+
+it('honors both sides when explicitly covered for an unresolved schema replacement', async () => {
+  const { rows, details } = await compare(
+    patternReference('A'),
+    patternReference('B'),
+    'receive',
+    ['/components/schemas', '/components/schemas/A', '/components/schemas/B'],
+  );
+
+  expect(details.artifact.decision).toBe('pass');
+  expect(rows[0].findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: 'exchange',
+        ruleId: 'payload-keyword-unsupported',
+        classificationSource: 'override',
+        action: 'pass',
+        nativeEdits: expect.arrayContaining([
+          expect.objectContaining({
+            path: '/components/schemas/A',
+            nativeAction: 'remove',
+            overrideClassification: 'non-breaking',
+          }),
+          expect.objectContaining({
+            path: '/components/schemas/B',
+            nativeAction: 'add',
+            overrideClassification: 'non-breaking',
+          }),
+        ]),
+      }),
+    ]),
+  );
+}, 120_000);

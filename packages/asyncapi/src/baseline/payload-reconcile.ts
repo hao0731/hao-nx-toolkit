@@ -11,6 +11,7 @@ import type { PayloadReferenceDocuments } from './payload-references';
 import { observePayloadChanges } from './semantic/preview';
 import { pointer } from './pointer';
 import {
+  schemaOverrideCoverage,
   schemaRemainder,
   selectionRemainder,
   valueAt,
@@ -157,10 +158,35 @@ export function reconcilePayloadEdits(
     const overrides = native.filter(
       ({ applicable, edit }) => applicable && edit.override !== undefined,
     );
-    const scopes = overrides.flatMap(({ scopedPaths }) => scopedPaths);
     const override = overrides[0]?.edit;
+    const schemaCoverage =
+      override &&
+      analyzer === builtinPayloadAnalyzer &&
+      verdict.result !== 'compatible' &&
+      /^(payload|message-headers|kafka-key)-/.test(verdict.ruleId)
+        ? schemaOverrideCoverage(observation, overrides, references)
+        : undefined;
+    const scopes =
+      schemaCoverage?.scopes ??
+      overrides.flatMap(({ scopedPaths }) => scopedPaths);
+    const scopesExcept = (action: NativePayloadEdit['action']) =>
+      overrides.flatMap(({ edit, scopedPaths }) =>
+        edit.action === action ? [] : scopedPaths,
+      );
+    const sourceScopes = scopesExcept(direction === 'send' ? 'remove' : 'add');
+    const targetScopes = scopesExcept(direction === 'send' ? 'add' : 'remove');
+    const remainder = override
+      ? (selectionRemainder(observation, sourceScopes) ??
+        (analyzer === builtinPayloadAnalyzer
+          ? (schemaRemainder(observation, sourceScopes, targetScopes) ??
+            schemaCoverage?.replacement)
+          : undefined))
+      : undefined;
+    // Opposite-side membership edits can share a slot with an uncovered
+    // source alternative. Check for independent incompatibility first.
     const fullyOverridden =
       override !== undefined &&
+      remainder?.result !== 'incompatible' &&
       paths.every((path) =>
         changesCovered(
           valueAt(observation.before, path),
@@ -212,18 +238,6 @@ export function reconcilePayloadEdits(
     }
     if (fullyOverridden) continue;
 
-    const scopesExcept = (action: NativePayloadEdit['action']) =>
-      overrides.flatMap(({ edit, scopedPaths }) =>
-        edit.action === action ? [] : scopedPaths,
-      );
-    const sourceScopes = scopesExcept(direction === 'send' ? 'remove' : 'add');
-    const targetScopes = scopesExcept(direction === 'send' ? 'add' : 'remove');
-    const remainder = override
-      ? (selectionRemainder(observation, sourceScopes) ??
-        (analyzer === builtinPayloadAnalyzer
-          ? schemaRemainder(observation, sourceScopes, targetScopes)
-          : undefined))
-      : undefined;
     const semanticResult =
       remainder?.result ??
       (override && verdict.result === 'incompatible'

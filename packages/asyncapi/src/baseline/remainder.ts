@@ -4,6 +4,10 @@ import {
   compareSourceValue,
   type PayloadCompatibility,
 } from './payload-analyzer';
+import {
+  isComponentMembershipChange,
+  type PayloadReferenceDocuments,
+} from './payload-references';
 import { pointer, pointerSegment } from './pointer';
 import type { ChangeObservation } from './semantic/preview';
 import {
@@ -172,6 +176,52 @@ function requiredRemainder(
       direction === 'send' ? 'before' : 'after',
       omissions,
     ),
+  };
+}
+
+export function schemaOverrideCoverage(
+  { before, after, direction, paths, verdict }: ChangeObservation,
+  overrides: ChangeObservation['native'],
+  references: PayloadReferenceDocuments,
+): { scopes: string[]; replacement?: Remainder } {
+  const sourceAction = direction === 'send' ? 'add' : 'remove';
+  const source = direction === 'send' ? after : before;
+  const scopes: string[] = [];
+  const opposite: string[] = [];
+  for (const { edit, scopedPaths } of overrides) {
+    const counterpart =
+      direction !== undefined &&
+      edit.action !== sourceAction &&
+      isComponentMembershipChange(
+        references,
+        'schemas',
+        edit.path,
+        edit.action,
+      );
+    for (const path of scopedPaths) {
+      // A removed or added definition covers its own side. The source
+      // occurrence can now refer to an existing, new, or inline schema.
+      const destination =
+        counterpart && valueAt(source, path) !== undefined ? opposite : scopes;
+      destination.push(path);
+    }
+  }
+
+  const independent =
+    verdict.result === 'incompatible' &&
+    paths.every(
+      (path) =>
+        opposite.some((scope) => within(path, scope)) &&
+        !scopes.some((scope) => within(path, scope) || within(scope, path)),
+    );
+  return {
+    scopes,
+    ...(independent && {
+      replacement: {
+        result: 'incompatible',
+        reason: `The source schema at this reference changed outside the explicit override. ${verdict.reason}`,
+      },
+    }),
   };
 }
 

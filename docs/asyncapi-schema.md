@@ -22,7 +22,7 @@ preparation, before semantic analysis can run.
 
 ## Partial overrides
 
-An explicit override applies to the paths it covers for the affected operation. The analyzer can still prove an incompatibility outside those paths for scalar enums, type unions, required properties, supported `anyOf` or `oneOf` branches, and distinguishable message selections. An uncovered change that cannot be proved compatible or incompatible remains subject to the review policy.
+An explicit override applies to the paths it covers for the affected operation. The analyzer can still prove an incompatibility outside those paths for scalar enums, type unions, required properties, supported `anyOf` or `oneOf` branches, and distinguishable message selections. For replacements at the same selection slot or referenced schema path, addition and removal overrides cover their respective members. The analyzer still checks for an independent incompatibility in the operation direction, including the reverse direction for replies. An uncovered change that cannot be proved compatible or incompatible remains subject to the review policy.
 
 ## Reading a review finding
 
