@@ -12,6 +12,12 @@ The analyzer compares JSON types, scalar `const` and `enum` values, numeric boun
 
 Changes involving `pattern`, `format`, `not`, `if`, `then`, or `else` can require review when the analyzer cannot establish their effect on containment. A description edit with unchanged pattern and format restrictions produces no additional review. Recursive references, unsupported interactions, and exceeded traversal or composition limits can also prevent a proof. The analyzer reports these cases for review and retains proven findings on unaffected paths.
 
+A validated self-contained saved baseline can preserve recursive local
+references. A recursion that prevents proof yields
+`payload-schema-recursive` on the affected use. Source bundling with
+`@asyncapi/bundler@1.1.1` can reject circular references during input
+preparation, before semantic analysis can run.
+
 ## Reading a review finding
 
 The JSON report identifies the affected use with `operation`, `messageName`, and `direction`. The `schemaPath` is a JSON Pointer relative to the matched payload. An empty pointer refers to the entire payload. The `message` explains why the analyzer could not establish compatibility. The text report includes the same context for reading findings in CI.

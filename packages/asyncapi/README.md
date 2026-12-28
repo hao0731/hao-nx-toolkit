@@ -336,12 +336,17 @@ require review when the lookup cannot be established. Editing a correlation
 ID description or making an inherited encoding explicit preserves the
 effective contract.
 
-The built-in analyzer supports the AsyncAPI 3.0.0 Schema Object with single
-JSON types, integer-to-number containment, string enums, required property
-sets, nested properties, single-schema array items, and boolean
-`additionalProperties`. It treats schema annotations such as `description`
-as documentation. A data property named `description` follows the ordinary
-property rules.
+The built-in analyzer supports a subset of the AsyncAPI 3.0.0 Schema Object
+and explicit JSON Schema Draft 07 payloads. It compares scalar constants and
+enums, type unions, numeric bounds and multiples, string lengths, array and
+object cardinality, homogeneous items, property schemas, and supported
+compositions. Schema annotations are documentation. A data property named
+`description` follows ordinary property rules.
+
+See the [AsyncAPI 3.0.0 rule catalog](../../docs/asyncapi/coverage/3.0.0.md)
+for per-field coverage, toolkit rule IDs and limits on dialects, recursive
+references, traits and protocol bindings. The
+[upgrade guide](../../docs/asyncapi/upgrade.md) covers changes since v0.7.0.
 
 | Change from baseline to current                                  | `send`     | `receive`  |
 | ---------------------------------------------------------------- | ---------- | ---------- |
@@ -464,6 +469,9 @@ findings while `--shadow=true` still previews the built-in analyzer. Invalid
 inputs and execution failures fail the task without a completed preview.
 
 ### Compatibility reports
+
+Use the [JSON report contract](../../docs/asyncapi/report-contract.md) for
+stable field meanings and archived comparisons.
 
 ```sh
 pnpm nx affected -t breaking --against="$NX_BASE" --format=json --reportFile='dist/reports/{protocol}/{projectName}.json'

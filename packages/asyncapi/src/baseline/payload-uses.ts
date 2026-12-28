@@ -240,6 +240,7 @@ export function matchPayloadUses(
         }
         return relativePaths;
       },
+      reply: current.reply,
       payloadPath:
         (current.reply
           ? '/operations' + pointer(current.operation) + '/reply/channel'

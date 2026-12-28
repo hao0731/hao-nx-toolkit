@@ -1,0 +1,104 @@
+{
+  "protocol": "asyncapi",
+  "project": "asyncapi-governance",
+  "baseline": {
+    "kind": "git",
+    "identifier": "45aa6d4377a7ded590148ae67e285ff1888124b6"
+  },
+  "revision": "586abd7c02345ed1ab29b7733b5489a55b72e8bf4ca71fb792fedeaa013162d5",
+  "engine": {
+    "name": "@asyncapi/diff",
+    "version": "0.6.1"
+  },
+  "policy": {
+    "source": "baseline",
+    "mode": "enforce",
+    "unclassified": "error"
+  },
+  "decision": "fail",
+  "success": false,
+  "toolVersions": {
+    "parser": "3.6.6",
+    "bundler": "1.1.1"
+  },
+  "status": "breaking",
+  "findings": [
+    {
+      "path": "/channels/events/messages/updated/payload/properties/id/type",
+      "before": "string",
+      "after": "integer",
+      "nativeClassification": "unclassified",
+      "nativeAction": "edit",
+      "classificationSource": "payload-analyzer",
+      "analyzer": {
+        "name": "builtin",
+        "version": "1"
+      },
+      "operation": "publish",
+      "messageName": "updated",
+      "direction": "send",
+      "schemaPath": "/properties/id/type",
+      "ruleId": "payload-type-changed",
+      "nativeEdits": [
+        {
+          "path": "/operations/publish/channel/messages/updated/payload/properties/id/type",
+          "before": "string",
+          "after": "integer",
+          "nativeClassification": "unclassified",
+          "nativeAction": "edit"
+        },
+        {
+          "path": "/channels/events/messages/updated/payload/properties/id/type",
+          "before": "string",
+          "after": "integer",
+          "nativeClassification": "unclassified",
+          "nativeAction": "edit"
+        }
+      ],
+      "classification": "breaking",
+      "action": "fail",
+      "severity": "breaking",
+      "location": "/projects/renamed-orders/channels/events/messages/updated/payload/properties/id/type",
+      "message": "The send payload type changed from string to integer.",
+      "project": "renamed-orders",
+      "policy": {
+        "source": "baseline",
+        "mode": "enforce",
+        "unclassified": "error"
+      },
+      "policyOrigin": {
+        "revision": "45aa6d4377a7ded590148ae67e285ff1888124b6",
+        "project": "orders",
+        "fields": {
+          "mode": "default",
+          "unclassified": "default"
+        }
+      }
+    }
+  ],
+  "policyOrigin": {
+    "revision": "45aa6d4377a7ded590148ae67e285ff1888124b6",
+    "fields": {
+      "mode": "default",
+      "unclassified": "default"
+    }
+  },
+  "projectPolicies": [
+    {
+      "project": "renamed-orders",
+      "policy": {
+        "source": "baseline",
+        "mode": "enforce",
+        "unclassified": "error"
+      },
+      "policyOrigin": {
+        "revision": "45aa6d4377a7ded590148ae67e285ff1888124b6",
+        "project": "orders",
+        "fields": {
+          "mode": "default",
+          "unclassified": "default"
+        }
+      }
+    }
+  ]
+}

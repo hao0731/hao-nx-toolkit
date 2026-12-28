@@ -249,6 +249,7 @@ it('uses reverse directions for a referenced reply payload and header', async ()
               messageName: 'response',
               schemaPath: '/properties/trace/enum',
               ruleId: prefix + '-enum-changed',
+              location: `/operations/requester/reply/channel/messages/response/${prefix === 'payload' ? 'payload' : 'headers'}/properties/trace/enum`,
               proposed: expect.objectContaining({
                 classification: 'non-breaking',
               }),
@@ -268,6 +269,8 @@ it('uses reverse directions for a referenced reply payload and header', async ()
               messageName: 'response',
               schemaPath: '/properties/trace/enum',
               ruleId: prefix + '-enum-changed',
+              location: `/operations/responder/reply/channel/messages/response/${prefix === 'payload' ? 'payload' : 'headers'}/properties/trace/enum`,
+              message: expect.stringContaining('parent operation receives'),
               classification: 'breaking',
             }),
           ),

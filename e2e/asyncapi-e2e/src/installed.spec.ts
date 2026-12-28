@@ -384,7 +384,11 @@ it(
             nativeAction: 'edit',
             ruleId: 'payload-type-changed',
             direction: 'send',
-            analyzer: { name: 'builtin', version: '1' },
+            analyzer: {
+              name: 'builtin',
+              version: '1',
+              dialect: 'asyncapi-3.0.0',
+            },
             action: 'fail',
             location:
               '/channels/events/messages/updated/payload/properties/id/type',
@@ -492,7 +496,7 @@ it(
           '--output-style=static',
         ]),
       ).rejects.toThrow(
-        /payload-type-changed[^\n]*builtin@1 publish send[^\n]*native: unclassified/,
+        /payload-type-changed[^\n]*builtin@1 \(asyncapi-3\.0\.0\) publish send[^\n]*native: unclassified/,
       );
 
       const unclassified = {
@@ -1483,7 +1487,10 @@ it(
       ]);
       await commit('Enroll contracts with an untracked rule file');
       const missingRulesBaseline = (await git(['rev-parse', 'HEAD'])).stdout;
-      await writeFile(originalRules, JSON.stringify({ [pattern]: addressRule }));
+      await writeFile(
+        originalRules,
+        JSON.stringify({ [pattern]: addressRule }),
+      );
       await git(['add', contractRoot(internal) + '/' + rulesFile]);
       await commit('Publish the override rules');
       const base = (await git(['rev-parse', 'HEAD'])).stdout;
@@ -1624,7 +1631,9 @@ it(
         decision: 'fail',
         findings: expect.arrayContaining([...expected, renameReview]),
       });
-      await expect(compare(project.name)).rejects.toMatchObject({ exitCode: 1 });
+      await expect(compare(project.name)).rejects.toMatchObject({
+        exitCode: 1,
+      });
       expect(await readReport(project.name)).toMatchObject({
         decision: 'fail',
         findings: expect.arrayContaining([...expected, renameReview]),
@@ -1681,7 +1690,11 @@ it(
       ).rejects.toThrow(
         'baselineEntry must match the historical AsyncAPI project entry',
       );
-      const currentRules = join(workspace, contractRoot(project.name), rulesFile);
+      const currentRules = join(
+        workspace,
+        contractRoot(project.name),
+        rulesFile,
+      );
       await writeFile(
         currentRules,
         JSON.stringify(

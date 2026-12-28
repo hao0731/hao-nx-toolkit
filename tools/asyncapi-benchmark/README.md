@@ -66,3 +66,40 @@ The following results use corpus `asyncapi-v3-compatibility-1` with fingerprint 
 | False alarms on known compatible changes |    0 / 90 |    0 / 90 |
 
 Both versions agreed across the three baseline modes. Repeating v0.7.0 produced identical classifications and policy decisions. Neither version provided shadow evidence. v0.6.0 also lacked a payload analyzer, and it made no compatible claims for the independent validator to sample. In v0.7.0, the isolated sender selection expansion is an incorrect pass in each mode. Replaying integer `0` validates against the expanded selection and fails against the baseline object schema. The audit also captures an independent `{}` witness for an incompatible added receive header requirement. That case remains blocked for review because of other findings, which is why its semantic witness does not count as an incorrect pass.
+
+## Unreleased integration run
+
+The archive from commit `49e7d3c786a9b93485d57a2171bbad28365f851a` used the
+same corpus fingerprint, versions and three baseline modes as the published
+reference run. Its package manifest still identifies version 0.7.0. The
+commit identifies the unreleased code tested here. Git was 2.50.1
+(Apple Git-155) and Spectral was 6.17.1.
+
+| Cohort or direction | Confirmed breaks | False alarms | Incorrect passes | Automatic decisions |           Reviews |
+| ------------------- | ---------------: | -----------: | ---------------: | ------------------: | ----------------: |
+| Common send         |          18 / 18 |       0 / 24 |           0 / 18 |      42 / 42 (100%) |       0 / 42 (0%) |
+| Common receive      |          21 / 21 |       0 / 21 |           0 / 21 |      42 / 42 (100%) |       0 / 42 (0%) |
+| Extended send       |          15 / 15 |       0 / 24 |           0 / 15 |    39 / 48 (81.25%) |   9 / 48 (18.75%) |
+| Extended receive    |          12 / 12 |       0 / 21 |           0 / 12 |    33 / 42 (78.57%) |   9 / 42 (21.43%) |
+| Common total        |          39 / 39 |       0 / 45 |           0 / 39 |      84 / 84 (100%) |       0 / 84 (0%) |
+| Extended total      |          27 / 27 |       0 / 45 |           0 / 27 |       72 / 90 (80%) |     18 / 90 (20%) |
+| Send total          |          33 / 33 |       0 / 48 |           0 / 33 |       81 / 90 (90%) |      9 / 90 (10%) |
+| Receive total       |          33 / 33 |       0 / 42 |           0 / 33 |    75 / 84 (89.29%) |   9 / 84 (10.71%) |
+| Full corpus         |          66 / 66 |       0 / 90 |           0 / 66 |  156 / 174 (89.66%) | 18 / 174 (10.34%) |
+
+All 90 known compatible observations were classified compatible. The 18
+unresolved observations stayed in review and blocked under default enforcement.
+Both runs agreed on classifications and policy outcomes. Equivalent Git,
+saved-bundle and verified-rename inputs produced no discrepancies in content
+classification. The common and overall automatic decision rates exceed
+their 95% and 85% thresholds, respectively.
+
+Compared with published v0.7.0, 34 case IDs changed effective verdict, with
+zero regressions. For example, `native-selection-disagreement-send` now
+reports a confirmed break and `gemini-description` now passes. Use the
+`changedEffectiveCaseIds` and `regressionCaseIds` arrays from `compare` for
+the complete delta. The generated checks found no counterexample in 87
+compatible observations. Three compatible observations were outside the
+independent validator's subset. These results apply to the fixed corpus.
+The samples do not prove containment and the fixture mix does not estimate
+live-project review rates.

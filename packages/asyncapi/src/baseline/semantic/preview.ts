@@ -65,6 +65,7 @@ export function observePayloadChanges(
       operation,
       message,
       direction,
+      reply,
       beforeSchemaFormat,
       schemaFormat,
     } = use;
@@ -132,9 +133,14 @@ export function observePayloadChanges(
       const paths = verdict.coveredPaths.length
         ? verdict.coveredPaths
         : [verdict.path];
+      const reason =
+        field === 'headers'
+          ? verdict.reason.replace(/\bpayload\b/g, 'header schema')
+          : verdict.reason;
+      const parentAction = direction === 'send' ? 'receives' : 'sends';
       return {
         payloadPath: use.payloadPath,
-        ...(field === 'headers' && {
+        ...((field === 'headers' || reply) && {
           reportPath: use.payloadPath + verdict.path,
         }),
         before: representationOnly ? use.beforePayload : before,
@@ -144,14 +150,17 @@ export function observePayloadChanges(
         operation,
         message,
         direction,
-        verdict:
-          field === 'headers'
-            ? {
-                ...verdict,
-                ruleId: verdict.ruleId.replace(/^payload-/, 'message-headers-'),
-                reason: verdict.reason.replace(/\bpayload\b/g, 'header schema'),
-              }
-            : verdict,
+        verdict: {
+          ...verdict,
+          ruleId:
+            field === 'headers'
+              ? verdict.ruleId.replace(/^payload-/, 'message-headers-')
+              : verdict.ruleId,
+          reason:
+            reply && direction
+              ? `The parent operation ${parentAction} primary messages. ${reason}`
+              : reason,
+        },
         analyzer: identity,
         schemaFormats,
         native: evidence.flatMap(
