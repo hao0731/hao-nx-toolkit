@@ -115,6 +115,8 @@ export function checkHistory(
   return {
     git,
     historical: historical.inventory,
+    registration: historical.registration,
+    breakingSettings: historical.breakingSettings,
     current,
     renamedFrom,
     missing,

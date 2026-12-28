@@ -1,3 +1,4 @@
+import type { PolicyReport } from './compatibility-policy';
 import { readWorkspaceFile } from '../config/files';
 import { resolveAsyncApiTool } from '../tools/resolve';
 import {
@@ -35,7 +36,7 @@ const contentAction = (
   return warns ? 'warn' : 'fail';
 };
 
-export interface Finding {
+export interface Finding extends Partial<PolicyReport> {
   classification: Classification;
   action: Decision;
   severity: 'breaking' | 'non-breaking' | 'review-required' | 'error';
@@ -44,7 +45,6 @@ export interface Finding {
   message: string;
   path?: string;
   project?: string;
-  policy?: CompatibilityPolicy;
   nativeAction?: NativePayloadEdit['action'];
   nativeClassification?: NativeClassification;
   classificationSource?: EffectiveEdit['classificationSource'];

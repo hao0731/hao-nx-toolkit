@@ -891,8 +891,8 @@ it(
         '--output-style=static',
       ];
       const against = '--against=' + base;
-      const compare = (name: string) =>
-        nx(['run', name + ':breaking', against, ...reportArgs]);
+      const compare = (name: string, ...options: string[]) =>
+        nx(['run', name + ':breaking', against, ...reportArgs, ...options]);
       const readReport = async (name: string) =>
         JSON.parse(
           await readFile(
@@ -920,6 +920,27 @@ it(
           ],
         });
       }
+
+      await expect(
+        nx([
+          'run',
+          internal + ':breaking',
+          against,
+          '--policy.source=baseline',
+          ...reportArgs,
+        ]),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport(internal)).toMatchObject({
+        status: 'breaking',
+        decision: 'fail',
+        success: false,
+        policy: { source: 'baseline', mode: 'enforce', unclassified: 'error' },
+        policyOrigin: {
+          revision: base,
+          project: internal,
+          fields: { mode: 'default', unclassified: 'default' },
+        },
+      });
 
       await writeFile(
         join(workspace, contractRoot(internal), 'native-rules.json'),
@@ -957,6 +978,10 @@ it(
 
       project.name = 'renamed-events';
       await writeFile(projectPath, JSON.stringify(project));
+      await rename(
+        join(workspace, contractRoot(internal)),
+        join(workspace, contractRoot(project.name)),
+      );
       const configPath = join(workspace, 'nx.json');
       const config = JSON.parse(await readFile(configPath, 'utf8'));
       config.plugins[0].options = {
@@ -977,9 +1002,400 @@ it(
         decision: 'warn',
         findings: expect.arrayContaining(expected),
       });
+      await expect(check('--policy.source=baseline')).rejects.toMatchObject({
+        exitCode: 1,
+      });
+      const policy = {
+        source: 'baseline',
+        mode: 'enforce',
+        unclassified: 'error',
+      };
+      const policyOrigin = {
+        revision: base,
+        project: internal,
+        fields: { mode: 'default', unclassified: 'default' },
+      };
+      expect(await readReport('asyncapi-governance')).toMatchObject({
+        status: 'review-required',
+        decision: 'fail',
+        projectPolicies: [{ project: project.name, policy, policyOrigin }],
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            action: 'fail',
+            classification: 'unclassified',
+            project: project.name,
+            policy,
+            policyOrigin,
+          }),
+        ]),
+      });
+      await expect(
+        compare(
+          project.name,
+          '--policy.source=baseline',
+          '--baselineEntry=' + contractRoot(internal) + '/asyncapi.json',
+        ),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await readReport(project.name)).toMatchObject({
+        project: project.name,
+        policy,
+        policyOrigin,
+        decision: 'fail',
+      });
+      await expect(
+        nx([
+          'run',
+          project.name + ':breaking',
+          against,
+          '--policy.source=baseline',
+          '--baselineEntry=' + contractRoot(publicApi) + '/asyncapi.json',
+          '--output-style=static',
+        ]),
+      ).rejects.toThrow(
+        'baselineEntry must match the historical AsyncAPI project entry',
+      );
       await rm(join(workspace, contractRoot(publicApi)), { recursive: true });
       await expect(check('--policy.mode=warn')).rejects.toThrow(
         'contract-removed',
+      );
+    }),
+  120_000,
+);
+
+it(
+  'pins an installed AsyncAPI policy independently of affected selection',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      await nx(governanceArgs);
+      const name = 'shipping-events';
+      const directory = 'contracts/asyncapi/' + name;
+      const manifest = join(workspace, directory, 'package.json');
+      const entry = join(workspace, directory, 'asyncapi.json');
+      const configPath = join(workspace, 'nx.json');
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const registration = config.plugins.find(
+        (plugin: { plugin: string }) => plugin.plugin === pluginName,
+      );
+      (registration.options ??= {}).breaking = {
+        policy: { mode: 'warn', unclassified: 'error' },
+      };
+      await writeFile(configPath, JSON.stringify(config));
+
+      const project = {
+        name,
+        nx: {
+          metadata: {
+            asyncapiBreaking: { policy: { mode: 'enforce' } },
+            asyncapi: {
+              entry: 'asyncapi.json',
+              breaking: { policy: { source: 'current', mode: 'warn' } },
+            },
+          },
+        },
+      };
+      const document = shippingDocument();
+      await mkdir(join(workspace, directory), { recursive: true });
+      await writeFile(manifest, JSON.stringify(project));
+      await writeFile(entry, JSON.stringify(document));
+      const git = (args: string[]) => run('git', args);
+      await git(['init', '-q']);
+      const commit = async (message: string) => {
+        await git(['add', 'package.json', 'nx.json', directory]);
+        await git([
+          '-c',
+          'user.name=Contract Fixture',
+          '-c',
+          'user.email=fixture@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '--allow-empty',
+          '-qm',
+          message,
+        ]);
+        return (await git(['rev-parse', 'HEAD'])).stdout;
+      };
+      const base = await commit('Publish in warning mode');
+      const selectionBase = await commit('Set the affected comparison point');
+
+      await writeFile(
+        manifest,
+        JSON.stringify({
+          ...project,
+          nx: {
+            metadata: {
+              asyncapi: {
+                ...project.nx.metadata.asyncapi,
+                breaking: {
+                  payloadAnalyzer: 'none',
+                  policy: {
+                    source: 'current',
+                    mode: 'enforce',
+                    unclassified: 'warn',
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+      document.channels.events.address = 'shipping-v2';
+      await writeFile(entry, JSON.stringify(document));
+      const release = await commit('Enforce from the next release');
+      const source = '--policy.source=baseline';
+      const args = [
+        '--format=json',
+        '--reportFile=reports/{protocol}/{projectName}.json',
+        '--output-style=static',
+      ];
+      const affected = await nx([
+        'affected',
+        '-t',
+        'breaking',
+        '--base=' + selectionBase,
+        '--head=' + release,
+        '--against=' + base,
+        source,
+        ...args,
+      ]);
+      const savedReport = async () =>
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', name + '.json'),
+            'utf8',
+          ),
+        );
+      const report = await savedReport();
+      const stdoutJson = affected.stdout.match(
+        /^\{\n {2}"protocol": "asyncapi",[\s\S]*?^\}/m,
+      );
+      expect(stdoutJson).not.toBeNull();
+      expect(JSON.parse(stdoutJson?.[0] ?? '')).toEqual(report);
+      const historicalPolicy = {
+        policy: { source: 'baseline', mode: 'warn', unclassified: 'error' },
+        policyOrigin: {
+          revision: base,
+          project: name,
+          fields: { mode: 'project', unclassified: 'workspace' },
+        },
+      };
+      expect(report).toMatchObject({
+        ...historicalPolicy,
+        baseline: { identifier: base },
+        status: 'breaking',
+        decision: 'warn',
+        success: true,
+      });
+
+      const compare = (against: string, ...overrides: string[]) =>
+        nx([
+          'run',
+          name + ':breaking',
+          '--against=' + against,
+          ...args,
+          ...overrides,
+        ]);
+      await expect(
+        compare(base, '--policy.source=current'),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(await savedReport()).toMatchObject({
+        policy: { source: 'current', mode: 'enforce', unclassified: 'warn' },
+        status: 'breaking',
+        decision: 'fail',
+        success: false,
+      });
+      const text = await nx([
+        'run',
+        name + ':breaking',
+        '--against=' + base,
+        source,
+        '--format=text',
+        '--output-style=static',
+      ]);
+      expect(text.stdout).toContain(
+        'Policy warn (unclassified: error). Policy source: baseline.',
+      );
+      expect(text.stdout).toContain(
+        'Policy origin: ' +
+          base +
+          ' project ' +
+          name +
+          ' (mode: project, unclassified: workspace).',
+      );
+
+      await expect(
+        nx([
+          'run',
+          name + ':breaking',
+          '--against=' + base,
+          source,
+          '--reportFile=.git/report.json',
+          '--output-style=static',
+        ]),
+      ).rejects.toThrow('Cannot write AsyncAPI reportFile');
+      document.channels.events.messages.updated.payload.properties.id.type =
+        'integer';
+      await writeFile(entry, JSON.stringify(document));
+      await expect(compare(base, source)).rejects.toMatchObject({
+        exitCode: 1,
+      });
+      expect(await savedReport()).toMatchObject({
+        ...historicalPolicy,
+        status: 'breaking',
+        decision: 'fail',
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            classification: 'breaking',
+            action: 'warn',
+          }),
+          expect.objectContaining({
+            classification: 'unclassified',
+            action: 'fail',
+          }),
+        ]),
+      });
+
+      project.nx.metadata.asyncapi.breaking.policy.mode = 'warn';
+      await writeFile(manifest, JSON.stringify(project));
+      document.channels.events.address = 'shipping-v3';
+      await writeFile(entry, JSON.stringify(document));
+      await expect(compare(release, source)).rejects.toMatchObject({
+        exitCode: 1,
+      });
+      expect(await savedReport()).toMatchObject({
+        policy: { source: 'baseline', mode: 'enforce', unclassified: 'warn' },
+        policyOrigin: {
+          revision: release,
+          project: name,
+          fields: { mode: 'project', unclassified: 'project' },
+        },
+        status: 'breaking',
+        decision: 'fail',
+        success: false,
+      });
+      await rm(join(workspace, directory), { recursive: true });
+      await expect(
+        nx([
+          'run',
+          'asyncapi-governance:check-deletions',
+          '--against=' + base,
+          source,
+          '--output-style=static',
+        ]),
+      ).rejects.toThrow(
+        /Policy warn \(unclassified: error\)[\s\S]*contract-removed/,
+      );
+    }),
+  120_000,
+);
+
+it(
+  'verifies history before skipping a new AsyncAPI project and preserves artifacts',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      await nx(governanceArgs);
+      const configPath = join(workspace, 'nx.json');
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const registration = config.plugins.find(
+        (plugin: { plugin: string }) => plugin.plugin === pluginName,
+      );
+      const git = (args: string[]) => run('git', args);
+      await git(['init', '-q']);
+      const commitPolicy = async (mode: string) => {
+        (registration.options ??= {}).breaking = {
+          policy: { mode, unclassified: 'warn' },
+        };
+        await writeFile(configPath, JSON.stringify(config));
+        await git(['add', 'nx.json']);
+        await git([
+          '-c',
+          'user.name=Contract Fixture',
+          '-c',
+          'user.email=fixture@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'Register AsyncAPI with mode ' + mode,
+        ]);
+        return (await git(['rev-parse', 'HEAD'])).stdout;
+      };
+      const invalid = await commitPolicy('invalid');
+      const enrolled = await commitPolicy('warn');
+
+      const name = 'new-shipping-events';
+      await nx([
+        'generate',
+        pluginName + ':contract',
+        '--name=' + name,
+        '--format=json',
+        '--no-interactive',
+      ]);
+      const document = JSON.stringify(shippingDocument());
+      await writeFile(
+        join(workspace, 'contracts/asyncapi', name, 'asyncapi.json'),
+        document,
+      );
+      await writeFile(join(workspace, 'archived.json'), document);
+      const compare = (...options: string[]) =>
+        nx([
+          'run',
+          name + ':breaking',
+          '--format=json',
+          '--output-style=static',
+          ...options,
+        ]);
+      const source = '--policy.source=baseline';
+      const against = '--against=' + enrolled;
+      const skipped = await compare(
+        against,
+        source,
+        '--onMissingBaseline=skip-new',
+        '--reportFile=reports/{projectName}.json',
+      );
+      expect(skipped.stdout).toContain('"status": "skipped-new"');
+      expect(
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports', 'asyncapi-' + name + '.json'),
+            'utf8',
+          ),
+        ),
+      ).toMatchObject({
+        status: 'skipped-new',
+        decision: 'pass',
+        success: true,
+        policy: { source: 'baseline', mode: 'enforce', unclassified: 'error' },
+        policyOrigin: {
+          revision: enrolled,
+          fields: { mode: 'default', unclassified: 'default' },
+          reason: 'new-project',
+        },
+      });
+      await expect(compare(against, source)).rejects.toThrow(
+        'No historical AsyncAPI contract',
+      );
+      await expect(
+        compare('--against=' + invalid, source, '--onMissingBaseline=skip-new'),
+      ).rejects.toThrow('Invalid historical AsyncAPI workspace policy');
+      await expect(
+        compare('--against=absent', source, '--onMissingBaseline=skip-new'),
+      ).rejects.toThrow('Cannot resolve Git baseline');
+      await expect(
+        compare('--baselineFile=archived.json', source),
+      ).rejects.toThrow('policy.source=baseline requires a Git baseline');
+      expect((await compare('--baselineFile=archived.json')).stdout).toContain(
+        '"status": "pass"',
+      );
+      await expect(
+        compare(against, source, '--policy.mode=warn'),
+      ).rejects.toThrow(
+        'Do not set policy.mode or policy.unclassified explicitly',
+      );
+      await expect(
+        compare(against, source, '--policy.unclassified=warn'),
+      ).rejects.toThrow(
+        'Do not set policy.mode or policy.unclassified explicitly',
       );
     }),
   120_000,

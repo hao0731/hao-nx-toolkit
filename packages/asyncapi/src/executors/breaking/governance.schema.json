@@ -25,6 +25,10 @@
       "additionalProperties": false,
       "description": "Compatibility policy. Fields inherit independently.",
       "properties": {
+        "source": {
+          "enum": ["current", "baseline"],
+          "description": "Select policy from current settings or the pinned Git baseline. Defaults to current."
+        },
         "mode": {
           "enum": ["enforce", "warn"],
           "description": "Fail or warn on breaking changes. Defaults to enforce."

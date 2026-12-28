@@ -1,5 +1,12 @@
 import { posix } from 'node:path';
-import type { CompatibilityPolicy } from '../../baseline/compare';
+import {
+  completePolicy,
+  readPolicyFields,
+  readPolicySelection,
+  type PolicySelection,
+  type PolicySource,
+  type ReportedPolicy,
+} from '../../baseline/compatibility-policy';
 import { projectName, relativePath } from '../../generators/paths';
 
 export interface BreakingOptions {
@@ -11,7 +18,7 @@ export interface BreakingOptions {
   reportFile?: string;
   overrideFile?: string;
   payloadAnalyzer?: 'builtin' | 'none';
-  policy?: Partial<CompatibilityPolicy>;
+  policy?: PolicySelection;
   renames?: Record<string, string>;
 }
 
@@ -23,8 +30,9 @@ export interface BreakingDefaults {
 export function resolveBreakingOptions(
   command: BreakingOptions,
   ...defaults: BreakingDefaults[]
-): BreakingOptions & { policy: CompatibilityPolicy } {
-  const policy: Partial<CompatibilityPolicy> = {};
+): BreakingOptions & { policy: ReportedPolicy } {
+  const policies: PolicySelection[] = [];
+  let source: PolicySource = 'current';
   const result: BreakingOptions = { against: 'origin/main' };
   for (const { value: layer, root } of [...defaults, { value: command }]) {
     if (layer === undefined) continue;
@@ -59,33 +67,9 @@ export function resolveBreakingOptions(
       layerOptions.payloadAnalyzer !== 'none'
     )
       throw new Error('Set payloadAnalyzer to builtin or none.');
-    if (layerOptions.policy !== undefined) {
-      const layerPolicy = layerOptions.policy;
-      if (
-        !layerPolicy ||
-        typeof layerPolicy !== 'object' ||
-        Array.isArray(layerPolicy) ||
-        Object.keys(layerPolicy).some(
-          (key) => key !== 'mode' && key !== 'unclassified',
-        )
-      )
-        throw new Error(
-          'AsyncAPI breaking policy must be an object with mode or unclassified.',
-        );
-      if (layerPolicy.mode !== undefined) {
-        if (layerPolicy.mode !== 'enforce' && layerPolicy.mode !== 'warn')
-          throw new Error('Set policy.mode to enforce or warn.');
-        policy.mode = layerPolicy.mode;
-      }
-      if (layerPolicy.unclassified !== undefined) {
-        if (
-          layerPolicy.unclassified !== 'error' &&
-          layerPolicy.unclassified !== 'warn'
-        )
-          throw new Error('Set policy.unclassified to error or warn.');
-        policy.unclassified = layerPolicy.unclassified;
-      }
-    }
+    const selection = readPolicySelection(layerOptions.policy);
+    source = selection.source ?? source;
+    policies.push(selection);
     Object.assign(result, layerOptions);
     if (layerOptions.overrideFile !== undefined) {
       result.overrideFile = posix.join(
@@ -93,6 +77,19 @@ export function resolveBreakingOptions(
         relativePath(layerOptions.overrideFile, 'overrideFile'),
       );
     }
+  }
+  if (source === 'baseline') {
+    if (result.baselineFile)
+      throw new Error(
+        'policy.source=baseline requires a Git baseline. Use --against instead of baselineFile.',
+      );
+    if (
+      command.policy?.mode !== undefined ||
+      command.policy?.unclassified !== undefined
+    )
+      throw new Error(
+        'Do not set policy.mode or policy.unclassified explicitly with policy.source=baseline.',
+      );
   }
   if (result.baselineEntry) {
     if (result.baselineFile)
@@ -123,12 +120,9 @@ export function resolveBreakingOptions(
         throw new Error('renames must map distinct old and new project names.');
     }
   }
-  const mode = policy.mode ?? 'enforce';
-  return {
-    ...result,
-    policy: {
-      mode,
-      unclassified: policy.unclassified ?? (mode === 'warn' ? 'warn' : 'error'),
-    },
-  };
+  const fields =
+    source === 'current'
+      ? Object.assign({}, ...policies.map(readPolicyFields))
+      : {};
+  return { ...result, policy: completePolicy(source, fields) };
 }

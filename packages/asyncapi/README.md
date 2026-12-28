@@ -269,6 +269,35 @@ For a single run, pass `--policy.mode=warn` or `--policy.unclassified=warn`.
 Invalid inputs, missing required baselines, unavailable tools and report
 write errors always fail the check.
 
+### Use the policy committed at the Git baseline
+
+`policy.source` defaults to `current`. Set it to `baseline` in workspace
+defaults, in a contract project's breaking settings, or on the command
+line. Pin both the selector and the comparison SHA in protected CI.
+
+```sh
+pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline
+pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.source=baseline
+```
+
+Baseline mode reads the contract inventory and policy from the same resolved
+Git commit as the comparison documents. Each field inherits from that
+historical project, then its historical workspace registration, then plugin
+defaults. This also applies to a project moved to another directory and to a
+verified rename. The newly committed policy takes effect when that commit
+becomes the comparison baseline. A verified new project that uses
+`skip-new` reports `enforce` and `unclassified=error`.
+
+Use a Git baseline for this mode. Use `baselineFile` with current policy.
+If you pass `baselineEntry` with baseline policy, it must match the tracked
+entry declared by the historical project. Remove CLI `policy.mode` and
+`policy.unclassified` overrides when using baseline policy.
+
+Protect the CI configuration, comparison SHA and selector so a change under
+review cannot choose its own policy. Control task selection, tool versions,
+native diff rules in `overrideFile`, the payload analyzer and lint rules
+separately. Continue running the independent deletion check.
+
 ### Payload compatibility and native classifications
 
 After upgrading, rerun `pnpm nx generate @hao-nx-toolkit/asyncapi:init` to
@@ -362,9 +391,13 @@ and the policy `action`. The original native edit remains available in
 edits in `nativeEdits`. Semantic findings include the analyzer name and
 version, rule ID, operation, direction, and schema-relative path. Reports
 include the baseline, current revision, effective policy and native
-comparison engine. Text output includes the effective classification and
-semantic context. Saved
-reports are JSON. For `order-events`, the command above writes
+comparison engine. The policy includes its selected `source`. With baseline
+policy, `policyOrigin` records the commit, historical project when present,
+and whether each field came from the project, workspace or defaults. A verified
+new project reports the reason `new-project`. Governance reports include
+`projectPolicies` for each compared rename and attach the applicable policy
+to its content findings. Text output includes policy provenance, effective
+classification and semantic context. Saved reports are JSON. For `order-events`, the command above writes
 `dist/reports/asyncapi/order-events.json`. With only `{projectName}`, the
 filename includes the `asyncapi-` prefix. Without `{projectName}`, the
 plugin appends a protocol and project suffix before the extension.
