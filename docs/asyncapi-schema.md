@@ -1,0 +1,19 @@
+# AsyncAPI payload compatibility
+
+The built-in analyzer compares matched AsyncAPI 3.0.0 message payloads in `breaking` and during verified contract renames in `check-deletions`. For a `send` operation, every current output must satisfy the baseline schema. For a `receive` operation, every baseline input must satisfy the current schema.
+
+## Supported constraints
+
+The analyzer compares JSON types, scalar `const` and `enum` values, numeric bounds and `multipleOf`, string lengths, and homogeneous array items, bounds and uniqueness. For objects it considers declared and required properties, property counts, and boolean or schema-valued `additionalProperties`.
+
+- An `allOf` intersection must be representable using supported constraints. An object key is checked against each branch’s own property map and additional property rules.
+- An `anyOf` is the union of the branch values. Reordering and provably redundant branches are compatible. If coverage depends on a combination of branches beyond the supported comparisons, the change requires review.
+- A supported `oneOf` uses object branches with required, mutually exclusive tag values. A discriminator name or an optional tag cannot establish that exactly one branch accepts a value.
+
+Changes involving `pattern`, `format`, `not`, `if`, `then`, or `else` can require review when the analyzer cannot establish their effect on containment. A description edit with unchanged pattern and format restrictions produces no additional review. Recursive references, unsupported interactions, and exceeded traversal or composition limits can also prevent a proof. The analyzer reports these cases for review and retains proven findings on unaffected paths.
+
+## Reading a review finding
+
+The JSON report identifies the affected use with `operation`, `messageName`, and `direction`. The `schemaPath` is a JSON Pointer relative to the matched payload. An empty pointer refers to the entire payload. The `message` explains why the analyzer could not establish compatibility. The text report includes the same context for reading findings in CI.
+
+A valid unresolved comparison has severity `review-required`. It fails by default and warns when `unclassified=warn`. Invalid input, such as a bundle containing an unresolved local pointer, fails validation before semantic comparison.

@@ -1048,3 +1048,296 @@ it('returns review when an unknown child is needed to meet an object count', () 
     }),
   ]);
 });
+
+it.each([
+  ['send', 'compatible'],
+  ['receive', 'incompatible'],
+] as const)(
+  'compares a tightened integer intersection for %s',
+  (direction, result) => {
+    const before = { type: 'integer', allOf: [{ minimum: 0 }] };
+    const after = { ...before, allOf: [...before.allOf, { maximum: 10 }] };
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([expect.objectContaining({ path: '/allOf', result })]);
+  },
+);
+
+it.each(['send', 'receive'] as const)(
+  'checks additional properties occupied by a required name for %s',
+  (direction) => {
+    const loose = {
+      type: 'object',
+      maxProperties: 1,
+      required: ['x'],
+      additionalProperties: {},
+    };
+    const strict = { ...loose, additionalProperties: { type: 'string' } };
+    const [before, after] =
+      direction === 'send' ? [strict, loose] : [loose, strict];
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/additionalProperties',
+        result: 'incompatible',
+      }),
+    ]);
+  },
+);
+
+it.each([
+  ['null', 'send', 'incompatible'],
+  ['null', 'receive', 'compatible'],
+  ['integer', 'send', 'compatible'],
+  ['integer', 'receive', 'compatible'],
+] as const)(
+  'compares adding %s to a string-or-number union for %s',
+  (added, direction, result) => {
+    const before = {
+      anyOf: [
+        { type: 'string' },
+        { type: added === 'null' ? 'integer' : 'number' },
+      ],
+    };
+    const after = { anyOf: [{ type: added }, ...before.anyOf].reverse() };
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([expect.objectContaining({ path: '/anyOf', result })]);
+  },
+);
+
+it.each([
+  ['send', 'add', 'incompatible'],
+  ['receive', 'add', 'compatible'],
+  ['send', 'reorder', 'compatible'],
+  ['receive', 'reorder', 'compatible'],
+] as const)(
+  'compares disjoint tagged variants on %s when branches %s',
+  (direction, edit, result) => {
+    const variant = (tag: string) => ({
+      type: 'object',
+      required: ['event'],
+      properties: { event: { const: tag } },
+      additionalProperties: false,
+    });
+    const before = { oneOf: [variant('A'), variant('B')] };
+    const after = {
+      oneOf:
+        edit === 'add'
+          ? [...before.oneOf, variant('C')]
+          : [...before.oneOf].reverse(),
+    };
+    expect(
+      builtinPayloadAnalyzer.analyze({ before, after, direction }),
+    ).toEqual([expect.objectContaining({ path: '/oneOf', result })]);
+  },
+);
+
+it('compares a union with an alternative already covered jointly by two others', () => {
+  const before = { anyOf: [{ const: 'created' }, { const: 'deleted' }] };
+  const after = { anyOf: [...before.anyOf, { enum: ['created', 'deleted'] }] };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'send' }),
+  ).toEqual([
+    expect.objectContaining({ path: '/anyOf', result: 'compatible' }),
+  ]);
+});
+
+it.each([
+  ['/pattern', { type: 'string' }, { pattern: '^A' }, /regular expression/i],
+  [
+    '/format',
+    { type: 'string' },
+    { format: 'account-code' },
+    /format validator/i,
+  ],
+  ['/not', {}, { not: { type: 'string' } }, /negation/i],
+  [
+    '/if',
+    { then: { type: 'string' } },
+    { if: { const: true } },
+    /conditional/i,
+  ],
+  [
+    '/oneOf',
+    { oneOf: [{ type: 'integer' }, { type: 'string' }] },
+    { oneOf: [{ type: 'integer' }, { type: 'string' }, { type: 'number' }] },
+    /mutually exclusive/i,
+  ],
+] as const)(
+  'explains unresolved compatibility at %s',
+  (path, before, change, reason) => {
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before,
+        after: { ...before, ...change },
+        direction: 'receive',
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path,
+        result: 'unknown',
+        reason: expect.stringMatching(reason),
+      }),
+    ]);
+  },
+);
+
+it('attributes an unresolved recursive branch while retaining a provable sibling break', () => {
+  const recursive = (type: string) => {
+    const properties: Record<string, unknown> = { id: { type } };
+    const node = { type: 'object', properties };
+    properties.next = node;
+    return node;
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: recursive('string'),
+      after: recursive('integer'),
+      direction: 'receive',
+    }),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: '/properties/next',
+        result: 'unknown',
+        reason: expect.stringMatching(/recursive reference/i),
+      }),
+      expect.objectContaining({
+        path: '/properties/id/type',
+        result: 'incompatible',
+      }),
+    ]),
+  );
+});
+
+it.each([64, 4096])(
+  'returns a path and reason when schema analysis reaches its depth limit with %d items levels',
+  (levels) => {
+    const deepArray = (type: string) => {
+      let items: object = { type };
+      for (let depth = 0; depth < levels; depth++)
+        items = { type: 'array', items };
+      return items;
+    };
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: deepArray('string'),
+        after: deepArray('integer'),
+        direction: 'receive',
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path: expect.stringMatching(/^(\/items)+$/),
+        result: 'unknown',
+        reason: expect.stringMatching(/analysis limit/i),
+      }),
+    ]);
+  },
+);
+
+it('intersects the same declared property despite different parser schema IDs', () => {
+  const branch = (id: string, constraints: object) => ({
+    type: 'object',
+    required: ['reading'],
+    properties: {
+      reading: { type: 'integer', 'x-parser-schema-id': id, ...constraints },
+    },
+    additionalProperties: false,
+  });
+  const before = { allOf: [branch('baseline-reading', { minimum: 0 })] };
+  const after = {
+    allOf: [
+      branch('first-reading', { minimum: 0 }),
+      branch('second-reading', { maximum: 10 }),
+    ],
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({ path: '/allOf', result: 'incompatible' }),
+  ]);
+});
+
+it('shows a provable composition break within reachable array items', () => {
+  const before = {
+    type: 'array',
+    items: { anyOf: [{ type: 'null' }, { type: 'string' }] },
+  };
+  const after = { type: 'array', items: { anyOf: [{ type: 'string' }] } };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({ path: '/items/anyOf', result: 'incompatible' }),
+  ]);
+});
+
+it('preserves a closed branch’s property scope when another branch requires a new key', () => {
+  const closed = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { id: { type: 'string' } },
+  };
+  const before = { allOf: [closed, { required: ['id'] }] };
+  const after = {
+    allOf: [
+      closed,
+      { properties: { tag: { type: 'string' } }, required: ['id', 'tag'] },
+    ],
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({ path: '/allOf', result: 'incompatible' }),
+  ]);
+});
+
+it('changes a description without opening review on an unchanged pattern or format', () => {
+  const before = {
+    type: 'string',
+    pattern: '^AC-',
+    format: 'account-code',
+    description: 'Before',
+  };
+  const after = { ...before, description: 'After' };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({ path: '/description', result: 'compatible' }),
+  ]);
+});
+
+it('keeps oneOf in review when a discriminator name does not establish exclusive tags', () => {
+  const variant = (tag: string) => ({
+    type: 'object',
+    properties: { tag: { const: tag } },
+  });
+  const before = { discriminator: 'tag', oneOf: [variant('A'), variant('B')] };
+  const after = { ...before, oneOf: [...before.oneOf, variant('C')] };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'receive' }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/oneOf',
+      result: 'unknown',
+      reason: expect.stringMatching(/mutually exclusive/i),
+    }),
+  ]);
+});
+
+it('attributes an oversized composition to its branch limit', () => {
+  const before = { anyOf: [{ const: 0 }] };
+  const after = {
+    anyOf: Array.from({ length: 25 }, (_, value) => ({ const: value })),
+  };
+  expect(
+    builtinPayloadAnalyzer.analyze({ before, after, direction: 'send' }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/anyOf',
+      result: 'unknown',
+      reason: expect.stringMatching(/analysis limit/i),
+    }),
+  ]);
+});
