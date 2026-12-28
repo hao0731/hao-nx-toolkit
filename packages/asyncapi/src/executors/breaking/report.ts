@@ -233,8 +233,16 @@ export async function emitReport(
         );
     }
     for (const finding of report.findings) {
-      const context = finding.analyzer
-        ? ` [${finding.analyzer.name}@${finding.analyzer.version} ${finding.operation} ${finding.direction} ${finding.schemaPath || '/'}; native: ${finding.nativeClassification}]`
+      const { analyzer, operation, direction, schemaPath } = finding;
+      const context = analyzer
+        ? ` [${[
+            `${analyzer.name}@${analyzer.version}`,
+            operation,
+            direction,
+            schemaPath === '' ? '/' : schemaPath,
+          ]
+            .filter((part) => part !== undefined)
+            .join(' ')}; native: ${finding.nativeClassification}]`
         : '';
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
