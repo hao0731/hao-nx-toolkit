@@ -965,3 +965,198 @@ it('maintains both directional findings when a revision stops using an overridde
     }),
   ]);
 });
+
+it('reconciles the definition and all payload aliases of a nested message enum gain', () => {
+  function document(values: string[], raw = false) {
+    const status = { type: 'string', enum: values };
+    const source = '/components/messages/Done/payload';
+    const message = {
+      payload: {
+        type: 'object',
+        properties: { status: raw ? ref(source) : status },
+      },
+    };
+    const channel = { messages: { message } };
+    return {
+      channels: { events: channel },
+      operations: {
+        consume: {
+          action: 'receive',
+          channel: raw ? ref('/channels/events') : channel,
+          messages: [raw ? ref('/channels/events/messages/message') : message],
+        },
+      },
+      components: { messages: { Done: { payload: status } } },
+    };
+  }
+
+  const native: NativePayloadEdit[] = [
+    '/components/messages/Done/payload',
+    '/channels/events/messages/message/payload/properties/status',
+    '/operations/consume/messages/0/payload/properties/status',
+    '/operations/consume/channel/messages/message/payload/properties/status',
+  ].map((path) => ({
+    path: path + '/enum/1',
+    type: 'unclassified',
+    action: 'add',
+    after: 'b',
+    isArrayIndex: true,
+  }));
+  expect(
+    reconcilePayloadEdits(
+      document(['a']),
+      document(['a', 'b']),
+      native,
+      builtinPayloadAnalyzer,
+      { before: document(['a'], true), after: document(['a', 'b'], true) },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      operation: 'consume',
+      classification: 'non-breaking',
+      nativeEdits: native,
+    }),
+  ]);
+});
+
+it('applies an inline definition override to its sibling references without classifying headers', () => {
+  const message = '/channels/events/messages/message';
+  const original = message + '/payload/properties/original';
+  function document(type: string, raw = false) {
+    const field = { type };
+    const alias = raw ? ref(original) : field;
+    const channel = {
+      messages: {
+        message: {
+          payload: {
+            type: 'object',
+            properties: {
+              original: field,
+              copy: alias,
+              list: { type: 'array', items: alias },
+              description: { type },
+            },
+          },
+          headers: { type: 'object', properties: { field: alias } },
+        },
+      },
+    };
+    return {
+      channels: { events: channel },
+      operations: {
+        consume: {
+          action: 'receive',
+          channel: raw ? ref('/channels/events') : channel,
+        },
+      },
+    };
+  }
+
+  const definition = {
+    ...typeEdit(original + '/type'),
+    override: 'unclassified' as const,
+  };
+  const aliases = [
+    message + '/payload/properties/copy/type',
+    message + '/payload/properties/list/items/type',
+  ].map(typeEdit);
+  const header = typeEdit(message + '/headers/properties/field/type');
+  const description = typeEdit(
+    message + '/payload/properties/description/type',
+  );
+
+  expect(
+    reconcilePayloadEdits(
+      document('string'),
+      document('integer'),
+      [definition, ...aliases, header, description],
+      builtinPayloadAnalyzer,
+      { before: document('string', true), after: document('integer', true) },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'override',
+      native: definition,
+      nativeEdits: [definition, ...aliases],
+    }),
+    expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: header,
+    }),
+    expect.objectContaining({
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
+      operation: 'consume',
+      schemaPath: '/properties/description/type',
+      native: description,
+    }),
+  ]);
+});
+
+it('honors an explicit definition pointer outside standard schema locations', () => {
+  const source = '/x-types/Status';
+  const alias = '/x-types/Alias';
+  function document(type: string, raw = false) {
+    const status = { type };
+    const channel = {
+      messages: {
+        message: {
+          payload: {
+            type: 'object',
+            properties: { status: raw ? ref(alias) : status },
+          },
+        },
+      },
+    };
+    return {
+      channels: { events: channel },
+      operations: {
+        emit: {
+          action: 'send',
+          channel: raw ? ref('/channels/events') : channel,
+        },
+      },
+      'x-types': {
+        Status: status,
+        Alias: raw ? ref(source) : status,
+        Example: raw ? { type } : status,
+      },
+    };
+  }
+
+  const definition = {
+    ...typeEdit(source + '/type'),
+    override: 'non-breaking' as const,
+  };
+  const native = [
+    definition,
+    typeEdit(alias + '/type'),
+    typeEdit(
+      '/channels/events/messages/message/payload/properties/status/type',
+    ),
+  ];
+  const example = typeEdit('/x-types/Example/type');
+  expect(
+    reconcilePayloadEdits(
+      document('string'),
+      document('integer'),
+      [...native, example],
+      builtinPayloadAnalyzer,
+      { before: document('string', true), after: document('integer', true) },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classification: 'non-breaking',
+      classificationSource: 'override',
+      native: definition,
+      nativeEdits: native,
+    }),
+    expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: example,
+    }),
+  ]);
+});

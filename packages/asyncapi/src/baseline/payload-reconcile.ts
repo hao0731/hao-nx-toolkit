@@ -6,10 +6,8 @@ import type {
 import type { PayloadReferenceDocuments } from './payload-references';
 import {
   indexDocumentSchemas,
-  indexPayloadSchemas,
   isSchemaIdPath,
   matchPayloadUses,
-  pathsRelativeTo,
 } from './payload-uses';
 
 export interface NativePayloadEdit {
@@ -93,26 +91,11 @@ export function reconcilePayloadEdits(
   const authoritative = new Map<NativePayloadEdit, Set<NativePayloadEdit>>();
   const unresolved = new Set<NativePayloadEdit>();
   for (const use of matchPayloadUses(before, after, references)) {
-    const priorSchemas = indexPayloadSchemas(use.before);
-    const currentSchemas = indexPayloadSchemas(use.after);
     const occurrences = new Map<string, Map<NativePayloadEdit, boolean>>();
     for (const edit of edits) {
-      const prior = pathsRelativeTo(
-        before,
-        edit.path,
-        use.before,
-        priorSchemas,
-      );
-      const current = pathsRelativeTo(
-        after,
-        edit.path,
-        use.after,
-        currentSchemas,
-      );
-      for (const relative of prior) {
-        if (!current.includes(relative)) continue;
+      for (const [relative, applicable] of use.occurrences(edit.path)) {
         const group = occurrences.get(relative) ?? new Map();
-        group.set(edit, use.applies(edit.path, relative));
+        group.set(edit, applicable);
         occurrences.set(relative, group);
       }
     }

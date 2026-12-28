@@ -133,6 +133,40 @@ function referenceScope(document: Document, use: PayloadUse) {
   };
 }
 
+function referenceOccurrences(
+  paths: readonly string[],
+  scope: ReturnType<typeof referenceScope>,
+) {
+  let byOrigin: Map<string, string[]> | undefined;
+  return (path: string) => {
+    if (!byOrigin) {
+      byOrigin = new Map();
+      for (const relative of paths) {
+        for (const origin of scope(relative)) {
+          const matches = byOrigin.get(origin) ?? [];
+          matches.push(relative);
+          byOrigin.set(origin, matches);
+        }
+      }
+    }
+
+    const relatives = new Set<string>();
+    // A local pointer can target a schema outside the standard schema
+    // locations. Verify the full edit path from each candidate occurrence.
+    for (
+      let origin = path;
+      origin;
+      origin = origin.slice(0, origin.lastIndexOf('/'))
+    ) {
+      for (const parent of byOrigin.get(origin) ?? []) {
+        const relative = parent + path.slice(origin.length);
+        if (scope(relative).has(path)) relatives.add(relative);
+      }
+    }
+    return relatives;
+  };
+}
+
 export function matchPayloadUses(
   before: Document,
   after: Document,
@@ -145,11 +179,38 @@ export function matchPayloadUses(
     if (!prior) continue;
     const priorScope = referenceScope(references.before, prior);
     const currentScope = referenceScope(references.after, current);
+    const priorSchemas = indexPayloadSchemas(prior.schema);
+    const currentSchemas = indexPayloadSchemas(current.schema);
+    const referencePathsAt = referenceOccurrences(
+      priorSchemas.paths,
+      priorScope,
+    );
     pairs.push({
-      applies(path: string, relative: string) {
-        return (
-          priorScope(relative).has(path) && currentScope(relative).has(path)
+      occurrences(path: string) {
+        const priorEvidence = pathsRelativeTo(
+          before,
+          path,
+          priorSchemas.bySchema,
         );
+        const currentEvidence = pathsRelativeTo(
+          after,
+          path,
+          currentSchemas.bySchema,
+        );
+        const relativePaths = new Map(
+          priorEvidence
+            .filter((relative) => currentEvidence.includes(relative))
+            .map((relative) => [
+              relative,
+              priorScope(relative).has(path) &&
+                currentScope(relative).has(path),
+            ]),
+        );
+        for (const relative of referencePathsAt(path)) {
+          if (currentScope(relative).has(path))
+            relativePaths.set(relative, true);
+        }
+        return relativePaths;
       },
       operation: current.operation,
       message: current.message,
@@ -166,17 +227,19 @@ export function matchPayloadUses(
   return pairs;
 }
 
-export function indexPayloadSchemas(root: Document) {
-  const indexed = new WeakMap<Document, string[]>();
+function indexPayloadSchemas(root: Document) {
+  const bySchema = new WeakMap<Document, string[]>();
+  const paths: string[] = [];
   function visit(
     schema: Document,
     path: string,
     ancestors: readonly Document[],
   ) {
     if (ancestors.includes(schema)) return;
-    const paths = indexed.get(schema) ?? [];
     paths.push(path);
-    indexed.set(schema, paths);
+    const occurrences = bySchema.get(schema) ?? [];
+    occurrences.push(path);
+    bySchema.set(schema, occurrences);
     const next = [...ancestors, schema];
     const items = record(schema.items);
     if (items) visit(items, path + '/items', next);
@@ -188,45 +251,78 @@ export function indexPayloadSchemas(root: Document) {
     }
   }
   visit(root, '', []);
-  return indexed;
+  return { bySchema, paths };
 }
 
-export function pathsRelativeTo(
+function pathsRelativeTo(
   document: Document,
   path: string,
-  root: Document,
   schemas: WeakMap<Document, string[]>,
 ) {
   const segments = path.slice(1).split('/');
-  const component = path.startsWith('/components/schemas/');
-  const collection =
-    segments[0] === 'components' ? segments.slice(1) : segments;
+  const component = segments[0] === 'components';
+  const collection = component ? segments.slice(1) : segments;
   const [section, , role, , field, aliasedField] = collection;
-  const messagePayload =
-    (section === 'messages' && role === 'payload') ||
-    (section === 'channels' && role === 'messages' && field === 'payload') ||
-    (section === 'operations' &&
-      ((role === 'messages' && field === 'payload') ||
-        (role === 'channel' &&
-          collection[3] === 'messages' &&
-          aliasedField === 'payload')));
-  if (!component && !messagePayload) return [];
+  let schemaDepth: number;
+  if (component && section === 'schemas') schemaDepth = 2;
+  else if (component && section === 'messages' && role === 'payload') {
+    schemaDepth = 3;
+  } else if (
+    (section === 'channels' || section === 'operations') &&
+    role === 'messages' &&
+    field === 'payload'
+  ) {
+    schemaDepth = 5;
+  } else if (
+    section === 'operations' &&
+    role === 'channel' &&
+    collection[3] === 'messages' &&
+    aliasedField === 'payload'
+  ) {
+    schemaDepth = 6;
+  } else return [];
 
-  let cursor: unknown = document;
+  let index = schemaDepth + (component ? 1 : 0);
+  let cursor = record(
+    segments
+      .slice(0, index)
+      .reduce<unknown>(
+        (value, segment) =>
+          (value as Document | undefined)?.[pointerSegment(segment)],
+        document,
+      ),
+  );
+  if (
+    typeof cursor?.schemaFormat === 'string' &&
+    segments[index] === 'schema'
+  ) {
+    cursor = record(cursor.schema);
+    index++;
+  }
+
   let evidence: string[] = [];
-  for (let index = 0; index <= segments.length; index++) {
-    const suffix =
-      index < segments.length ? '/' + segments.slice(index).join('/') : '';
-    const schema = record(cursor);
-    if (schema && component) {
-      const occurrences = schemas.get(schema);
-      const paths = occurrences?.map((relative) => relative + suffix);
-      if (paths) evidence = paths;
+  // Follow schema positions only. An identical object in an example or
+  // another annotation is still data at that path.
+  while (cursor) {
+    const occurrences = schemas.get(cursor);
+    if (occurrences) {
+      const suffix =
+        index < segments.length ? '/' + segments.slice(index).join('/') : '';
+      evidence = occurrences.map((relative) => relative + suffix);
     }
-    if (cursor === root) return [suffix];
-    cursor = (cursor as Document | undefined)?.[
-      pointerSegment(segments[index] ?? '')
-    ];
+
+    if (segments[index] === 'items') {
+      cursor = record(cursor.items);
+      index++;
+    } else if (
+      segments[index] === 'properties' &&
+      index + 1 < segments.length
+    ) {
+      cursor = record(
+        record(cursor.properties)?.[pointerSegment(segments[index + 1])],
+      );
+      index += 2;
+    } else break;
   }
   return evidence;
 }

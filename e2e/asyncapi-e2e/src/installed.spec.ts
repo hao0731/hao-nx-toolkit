@@ -979,7 +979,12 @@ it(
   420_000,
 );
 
-it.each(['schema alias', 'message alias', 'inline schema pointer'] as const)(
+it.each([
+  'schema alias',
+  'message alias',
+  'inline schema pointer',
+  'nested message payload pointer',
+] as const)(
   'scopes an installed component override through the reference path (%s)',
   (kind) =>
     withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
@@ -1015,6 +1020,23 @@ it.each(['schema alias', 'message alias', 'inline schema pointer'] as const)(
           },
           override: message + 'Done/payload/type',
           shared: message + 'Base/payload/type',
+        },
+        'nested message payload pointer': {
+          orders: ref(message + 'Done'),
+          events: {
+            payload: {
+              type: 'object',
+              properties: {
+                statuses: {
+                  type: 'array',
+                  items: ref(message + 'Done/payload'),
+                },
+              },
+            },
+          },
+          components: { messages: { Done: { payload: id } } },
+          override: '/channels/orders/messages/done/payload/type',
+          shared: message + 'Done/payload/type',
         },
         'inline schema pointer': {
           orders: { payload: ref(schema + 'Done') },
@@ -1101,7 +1123,11 @@ it.each(['schema alias', 'message alias', 'inline schema pointer'] as const)(
         before: 'string',
         after: 'integer',
       });
-      const publicPath = '/channels/public/messages/event/payload/type';
+      const publicPath =
+        '/channels/public/messages/event/payload' +
+        (kind === 'nested message payload pointer'
+          ? '/properties/statuses/items/type'
+          : '/type');
       if (kind !== 'inline schema pointer') {
         await expect(compare(override)).rejects.toMatchObject({ exitCode: 1 });
         expect(await readReport()).toMatchObject({
@@ -1127,7 +1153,10 @@ it.each(['schema alias', 'message alias', 'inline schema pointer'] as const)(
         decision: 'pass',
         findings: [overrideFinding(shared)],
       });
-      if (kind === 'schema alias') {
+      if (
+        kind === 'schema alias' ||
+        kind === 'nested message payload pointer'
+      ) {
         await expect(
           compare(override, '--payloadAnalyzer=none'),
         ).rejects.toMatchObject({ exitCode: 1 });
