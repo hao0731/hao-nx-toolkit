@@ -355,3 +355,204 @@ it('keeps identical Kafka and AMQP bindings quiet after a description edit', asy
     );
   });
 }, 120_000);
+
+it('blocks a Kafka key change on a selected reply in the reverse direction', async () => {
+  const parent = route('receive', 'requests');
+  const reply = { ...parent, channel: 'replies', direction: 'send' as const };
+  function fixture(type: string) {
+    const document = contract(
+      {
+        requests: {
+          address: 'orders.requested',
+          messages: { request: { payload: { type: 'string' } } },
+        },
+        replies: {
+          address: 'orders.confirmed',
+          messages: {
+            response: { $ref: '#/components/messages/Response' },
+          },
+        },
+      },
+      [parent],
+    );
+    return {
+      ...document,
+      operations: {
+        receive: {
+          ...document.operations.receive,
+          reply: {
+            channel: { $ref: '#/channels/replies' },
+            messages: [{ $ref: '#/channels/replies/messages/response' }],
+          },
+        },
+      },
+      components: {
+        messages: {
+          Response: {
+            payload: { type: 'string' },
+            bindings: { kafka: { bindingVersion: '0.5.0', key: { type } } },
+          },
+        },
+      },
+    };
+  }
+
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      { before: fixture('string'), after: fixture('integer'), rows: [reply] },
+      ['git'],
+    );
+    expect(rows[0].findings).toEqual([
+      expect.objectContaining({
+        classification: 'breaking',
+        operation: 'receive',
+        direction: 'send',
+        ruleId: 'kafka-key-type-changed',
+        location:
+          '/operations/receive/reply/channel/messages/response/bindings/kafka/key/type',
+        message: expect.stringMatching(
+          /Kafka message key schema.*orders\.confirmed.*reply.*receive/s,
+        ),
+      }),
+    ]);
+    expect(details.git?.decision).toBe('fail');
+  });
+}, 120_000);
+
+it('compares the Kafka key when a selected channel alias is renamed', async () => {
+  const routes = [route('send')];
+  function fixture(alias: string, type: string) {
+    const document = contract(
+      {
+        events: {
+          address: 'orders.created',
+          messages: { [alias]: { $ref: '#/components/messages/Order' } },
+        },
+      },
+      routes,
+    );
+    return {
+      ...document,
+      operations: {
+        send: {
+          ...document.operations.send,
+          messages: [{ $ref: '#/channels/events/messages/' + alias }],
+        },
+      },
+      components: {
+        messages: {
+          Order: {
+            payload: { type: 'string' },
+            bindings: { kafka: { bindingVersion: '0.5.0', key: { type } } },
+          },
+        },
+      },
+    };
+  }
+
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      {
+        before: fixture('original', 'string'),
+        after: fixture('renamed', 'integer'),
+        rows: routes,
+      },
+      ['git'],
+    );
+    expect(
+      rows[0].findings.filter(
+        ({ classification }) => classification !== 'non-breaking',
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        classification: 'breaking',
+        operation: 'send',
+        direction: 'send',
+        messageName: 'renamed',
+        ruleId: 'kafka-key-type-changed',
+        location: '/channels/events/messages/renamed/bindings/kafka/key/type',
+      }),
+    ]);
+    expect(details.git?.decision).toBe('fail');
+  });
+}, 120_000);
+
+it('attributes an unsupported binding change only to operations selecting that reply', async () => {
+  const parent = route('send', 'requests');
+  const reply = {
+    ...parent,
+    channel: 'replies',
+    direction: 'receive' as const,
+  };
+  function fixture(contentEncoding: string, unselectedKey: string) {
+    const document = contract(
+      {
+        requests: {
+          address: 'orders.requested',
+          messages: { request: { payload: { type: 'string' } } },
+        },
+        replies: {
+          address: 'orders.confirmed',
+          messages: {
+            response: {
+              payload: { type: 'string' },
+              bindings: { amqp: { bindingVersion: '0.3.0', contentEncoding } },
+            },
+            audit: {
+              payload: { type: 'integer' },
+              bindings: {
+                kafka: {
+                  bindingVersion: '0.5.0',
+                  key: { type: unselectedKey },
+                },
+              },
+            },
+          },
+        },
+      },
+      [parent],
+    );
+    return {
+      ...document,
+      operations: {
+        send: {
+          ...document.operations.send,
+          reply: {
+            channel: { $ref: '#/channels/replies' },
+            messages: [{ $ref: '#/channels/replies/messages/response' }],
+          },
+        },
+      },
+    };
+  }
+
+  await installedComparison(async (compare) => {
+    const { rows, details } = await compare(
+      {
+        before: fixture('gzip', 'string'),
+        after: fixture('identity', 'integer'),
+        rows: [reply],
+      },
+      ['artifact'],
+    );
+    expect(
+      rows[0].findings.filter(
+        ({ operation }) => operation === parent.operation,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        classification: 'unclassified',
+        severity: 'review-required',
+        operation: 'send',
+        direction: 'receive',
+        ruleId: 'binding-semantics-unsupported',
+        location:
+          '/operations/send/reply/channel/messages/response/bindings/amqp/contentEncoding',
+        message: expect.stringMatching(
+          /AMQP.*outside.*orders\.confirmed.*reply.*send/s,
+        ),
+      }),
+    ]);
+    expect(details.artifact?.decision).toBe('fail');
+  });
+}, 120_000);

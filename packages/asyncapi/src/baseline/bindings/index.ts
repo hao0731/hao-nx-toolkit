@@ -2,6 +2,7 @@ import type { ComparisonBundle } from '../bundle';
 import {
   operationUses,
   record,
+  replyUses,
   resolveSchema,
   type ResolvedOperation as Operation,
 } from '../messages/uses';
@@ -26,23 +27,69 @@ function selectedMessages(use: Operation) {
   return new Map(selected.map((name) => [name, definitions.get(name)]));
 }
 
-function channelOrigins(operation: string, use: Operation) {
-  return [
-    ['channels', use.selectedChannels[0]],
-    ['operations', operation, 'channel'],
-  ];
+function* matchedMessages(before: Operation, after: Operation) {
+  const oldMessages = selectedMessages(before);
+  const newMessages = selectedMessages(after);
+  const oldAliases = [...oldMessages.keys()].filter(
+    (name) => !newMessages.has(name),
+  );
+  const newAliases = [...newMessages.keys()].filter(
+    (name) => !oldMessages.has(name),
+  );
+
+  for (const [name, definition] of newMessages) {
+    let oldName = name;
+    if (!oldMessages.has(name)) {
+      const identity = after.messageIdentities.get(name);
+      if (identity === undefined) continue;
+      const matches = oldAliases.filter(
+        (alias) => before.messageIdentities.get(alias) === identity,
+      );
+      if (
+        matches.length !== 1 ||
+        newAliases.some(
+          (alias) =>
+            alias !== name && after.messageIdentities.get(alias) === identity,
+        )
+      )
+        continue;
+      oldName = matches[0];
+    }
+    const oldDefinition = oldMessages.get(oldName);
+    if (oldDefinition && definition)
+      yield { name, oldName, definition, oldDefinition };
+  }
 }
 
-function messageOrigins(operation: string, use: Operation, message: string) {
+function exchangeOrigin(operation: string, reply: boolean) {
+  return reply ? ['operations', operation, 'reply'] : ['operations', operation];
+}
+
+function channelOrigins(operation: string, use: Operation, reply: boolean) {
+  const channel = ['channels', use.selectedChannels[0]];
+  const exchange = [...exchangeOrigin(operation, reply), 'channel'];
+  return reply ? [exchange, channel] : [channel, exchange];
+}
+
+function messageOrigins(
+  operation: string,
+  use: Operation,
+  message: string,
+  reply: boolean,
+) {
   return [
-    ...channelOrigins(operation, use).map((origin) => [
+    ...channelOrigins(operation, use, reply).map((origin) => [
       ...origin,
       'messages',
       message,
     ]),
     ...(use.selection ?? [])
       .filter(({ names }) => names.length === 1 && names[0] === message)
-      .map(({ index }) => ['operations', operation, 'messages', index]),
+      .map(({ index }) => [
+        ...exchangeOrigin(operation, reply),
+        'messages',
+        index,
+      ]),
   ];
 }
 
@@ -50,6 +97,7 @@ function serverUses(
   bundle: ComparisonBundle,
   operation: string,
   use: Operation,
+  reply: boolean,
 ) {
   const selected =
     Array.isArray(use.channel.servers) && use.channel.servers.length
@@ -58,7 +106,7 @@ function serverUses(
   const originsByServer = new Map<string, string[][]>();
   if (selected) {
     selected.forEach((_, index) => {
-      const origins = channelOrigins(operation, use).map((origin) => [
+      const origins = channelOrigins(operation, use, reply).map((origin) => [
         ...origin,
         'servers',
         String(index),
@@ -184,14 +232,16 @@ function amqpDestinationChange(
   };
 }
 
-export function observeBindingChanges(
+function observeExchangeBindings(
   baseline: ComparisonBundle,
   revision: ComparisonBundle,
   native: readonly NativePayloadEdit[],
   analyzer: PayloadAnalyzer,
+  reply: boolean,
 ): ChangeObservation[] {
-  const previous = operationUses(baseline.document, baseline.references);
-  const current = operationUses(revision.document, revision.references);
+  const exchanges = reply ? replyUses : operationUses;
+  const previous = exchanges(baseline.document, baseline.references);
+  const current = exchanges(revision.document, revision.references);
   const findings: ChangeObservation[] = [];
   for (const [operation, after] of current) {
     const before = previous.get(operation);
@@ -205,14 +255,15 @@ export function observeBindingChanges(
 
     const route = {
       operation,
+      reply,
       direction: after.direction,
       channel: after.selectedChannels[0],
       address: after.channel.address,
     };
     const channelRoute = { ...route, message: route.channel };
     const channelSources: [Source, Source] = [
-      { bundle: baseline, origins: channelOrigins(operation, before) },
-      { bundle: revision, origins: channelOrigins(operation, after) },
+      { bundle: baseline, origins: channelOrigins(operation, before, reply) },
+      { bundle: revision, origins: channelOrigins(operation, after, reply) },
     ];
     const oldAmqp = record(record(before.channel.bindings)?.amqp);
     const newAmqp = record(record(after.channel.bindings)?.amqp);
@@ -237,34 +288,41 @@ export function observeBindingChanges(
       ),
     );
 
-    const origin = ['operations', operation];
-    const oldOperation = record(
-      resolveSchema(
-        baseline.document,
-        record(baseline.document.operations)?.[operation],
-      ),
-    );
-    const newOperation = record(
-      resolveSchema(
-        revision.document,
-        record(revision.document.operations)?.[operation],
-      ),
-    );
-    findings.push(
-      ...unsupportedBindingChanges(
-        channelRoute,
-        [
-          { bundle: baseline, origins: [origin] },
-          { bundle: revision, origins: [origin] },
-        ],
-        [oldOperation?.bindings, newOperation?.bindings],
-        [],
-        native,
-      ),
-    );
+    if (!reply) {
+      const origin = ['operations', operation];
+      const oldOperation = record(
+        resolveSchema(
+          baseline.document,
+          record(baseline.document.operations)?.[operation],
+        ),
+      );
+      const newOperation = record(
+        resolveSchema(
+          revision.document,
+          record(revision.document.operations)?.[operation],
+        ),
+      );
+      findings.push(
+        ...unsupportedBindingChanges(
+          channelRoute,
+          [
+            { bundle: baseline, origins: [origin] },
+            { bundle: revision, origins: [origin] },
+          ],
+          [oldOperation?.bindings, newOperation?.bindings],
+          [],
+          native,
+        ),
+      );
+    }
 
-    const oldServers = serverUses(baseline, operation, before);
-    for (const [name, server] of serverUses(revision, operation, after)) {
+    const oldServers = serverUses(baseline, operation, before, reply);
+    for (const [name, server] of serverUses(
+      revision,
+      operation,
+      after,
+      reply,
+    )) {
       const oldServer = oldServers.get(name);
       if (!oldServer) continue;
       findings.push(
@@ -278,19 +336,21 @@ export function observeBindingChanges(
       );
     }
 
-    const oldMessages = selectedMessages(before);
-    for (const [message, definition] of selectedMessages(after)) {
-      const oldDefinition = oldMessages.get(message);
-      if (!oldDefinition || !definition) continue;
+    for (const {
+      name: message,
+      oldName,
+      definition,
+      oldDefinition,
+    } of matchedMessages(before, after)) {
       const messageRoute = { ...route, message };
       const messageSources: [Source, Source] = [
         {
           bundle: baseline,
-          origins: messageOrigins(operation, before, message),
+          origins: messageOrigins(operation, before, oldName, reply),
         },
         {
           bundle: revision,
-          origins: messageOrigins(operation, after, message),
+          origins: messageOrigins(operation, after, message, reply),
         },
       ];
       const oldKafka = record(record(oldDefinition.bindings)?.kafka);
@@ -319,4 +379,15 @@ export function observeBindingChanges(
     }
   }
   return findings;
+}
+
+export function observeBindingChanges(
+  baseline: ComparisonBundle,
+  revision: ComparisonBundle,
+  native: readonly NativePayloadEdit[],
+  analyzer: PayloadAnalyzer,
+): ChangeObservation[] {
+  return [false, true].flatMap((reply) =>
+    observeExchangeBindings(baseline, revision, native, analyzer, reply),
+  );
 }

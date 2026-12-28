@@ -9,6 +9,7 @@ import { pathsOverlap, type ChangeObservation } from '../semantic/preview';
 
 export type Route = {
   operation: string;
+  reply: boolean;
   direction: PayloadDirection;
   channel: string;
   address: unknown;
@@ -107,8 +108,13 @@ export function observation(
       stableAliases(path).map((alias) => [alias, path] as const),
     ),
   );
+  const parentAction = route.direction === 'send' ? 'receive' : 'send';
+  const exchange = route.reply
+    ? `reply in the ${route.direction} direction of ${parentAction} operation`
+    : `${route.direction} operation`;
   return {
     operation: route.operation,
+    reply: route.reply,
     direction: route.direction,
     message: route.message,
     payloadPath,
@@ -121,7 +127,7 @@ export function observation(
       ...verdict,
       reason:
         verdict.reason +
-        ` Route "${String(route.address ?? route.channel)}" (${route.direction} operation "${route.operation}").`,
+        ` Route "${String(route.address ?? route.channel)}" (${exchange} "${route.operation}").`,
     },
     native: native.flatMap((edit) => {
       const relative = aliases
