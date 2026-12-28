@@ -13,6 +13,8 @@ import {
   type NativePayloadEdit,
 } from './payload-reconcile';
 
+import { observePayloadChanges, pathsOverlap } from './semantic/preview';
+
 const nativeClassifications = [
   'breaking',
   'non-breaking',
@@ -140,6 +142,82 @@ function toFinding(edit: EffectiveEdit, policy: CompatibilityPolicy): Finding {
   };
 }
 
+export interface PreviewDecision {
+  classification: NativeClassification;
+  action: Decision;
+}
+
+export interface PreviewFinding {
+  project?: string;
+  operation: string;
+  messageName: string;
+  direction: NonNullable<Finding['direction']>;
+  schemaPath: string;
+  ruleId: string;
+  reason: string;
+  analyzer: NonNullable<Finding['analyzer']>;
+  active: (PreviewDecision & Pick<Finding, 'classificationSource' | 'path'>)[];
+  proposed: PreviewDecision;
+  native: (ReturnType<typeof nativeEvidence> & { applicable: boolean })[];
+}
+
+function previewFindings(
+  baseline: ComparisonBundle,
+  revision: ComparisonBundle,
+  policy: CompatibilityPolicy,
+  analyzer: PayloadAnalyzer,
+  native: readonly NativePayloadEdit[],
+  effective: readonly EffectiveEdit[],
+): PreviewFinding[] {
+  return observePayloadChanges(baseline, revision, analyzer, native).map(
+    ({ operation, message, direction, verdict, native }) => {
+      const applicable = new Set(
+        native.filter(({ applicable }) => applicable).map(({ edit }) => edit),
+      );
+      const active = effective
+        .filter((edit) =>
+          edit.operation === undefined
+            ? applicable.has(edit.native)
+            : edit.operation === operation &&
+              edit.messageName === message &&
+              edit.direction === direction &&
+              edit.schemaPath !== undefined &&
+              pathsOverlap(edit.schemaPath, verdict.path),
+        )
+        .map(({ classification, classificationSource, native }) => ({
+          classification,
+          classificationSource,
+          action: contentAction(classification, policy),
+          path: native.path,
+        }));
+      const classification =
+        verdict.result === 'incompatible'
+          ? 'breaking'
+          : verdict.result === 'compatible'
+            ? 'non-breaking'
+            : 'unclassified';
+      return {
+        operation,
+        messageName: message,
+        direction,
+        schemaPath: verdict.path,
+        ruleId: verdict.ruleId,
+        reason: verdict.reason,
+        analyzer: { name: analyzer.name, version: analyzer.version },
+        active,
+        proposed: {
+          classification,
+          action: contentAction(classification, policy),
+        },
+        native: native.map(({ edit, applicable }) => ({
+          ...nativeEvidence(edit),
+          applicable,
+        })),
+      };
+    },
+  );
+}
+
 const differentClassification = (value: NativeClassification) =>
   value === 'breaking' ? 'non-breaking' : 'breaking';
 
@@ -156,6 +234,14 @@ function probeOverrides(overrides: NativeOverride): NativeOverride {
   );
 }
 
+type ComparisonInputs = [
+  baseline: ComparisonBundle,
+  revision: ComparisonBundle,
+  policy: CompatibilityPolicy,
+  override?: NativeOverride,
+  analyzer?: PayloadAnalyzer | null,
+];
+
 export function resolveComparisonEngine(root: string) {
   const tool = resolveAsyncApiTool(root, '@asyncapi/diff');
   const { diff } = tool.load() as {
@@ -167,57 +253,75 @@ export function resolveComparisonEngine(root: string) {
       getOutput(): { changes: NativePayloadEdit[] };
     };
   };
+  function compare(
+    shadow: boolean,
+    ...[
+      baseline,
+      revision,
+      policy,
+      override,
+      analyzer = builtinPayloadAnalyzer,
+    ]: ComparisonInputs
+  ) {
+    const { document: before, references: beforeReferences } = baseline;
+    const { document: after, references: afterReferences } = revision;
+    let native: NativePayloadEdit[];
+    try {
+      native = diff(before, after, {}).getOutput().changes;
+      if (override && Object.keys(override).length) {
+        const effective = diff(before, after, { override }).getOutput().changes;
+        // The native engine exposes classification but not the matched rule.
+        // Change every override's classification while retaining all patterns.
+        // Only edits that match an override can change classification.
+        const probe = diff(before, after, {
+          override: probeOverrides(override),
+        }).getOutput().changes;
+        native = native.map((edit, index) => {
+          const selected = effective[index];
+          const alternate = probe[index];
+          if (
+            selected?.path !== edit.path ||
+            selected.action !== edit.action ||
+            alternate?.path !== edit.path ||
+            alternate.action !== edit.action
+          )
+            throw new Error(
+              'Override classification returned different native edits.',
+            );
+          return selected.type === alternate.type
+            ? edit
+            : { ...edit, override: selected.type };
+        });
+      }
+    } catch (cause) {
+      throw new Error(
+        `@asyncapi/diff could not compare the AsyncAPI bundles: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
+    const effective = analyzer
+      ? reconcilePayloadEdits(before, after, native, analyzer, {
+          before: beforeReferences,
+          after: afterReferences,
+        })
+      : native.map(nativeDecision);
+    return {
+      findings: effective.map((edit) => toFinding(edit, policy)),
+      preview: shadow
+        ? previewFindings(
+            baseline,
+            revision,
+            policy,
+            analyzer ?? builtinPayloadAnalyzer,
+            native,
+            effective,
+          )
+        : [],
+    };
+  }
   return {
     version: tool.version,
-    compare(
-      { document: before, references: beforeReferences }: ComparisonBundle,
-      { document: after, references: afterReferences }: ComparisonBundle,
-      policy: CompatibilityPolicy,
-      override?: NativeOverride,
-      analyzer: PayloadAnalyzer | null = builtinPayloadAnalyzer,
-    ): Finding[] {
-      let native: NativePayloadEdit[];
-      try {
-        native = diff(before, after, {}).getOutput().changes;
-        if (override && Object.keys(override).length) {
-          const effective = diff(before, after, { override }).getOutput()
-            .changes;
-          // The native engine exposes classification but not the matched rule.
-          // Change every override's classification while retaining all patterns.
-          // Only edits that match an override can change classification.
-          const probe = diff(before, after, {
-            override: probeOverrides(override),
-          }).getOutput().changes;
-          native = native.map((edit, index) => {
-            const selected = effective[index];
-            const alternate = probe[index];
-            if (
-              selected?.path !== edit.path ||
-              selected.action !== edit.action ||
-              alternate?.path !== edit.path ||
-              alternate.action !== edit.action
-            )
-              throw new Error(
-                'Override classification returned different native edits.',
-              );
-            return selected.type === alternate.type
-              ? edit
-              : { ...edit, override: selected.type };
-          });
-        }
-      } catch (cause) {
-        throw new Error(
-          `@asyncapi/diff could not compare the AsyncAPI bundles: ${cause instanceof Error ? cause.message : String(cause)}`,
-          { cause },
-        );
-      }
-      const effective = analyzer
-        ? reconcilePayloadEdits(before, after, native, analyzer, {
-            before: beforeReferences,
-            after: afterReferences,
-          })
-        : native.map(nativeDecision);
-      return effective.map((edit) => toFinding(edit, policy));
-    },
+    compare: (...args: ComparisonInputs) => compare(false, ...args).findings,
+    compareWithPreview: (...args: ComparisonInputs) => compare(true, ...args),
   };
 }

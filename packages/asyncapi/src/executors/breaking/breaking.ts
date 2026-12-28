@@ -10,6 +10,7 @@ import { emitReport, finishReport, recordFailure, startReport } from './report';
 import {
   buildComparisonBundle,
   parseComparisonBundle,
+  type ComparisonBundle,
 } from '../../baseline/bundle';
 import { checkHistory } from '../../baseline/policy';
 import { historicalBreakingPolicy } from '../../baseline/historical-breaking-policy';
@@ -56,17 +57,34 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
     ).version;
     const current = await validatedBundle(root, bundle.output);
     report.revision = createHash('sha256').update(current.text).digest('hex');
-    if (options.baselineFile) {
-      const historical = await validatedBundle(root, options.baselineFile);
+    function compare(historical: ComparisonBundle) {
       const engine = resolveComparisonEngine(root);
       report.engine.version = engine.version;
-      report.findings = engine.compare(
-        historical,
-        current,
-        report.policy,
-        override,
-        resolved.payloadAnalyzer === 'none' ? null : undefined,
-      );
+      const analyzer = resolved.payloadAnalyzer === 'none' ? null : undefined;
+      if (resolved.shadow) {
+        const { findings, preview } = engine.compareWithPreview(
+          historical,
+          current,
+          report.policy,
+          override,
+          analyzer,
+        );
+        report.findings.push(...findings);
+        report.shadow = preview.map((finding) => ({ ...finding, project }));
+      } else {
+        report.findings.push(
+          ...engine.compare(
+            historical,
+            current,
+            report.policy,
+            override,
+            analyzer,
+          ),
+        );
+      }
+    }
+    if (options.baselineFile) {
+      compare(await validatedBundle(root, options.baselineFile));
       finishReport(report);
     } else {
       const history = checkHistory(context, ref, options.renames ?? {});
@@ -113,17 +131,7 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
           entry,
           history.read,
         );
-        const engine = resolveComparisonEngine(root);
-        report.engine.version = engine.version;
-        report.findings.push(
-          ...engine.compare(
-            historical,
-            current,
-            report.policy,
-            override,
-            resolved.payloadAnalyzer === 'none' ? null : undefined,
-          ),
-        );
+        compare(historical);
         finishReport(report);
       }
     }

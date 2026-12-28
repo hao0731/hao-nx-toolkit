@@ -10,6 +10,10 @@
       "pattern": "\\S",
       "description": "Git SHA, branch or ref. The fallback is origin/main when no source is configured."
     },
+    "shadow": {
+      "type": "boolean",
+      "description": "Show independent payload comparisons without applying their proposed policy decisions."
+    },
     "payloadAnalyzer": {
       "enum": ["builtin", "none"],
       "description": "Direction-aware payload analyzer. Defaults to builtin when omitted at all levels."

@@ -401,6 +401,34 @@ native matcher can reach the leaf.
 }
 ```
 
+### Preview semantic decisions in shadow mode
+
+Run a normal comparison and repeat it with `--shadow=true` to see what the
+built-in analyzer proposes for the same baseline, revision and effective policy.
+
+```sh
+pnpm nx run order-events:breaking --against="$NX_BASE" --format=json
+pnpm nx run order-events:breaking --against="$NX_BASE" --format=json --shadow=true
+pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --format=json --shadow=true
+```
+
+Shadow mode is opt-in. Set `shadow: true` in the breaking defaults or project
+settings to enable it persistently. Override it with `--shadow=false`. It works
+with a Git baseline or saved bundle. The governance target previews content
+changes for verified renames only.
+
+The active findings, overrides, status, decision and task exit still follow the
+normal comparison. Each JSON `shadow` row includes both the active findings
+associated with a schema change and the proposed semantic classification and
+policy action. The analyzer compares matched payload uses independently of
+native edits, even when a native decision is conclusive or the edit is absent.
+An empty `native` list means no matching native edit. A native `non-breaking`
+entry records an explicit native decision. Several native paths can be listed
+as evidence for a single operation and constraint. Text reports show the same
+comparison and reason. `payloadAnalyzer=none` preserves native-only active
+findings while `--shadow=true` still previews the built-in analyzer. Invalid
+inputs and execution failures fail the task without a completed preview.
+
 ### Compatibility reports
 
 ```sh

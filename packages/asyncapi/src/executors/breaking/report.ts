@@ -2,7 +2,7 @@ import type { ExecutorContext } from '@nx/devkit';
 import { link, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { readWorkspaceFile, workspacePath } from '../../config/files';
-import type { Decision, Finding } from '../../baseline/compare';
+import type { Decision, Finding, PreviewFinding } from '../../baseline/compare';
 import {
   completePolicy,
   type PolicyOrigin,
@@ -25,6 +25,7 @@ export interface Report extends PolicyReport {
   toolVersions: Record<string, string>;
   status: 'pass' | 'breaking' | 'review-required' | 'error' | 'skipped-new';
   findings: Finding[];
+  shadow?: PreviewFinding[];
 }
 
 export function startReport(project: string): Report {
@@ -44,6 +45,7 @@ export function startReport(project: string): Report {
 }
 
 export function recordFailure(report: Report, error: unknown) {
+  delete report.shadow;
   report.status = 'error';
   report.decision = 'fail';
   report.success = false;
@@ -247,6 +249,30 @@ export async function emitReport(
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
+    }
+    if (report.shadow) {
+      console.log(
+        `Shadow preview (advisory): ${report.shadow.length} observations.`,
+      );
+      for (const row of report.shadow) {
+        const active =
+          row.active
+            .map(
+              ({ classification, action, classificationSource }) =>
+                `${classification}/${action}${classificationSource === 'override' ? ' (override)' : ''}`,
+            )
+            .join(', ') || 'no active finding';
+        const native =
+          row.native
+            .map(
+              (edit) =>
+                `${edit.nativeClassification} ${edit.nativeAction} ${edit.path || '/'}${edit.overrideClassification ? ' overridden to ' + edit.overrideClassification : ''}${edit.applicable ? '' : ' (related alias)'}`,
+            )
+            .join(', ') || 'no matching edit';
+        console.log(
+          `[shadow] ${row.project ?? report.project} ${row.operation} ${row.direction} ${row.messageName} ${row.schemaPath || '/'} (${row.ruleId}, ${row.analyzer.name}@${row.analyzer.version}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
+        );
+      }
     }
   }
 }
