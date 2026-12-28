@@ -916,7 +916,7 @@ it.each([
       additionalProperties: { type: 'integer' },
       properties: { note: { type: 'string' } },
     },
-    '/properties',
+    '/properties/note',
     'incompatible',
     'incompatible',
   ],

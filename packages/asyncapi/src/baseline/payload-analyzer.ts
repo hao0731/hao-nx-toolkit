@@ -83,36 +83,44 @@ function compareValues(
   if (changed.length === 0) return [];
   const [source, target] =
     direction === 'send' ? [after, before] : [before, after];
-  let fits =
-    validValueConstraints(source) && validValueConstraints(target)
-      ? scalarSubset(source, target)
+  const valid = validValueConstraints(source) && validValueConstraints(target);
+  return changed.map((key) => {
+    // Keep the source's interacting restrictions and ask whether any of its
+    // values violates this target keyword.
+    const fits = valid
+      ? valuesFit(source, { [key]: target[key] }, ancestors)
       : undefined;
-  if (fits !== undefined) {
-    for (const kind of ['array', 'object'] as const) {
-      if (
-        !canContainCollection(source, kind) ||
-        canContainCollection(target, kind)
-      )
-        continue;
-      const possible = populationFeasibility(
-        collectionPopulation(source, kind, ancestors),
-      );
-      if (possible === 'feasible') fits = false;
-      else if (possible === 'unknown' && fits) fits = undefined;
-    }
-  }
-  const result =
-    fits === undefined ? 'unknown' : fits ? 'compatible' : 'incompatible';
-  return changed.map((key) =>
-    finding(
-      result,
+    return finding(
+      resultFor(fits),
       path + pointer(key),
       valueRule(key),
       key === 'type'
         ? `The ${direction} payload type changed from ${String(before.type)} to ${String(after.type)}.`
-        : `The ${direction} payload constraint "${key}" changed.${fits === undefined ? '' : fits ? ' The target accepts the source values.' : ' The source permits values the target rejects.'}`,
-    ),
-  );
+        : `The ${direction} payload constraint "${key}" changed.${fits === undefined ? '' : fits ? ' All source values satisfy this target constraint.' : ' Some source values violate this target constraint.'}`,
+    );
+  });
+}
+
+function valuesFit(
+  source: Schema,
+  target: Schema,
+  ancestors: readonly Schema[],
+): boolean | undefined {
+  if (!scalarSubset(source, target)) return false;
+  let fits: boolean | undefined = true;
+  for (const kind of ['array', 'object'] as const) {
+    if (
+      !canContainCollection(source, kind) ||
+      canContainCollection(target, kind)
+    )
+      continue;
+    const possible = populationFeasibility(
+      collectionPopulation(source, kind, ancestors),
+    );
+    if (possible === 'feasible') return false;
+    if (possible === 'unknown') fits = undefined;
+  }
+  return fits;
 }
 
 type Schema = Record<string, unknown>;
@@ -318,7 +326,6 @@ function cardinalityFindings(
     kind === 'array'
       ? (['minItems', 'maxItems', 'uniqueItems'] as const)
       : (['minProperties', 'maxProperties'] as const);
-  const sizeFits = populationFits(population, range(target, keys[0], keys[1]));
   const duplicates =
     source.uniqueItems !== true && target.uniqueItems === true
       ? populationFeasibility(population, 2)
@@ -332,7 +339,10 @@ function cardinalityFindings(
           : duplicates === 'feasible'
             ? false
             : undefined
-        : sizeFits;
+        : populationFits(
+            population,
+            range({ [key]: target[key] }, keys[0], keys[1]),
+          );
     return [
       finding(
         resultFor(fits),
@@ -513,12 +523,13 @@ function compareObject(
     );
   }
 
-  if ((before.properties === undefined) !== (after.properties === undefined)) {
+  if (
+    propertyFindings.length === 0 &&
+    (before.properties === undefined) !== (after.properties === undefined)
+  ) {
     findings.push(
       finding(
-        propertyFindings.some(({ result }) => result === 'unknown')
-          ? 'unknown'
-          : resultOf(propertyFindings),
+        'compatible',
         path + '/properties',
         'payload-properties-changed',
         'The declared property map changed.',

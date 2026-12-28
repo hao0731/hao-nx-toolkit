@@ -6,6 +6,8 @@ The built-in analyzer compares matched AsyncAPI 3.0.0 message payloads in `break
 
 The analyzer compares JSON types, scalar `const` and `enum` values, numeric bounds and `multipleOf`, string lengths, and homogeneous array items, bounds and uniqueness. For objects it considers declared and required properties, property counts, and boolean or schema-valued `additionalProperties`.
 
+Simultaneous scalar and size changes are reported per keyword. Each result accounts for the full source schema and identifies whether its values can violate the corresponding target constraint. Declared properties are reported by name even when the native diff records one change for the entire property map.
+
 - An `allOf` intersection must be representable using supported constraints. An object key is checked against each branch’s own property map and additional property rules.
 - An `anyOf` is the union of the branch values. Reordering and provably redundant branches are compatible. If coverage depends on a combination of branches beyond the supported comparisons, the change requires review.
 - A supported `oneOf` uses object branches with required, mutually exclusive tag values. A discriminator name or an optional tag cannot establish that exactly one branch accepts a value.

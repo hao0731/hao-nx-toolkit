@@ -217,7 +217,7 @@ it('keeps a nested edit under a non-string enum for review alongside a separate 
   ]);
 });
 
-it('classifies a whole properties-map addition only when its child changes are supported', () => {
+it('retains native properties-map evidence for each declared property result', () => {
   function document(payload: Record<string, unknown>) {
     const channel = { messages: { message: { payload } } };
     return {
@@ -225,25 +225,35 @@ it('classifies a whole properties-map addition only when its child changes are s
       operations: { publish: { action: 'send', channel } },
     };
   }
-  const path = '/channels/events/messages/message/payload/properties';
-  const before = document({ type: 'object' });
-  for (const [properties, classification] of [
-    [{ note: { type: 'string' } }, 'non-breaking'],
-    [
-      { note: { type: 'string' }, other: { oneOf: [{ type: 'integer' }] } },
-      'unclassified',
-    ],
-  ] as const) {
-    const after = document({ type: 'object', properties });
-    expect(
-      reconcilePayloadEdits(
-        before,
-        after,
-        [{ path, type: 'unclassified', action: 'add', after: properties }],
-        builtinPayloadAnalyzer,
-      ),
-    ).toEqual([expect.objectContaining({ classification })]);
-  }
+  const properties = {
+    note: { type: 'string' },
+    other: { oneOf: [{ type: 'integer' }] },
+  };
+  const edit: NativePayloadEdit = {
+    path: '/channels/events/messages/message/payload/properties',
+    type: 'unclassified',
+    action: 'add',
+    after: properties,
+  };
+  expect(
+    reconcilePayloadEdits(
+      document({ type: 'object' }),
+      document({ type: 'object', properties }),
+      [edit],
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      schemaPath: '/properties/note',
+      classification: 'non-breaking',
+      nativeEdits: [edit],
+    }),
+    expect.objectContaining({
+      schemaPath: '/properties/other',
+      classification: 'unclassified',
+      nativeEdits: [edit],
+    }),
+  ]);
 });
 
 it.each([
