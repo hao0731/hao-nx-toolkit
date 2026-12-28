@@ -1,4 +1,8 @@
 import type { PayloadDirection } from './payload-analyzer';
+import {
+  referencePaths,
+  type PayloadReferenceDocuments,
+} from './payload-references';
 import { pointer, pointerSegment } from './pointer';
 
 type Document = Record<string, unknown>;
@@ -28,10 +32,7 @@ function resolve(document: Document, value: unknown): Document | undefined {
 
 type PayloadUse = {
   operation: string;
-  operationDefinition: Document;
   channelName: string;
-  channel: Document;
-  messageDefinition: Document;
   selectionIndexes: string[];
   message: string;
   direction?: PayloadDirection;
@@ -88,10 +89,7 @@ function documentUses(document: Document) {
       for (const [channelName] of channelNames) {
         uses.set(JSON.stringify([operation, channelName, message]), {
           operation,
-          operationDefinition: definition,
           channelName,
-          channel,
-          messageDefinition: definitionMessage,
           selectionIndexes:
             selection?.flatMap((selected, index) =>
               selected === definitionMessage ? [String(index)] : [],
@@ -107,59 +105,53 @@ function documentUses(document: Document) {
   return uses;
 }
 
-function appliesToUse(document: Document, path: string, use: PayloadUse) {
-  const segments = path.slice(1).split('/').map(pointerSegment);
-  const component = segments[0] === 'components';
-  const [section, name, role, key, message] = component
-    ? segments.slice(1)
-    : segments;
-  const definition = (collection: unknown) =>
-    resolve(document, record(collection)?.[name]);
-  const components = record(document.components);
-  switch (section) {
-    case 'schemas':
-      return component;
-    case 'messages':
-      return (
-        component && definition(components?.messages) === use.messageDefinition
+function referenceScope(document: Document, use: PayloadUse) {
+  const message = ['messages', use.message];
+  const suffix =
+    use.schemaFormat === undefined ? ['payload'] : ['payload', 'schema'];
+  const origins = [
+    ['channels', use.channelName, ...message, ...suffix],
+    ['operations', use.operation, 'channel', ...message, ...suffix],
+    ...use.selectionIndexes.map((index) => [
+      'operations',
+      use.operation,
+      'messages',
+      index,
+      ...suffix,
+    ]),
+  ];
+  const cache = new Map<string, Set<string>>();
+  return (relative: string) => {
+    let paths = cache.get(relative);
+    if (!paths) {
+      paths = new Set(
+        origins.flatMap((origin) => referencePaths(document, origin, relative)),
       );
-    case 'channels':
-      return (
-        (component
-          ? definition(components?.channels) === use.channel
-          : name === use.channelName) &&
-        role === 'messages' &&
-        key === use.message
-      );
-    case 'operations':
-      return (
-        (component
-          ? definition(components?.operations) === use.operationDefinition
-          : name === use.operation) &&
-        ((role === 'channel' &&
-          key === 'messages' &&
-          message === use.message) ||
-          (role === 'messages' && use.selectionIndexes.includes(key)))
-      );
-    default:
-      return false;
-  }
+      cache.set(relative, paths);
+    }
+    return paths;
+  };
 }
 
-export function matchPayloadUses(before: Document, after: Document) {
+export function matchPayloadUses(
+  before: Document,
+  after: Document,
+  references: PayloadReferenceDocuments,
+) {
   const previous = documentUses(before);
   const pairs = [];
   for (const [key, current] of documentUses(after)) {
     const prior = previous.get(key);
     if (!prior) continue;
+    const priorScope = referenceScope(references.before, prior);
+    const currentScope = referenceScope(references.after, current);
     pairs.push({
-      operation: current.operation,
-      applies(path: string) {
+      applies(path: string, relative: string) {
         return (
-          appliesToUse(before, path, prior) &&
-          appliesToUse(after, path, current)
+          priorScope(relative).has(path) && currentScope(relative).has(path)
         );
       },
+      operation: current.operation,
       message: current.message,
       direction:
         prior.direction === current.direction &&
@@ -218,11 +210,10 @@ export function pathsRelativeTo(
         (role === 'channel' &&
           collection[3] === 'messages' &&
           aliasedField === 'payload')));
-  if (!component && !messagePayload) return { evidence: [], scope: [] };
+  if (!component && !messagePayload) return [];
 
   let cursor: unknown = document;
   let evidence: string[] = [];
-  let componentScope: string[] = [];
   for (let index = 0; index <= segments.length; index++) {
     const suffix =
       index < segments.length ? '/' + segments.slice(index).join('/') : '';
@@ -230,22 +221,14 @@ export function pathsRelativeTo(
     if (schema && component) {
       const occurrences = schemas.get(schema);
       const paths = occurrences?.map((relative) => relative + suffix);
-      // Only the named component scopes its decision. Deeper shared schema
-      // objects can supply evidence for other paths without inheriting it.
-      if (index === 3) componentScope = paths ?? [];
       if (paths) evidence = paths;
     }
-    if (cursor === root) {
-      return {
-        evidence: [suffix],
-        scope: component ? componentScope : [suffix],
-      };
-    }
+    if (cursor === root) return [suffix];
     cursor = (cursor as Document | undefined)?.[
       pointerSegment(segments[index] ?? '')
     ];
   }
-  return { evidence, scope: componentScope };
+  return evidence;
 }
 
 // Start at the schema roots visited by the parser's anonymous naming pass.

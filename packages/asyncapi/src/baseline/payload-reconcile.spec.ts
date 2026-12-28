@@ -1,9 +1,22 @@
 import { expect, it } from 'vitest';
-import { builtinPayloadAnalyzer } from './payload-analyzer';
 import {
-  reconcilePayloadEdits,
+  builtinPayloadAnalyzer,
+  type PayloadAnalyzer,
+} from './payload-analyzer';
+import {
+  reconcilePayloadEdits as reconcile,
   type NativePayloadEdit,
 } from './payload-reconcile';
+
+function reconcilePayloadEdits(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  edits: NativePayloadEdit[],
+  analyzer: PayloadAnalyzer,
+  references = { before, after },
+) {
+  return reconcile(before, after, edits, analyzer, references);
+}
 
 function sharedDocument(values: string[]) {
   const payload = { type: 'string', enum: values };
@@ -576,6 +589,8 @@ function mixedChannelDocument(type: string) {
   };
 }
 
+const ref = (path: string) => ({ $ref: '#' + path });
+
 function typeEdit(path: string): NativePayloadEdit {
   return {
     path,
@@ -686,12 +701,24 @@ it('does not apply a component message decision to a separate message sharing it
   };
   const second = typeEdit('/components/messages/Second/payload/type');
   const native = [first, second];
+  const raw = (type: string) => ({
+    channels: {
+      events: {
+        messages: {
+          first: ref('/components/messages/First'),
+          second: ref('/components/messages/Second'),
+        },
+      },
+    },
+    components: sharedMessagesDocument(type).components,
+  });
   expect(
     reconcilePayloadEdits(
       sharedMessagesDocument('string'),
       sharedMessagesDocument('integer'),
       native,
       builtinPayloadAnalyzer,
+      { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
     expect.objectContaining({
@@ -748,12 +775,23 @@ it('honors an override on a shared schema across both channels', () => {
     typeEdit('/channels/public/messages/emit/payload/type'),
     shared,
   ];
+  function raw(type: string) {
+    const payload = ref('/components/schemas/Body');
+    return {
+      channels: {
+        orders: { messages: { done: { payload } } },
+        public: { messages: { emit: { payload } } },
+      },
+      components: { schemas: { Body: { type } } },
+    };
+  }
   expect(
     reconcilePayloadEdits(
       mixedChannelDocument('string'),
       mixedChannelDocument('integer'),
       native,
       builtinPayloadAnalyzer,
+      { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
     expect.objectContaining({
@@ -790,6 +828,35 @@ it('scopes a nested override to each occurrence of its component schema', () => 
     };
   }
 
+  function raw(type: string) {
+    const Id = ref('/components/schemas/Id');
+    const Done = ref('/components/schemas/Done');
+    return {
+      channels: {
+        orders: {
+          messages: { done: { payload: ref('/components/schemas/Wrapper') } },
+        },
+        public: {
+          messages: { emit: { payload: ref('/components/schemas/Emit') } },
+        },
+      },
+      components: {
+        schemas: {
+          Id: { type },
+          Done: { properties: { orderId: Id } },
+          Emit: { properties: { eventId: Id } },
+          Wrapper: {
+            properties: {
+              first: Done,
+              list: { items: Done },
+              backup: Id,
+            },
+          },
+        },
+      },
+    };
+  }
+
   const nested: NativePayloadEdit = {
     ...typeEdit('/components/schemas/Done/properties/orderId/type'),
     override: 'non-breaking',
@@ -818,6 +885,7 @@ it('scopes a nested override to each occurrence of its component schema', () => 
       document('integer'),
       native,
       builtinPayloadAnalyzer,
+      { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
     expect.objectContaining({
@@ -838,6 +906,62 @@ it('scopes a nested override to each occurrence of its component schema', () => 
       operation: 'emit',
       schemaPath: '/properties/eventId/type',
       native: eventId,
+    }),
+  ]);
+});
+
+it('maintains both directional findings when a revision stops using an overridden schema alias', () => {
+  const before = mixedChannelDocument('string');
+  const after = mixedChannelDocument('integer');
+  function raw(type: string, ordersTarget: string) {
+    return {
+      channels: {
+        orders: { messages: { done: { payload: ref(ordersTarget) } } },
+        public: {
+          messages: { emit: { payload: ref('/components/schemas/Body') } },
+        },
+      },
+      components: {
+        schemas: {
+          Body: { type },
+          Alias: ref('/components/schemas/Body'),
+        },
+      },
+    };
+  }
+  const override: NativePayloadEdit = {
+    ...typeEdit('/components/schemas/Alias/type'),
+    override: 'non-breaking',
+  };
+  const orders = typeEdit('/channels/orders/messages/done/payload/type');
+  const publicEvents = typeEdit('/channels/public/messages/emit/payload/type');
+  expect(
+    reconcilePayloadEdits(
+      before,
+      after,
+      [override, orders, publicEvents],
+      builtinPayloadAnalyzer,
+      {
+        before: raw('string', '/components/schemas/Alias'),
+        after: raw('integer', '/components/schemas/Body'),
+      },
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      classificationSource: 'override',
+      native: override,
+    }),
+    expect.objectContaining({
+      operation: 'consume',
+      direction: 'receive',
+      classification: 'breaking',
+      native: orders,
+    }),
+    expect.objectContaining({
+      operation: 'publish',
+      direction: 'send',
+      classification: 'breaking',
+      native: publicEvents,
     }),
   ]);
 });

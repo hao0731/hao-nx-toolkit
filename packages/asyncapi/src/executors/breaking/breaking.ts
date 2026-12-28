@@ -5,10 +5,12 @@ import { readWorkspaceFile } from '../../config/files';
 import { collectLocalDocuments } from '../../config/sources';
 import { resolveAsyncApiContract } from '../../devkit';
 import { validateContractFilePath } from '../../generators/paths';
-import { validateDocument } from '../../tools/parser';
 import { resolveAsyncApiTool } from '../../tools/resolve';
 import { emitReport, finishReport, recordFailure, startReport } from './report';
-import { buildComparisonBundle } from '../../baseline/bundle';
+import {
+  buildComparisonBundle,
+  parseComparisonBundle,
+} from '../../baseline/bundle';
 import { checkHistory } from '../../baseline/policy';
 import { historicalBreakingPolicy } from '../../baseline/historical-breaking-policy';
 import { resolveBreakingOptions, type BreakingOptions } from './options';
@@ -27,8 +29,7 @@ async function validatedBundle(root: string, file: string) {
       `AsyncAPI bundle "${path}" has an external reference "${pathToRead}". Supply a self-contained bundle.`,
     );
   });
-  const parsed = await validateDocument(root, path, text);
-  return { text, document: parsed.json() };
+  return parseComparisonBundle(root, path, text);
 }
 
 const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
@@ -60,8 +61,8 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
       const engine = resolveComparisonEngine(root);
       report.engine.version = engine.version;
       report.findings = engine.compare(
-        historical.document,
-        current.document,
+        historical,
+        current,
         report.policy,
         override,
         resolved.payloadAnalyzer === 'none' ? null : undefined,
@@ -117,7 +118,7 @@ const breaking: PromiseExecutor<BreakingOptions> = async (command, context) => {
         report.findings.push(
           ...engine.compare(
             historical,
-            current.document,
+            current,
             report.policy,
             override,
             resolved.payloadAnalyzer === 'none' ? null : undefined,

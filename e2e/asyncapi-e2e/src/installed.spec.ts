@@ -979,6 +979,182 @@ it(
   420_000,
 );
 
+it.each(['schema alias', 'message alias', 'inline schema pointer'] as const)(
+  'scopes an installed component override through the reference path (%s)',
+  (kind) =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx }) => {
+      const name = 'alias-events';
+      const directory = join(workspace, 'contracts/asyncapi', name);
+      const entry = join(directory, 'asyncapi.json');
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, 'package.json'),
+        JSON.stringify({
+          name,
+          nx: { metadata: { asyncapi: { entry: 'asyncapi.json' } } },
+        }),
+      );
+      const ref = (path: string) => ({ $ref: '#' + path });
+      const id = { type: 'string' };
+      const schema = '/components/schemas/';
+      const message = '/components/messages/';
+      const nested = schema + 'Done/properties/orderId';
+      const { orders, events, components, override, shared } = {
+        'schema alias': {
+          orders: { payload: ref(schema + 'Done') },
+          events: { payload: ref(schema + 'Id') },
+          components: { schemas: { Id: id, Done: ref(schema + 'Id') } },
+          override: schema + 'Done/type',
+          shared: schema + 'Id/type',
+        },
+        'message alias': {
+          orders: ref(message + 'Done'),
+          events: ref(message + 'Base'),
+          components: {
+            messages: { Base: { payload: id }, Done: ref(message + 'Base') },
+          },
+          override: message + 'Done/payload/type',
+          shared: message + 'Base/payload/type',
+        },
+        'inline schema pointer': {
+          orders: { payload: ref(schema + 'Done') },
+          events: { payload: ref(nested) },
+          components: {
+            schemas: {
+              Done: { type: 'object', properties: { orderId: id } },
+            },
+          },
+          override: nested + '/type',
+          shared: nested + '/type',
+        },
+      }[kind];
+      const document = {
+        asyncapi: '3.0.0',
+        info: { title: 'Alias events', version: '1.0.0' },
+        channels: {
+          orders: { address: 'orders', messages: { done: orders } },
+          public: { address: 'public', messages: { event: events } },
+        },
+        operations: {
+          consume: {
+            action: 'receive',
+            channel: ref('/channels/orders'),
+            messages: [ref('/channels/orders/messages/done')],
+          },
+          emit: {
+            action: 'send',
+            channel: ref('/channels/public'),
+            messages: [ref('/channels/public/messages/event')],
+          },
+        },
+        components,
+      };
+      await writeFile(entry, JSON.stringify(document));
+      await nx(['run', name + ':bundle', '--output-style=static']);
+      await cp(
+        join(workspace, 'dist/contracts/asyncapi', name, 'asyncapi.yaml'),
+        join(workspace, 'alias-baseline.yaml'),
+      );
+      id.type = 'integer';
+      await writeFile(entry, JSON.stringify(document));
+
+      const rule = {
+        add: 'non-breaking',
+        remove: 'non-breaking',
+        edit: 'non-breaking',
+      };
+      const compare = async (path: string, ...options: string[]) => {
+        const parts = path.split('/');
+        await writeFile(
+          join(workspace, 'alias-rules.json'),
+          JSON.stringify(
+            Object.fromEntries(
+              parts
+                .slice(2)
+                .map((_, index) => [parts.slice(0, index + 3).join('/'), rule]),
+            ),
+          ),
+        );
+        return nx([
+          'run',
+          name + ':breaking',
+          '--baselineFile=alias-baseline.yaml',
+          '--overrideFile=alias-rules.json',
+          '--format=json',
+          '--reportFile=reports/{protocol}/{projectName}.json',
+          '--output-style=static',
+          ...options,
+        ]);
+      };
+      const readReport = async () =>
+        JSON.parse(
+          await readFile(
+            join(workspace, 'reports/asyncapi', name + '.json'),
+            'utf8',
+          ),
+        );
+      const overrideFinding = (path: string) => ({
+        path,
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        nativeClassification: 'unclassified',
+        before: 'string',
+        after: 'integer',
+      });
+      const publicPath = '/channels/public/messages/event/payload/type';
+      if (kind !== 'inline schema pointer') {
+        await expect(compare(override)).rejects.toMatchObject({ exitCode: 1 });
+        expect(await readReport()).toMatchObject({
+          decision: 'fail',
+          findings: [
+            overrideFinding(override),
+            {
+              path: publicPath,
+              operation: 'emit',
+              classification: 'breaking',
+              classificationSource: 'payload-analyzer',
+              nativeClassification: 'unclassified',
+              nativeEdits: expect.arrayContaining([
+                expect.objectContaining({ path: override }),
+                expect.objectContaining({ path: shared }),
+              ]),
+            },
+          ],
+        });
+      }
+      await compare(shared);
+      expect(await readReport()).toMatchObject({
+        decision: 'pass',
+        findings: [overrideFinding(shared)],
+      });
+      if (kind === 'schema alias') {
+        await expect(
+          compare(override, '--payloadAnalyzer=none'),
+        ).rejects.toMatchObject({ exitCode: 1 });
+        const report = await readReport();
+        expect(report).toMatchObject({
+          decision: 'fail',
+          findings: expect.arrayContaining([
+            expect.objectContaining(overrideFinding(override)),
+            expect.objectContaining({
+              path: publicPath,
+              classification: 'unclassified',
+              classificationSource: 'native',
+            }),
+          ]),
+        });
+        expect(report.findings).not.toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              classificationSource: 'payload-analyzer',
+            }),
+          ]),
+        );
+      }
+    }),
+  120_000,
+);
+
 it(
   'reconciles shared payload edits for selected operations across Git, artifacts and a verified rename',
   () =>

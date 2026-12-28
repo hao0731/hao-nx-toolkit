@@ -1,3 +1,4 @@
+import type { ComparisonBundle } from './bundle';
 import type { PolicyReport } from './compatibility-policy';
 import { readWorkspaceFile } from '../config/files';
 import { resolveAsyncApiTool } from '../tools/resolve';
@@ -169,8 +170,8 @@ export function resolveComparisonEngine(root: string) {
   return {
     version: tool.version,
     compare(
-      before: Document,
-      after: Document,
+      { document: before, references: beforeReferences }: ComparisonBundle,
+      { document: after, references: afterReferences }: ComparisonBundle,
       policy: CompatibilityPolicy,
       override?: NativeOverride,
       analyzer: PayloadAnalyzer | null = builtinPayloadAnalyzer,
@@ -211,7 +212,10 @@ export function resolveComparisonEngine(root: string) {
         );
       }
       const effective = analyzer
-        ? reconcilePayloadEdits(before, after, native, analyzer)
+        ? reconcilePayloadEdits(before, after, native, analyzer, {
+            before: beforeReferences,
+            after: afterReferences,
+          })
         : native.map(nativeDecision);
       return effective.map((edit) => toFinding(edit, policy));
     },

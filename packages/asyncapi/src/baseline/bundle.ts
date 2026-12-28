@@ -1,8 +1,26 @@
 import { join } from 'node:path';
 import { preserveComponentReferences } from '../config/preserve-component-references';
 import { collectLocalDocuments } from '../config/sources';
+import { parseYamlConfig } from '../config/yaml';
 import { validateDocument, withStagedDocuments } from '../tools/parser';
 import { resolveAsyncApiTool } from '../tools/resolve';
+
+export async function parseComparisonBundle(
+  root: string,
+  entry: string,
+  text: string,
+) {
+  const parsed = await validateDocument(root, entry, text);
+  return {
+    text,
+    document: parsed.json(),
+    references: parseYamlConfig(text, entry),
+  };
+}
+
+export type ComparisonBundle = Awaited<
+  ReturnType<typeof parseComparisonBundle>
+>;
 
 export async function buildComparisonBundle(
   root: string,
@@ -27,6 +45,6 @@ export async function buildComparisonBundle(
         `Bundle for "${entry}" references "${path}". Supply a self-contained baselineFile.`,
       );
     });
-    return (await validateDocument(root, entry, text)).json();
+    return parseComparisonBundle(root, entry, text);
   });
 }

@@ -3,6 +3,7 @@ import type {
   PayloadDirection,
   PayloadFinding,
 } from './payload-analyzer';
+import type { PayloadReferenceDocuments } from './payload-references';
 import {
   indexDocumentSchemas,
   indexPayloadSchemas,
@@ -85,12 +86,13 @@ export function reconcilePayloadEdits(
   after: Document,
   edits: NativePayloadEdit[],
   analyzer: PayloadAnalyzer,
+  references: PayloadReferenceDocuments,
 ): EffectiveEdit[] {
   const results: EffectiveEdit[] = [];
   const consumed = new Set<NativePayloadEdit>();
   const authoritative = new Map<NativePayloadEdit, Set<NativePayloadEdit>>();
   const unresolved = new Set<NativePayloadEdit>();
-  for (const use of matchPayloadUses(before, after)) {
+  for (const use of matchPayloadUses(before, after, references)) {
     const priorSchemas = indexPayloadSchemas(use.before);
     const currentSchemas = indexPayloadSchemas(use.after);
     const occurrences = new Map<string, Map<NativePayloadEdit, boolean>>();
@@ -107,16 +109,10 @@ export function reconcilePayloadEdits(
         use.after,
         currentSchemas,
       );
-      const applies = use.applies(edit.path);
-      for (const relative of prior.evidence) {
-        if (!current.evidence.includes(relative)) continue;
+      for (const relative of prior) {
+        if (!current.includes(relative)) continue;
         const group = occurrences.get(relative) ?? new Map();
-        group.set(
-          edit,
-          applies &&
-            prior.scope.includes(relative) &&
-            current.scope.includes(relative),
-        );
+        group.set(edit, use.applies(edit.path, relative));
         occurrences.set(relative, group);
       }
     }
