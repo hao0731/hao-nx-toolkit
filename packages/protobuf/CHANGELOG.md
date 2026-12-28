@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
 - Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks and verified rename comparisons. Reports include policy provenance. Use the default `current` with standalone Buf images.
 

@@ -1,6 +1,6 @@
 # OpenAPI changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
 - Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks, including verified renames. Reports include policy provenance. The default remains `current`.
 
