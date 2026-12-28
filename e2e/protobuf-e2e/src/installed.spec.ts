@@ -1179,7 +1179,7 @@ message Detail { string value = 1; }
           );
         const renamedFinding = {
           project: 'renamed-api',
-          policy: { mode: 'warn' },
+          policy: { mode: 'warn', source: 'current' },
           ruleId: 'FIELD_SAME_TYPE',
           classification: 'breaking',
           action: 'warn',
