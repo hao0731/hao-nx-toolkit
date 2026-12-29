@@ -12,6 +12,14 @@ Simultaneous scalar and size changes are reported per keyword. Each result accou
 - An `anyOf` is the union of the branch values. Reordering and provably redundant branches are compatible. If coverage depends on a combination of branches beyond the supported comparisons, the change requires review.
 - A supported `oneOf` uses object branches with required, mutually exclusive tag values. A discriminator name or an optional tag cannot establish that exactly one branch accepts a value.
 
+When checking whether a source object can contain a changed property, the
+analyzer can establish that a required sibling array has valid items when
+its `oneOf` branches have disjoint scalar types and meet the array bounds.
+If the sibling can be omitted or the array can be empty, an item value is
+unnecessary. Object size constraints can force an otherwise optional
+property to be present. A necessary sibling that remains unresolved can
+still prevent proof of a break.
+
 Changes involving `pattern`, `format`, `not`, `if`, `then`, or `else` can require review when the analyzer cannot establish their effect on containment. A description edit with unchanged pattern and format restrictions produces no additional review. Recursive references, unsupported interactions, and exceeded traversal or composition limits can also prevent a proof. The analyzer reports these cases for review and retains proven findings on unaffected paths.
 
 A validated self-contained saved baseline can preserve recursive local

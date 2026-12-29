@@ -23,7 +23,9 @@ import {
 } from './schema/collection';
 import {
   canContainCollection,
+  permitsKind,
   scalarCardinality,
+  scalarKinds,
   scalarSubset,
   validValueConstraints,
   valueKeywords,
@@ -38,6 +40,7 @@ export interface PayloadInput {
   after: unknown;
   schemaFormat?: string;
   direction: PayloadDirection;
+  originalSchemas?: { before: unknown; after: unknown };
 }
 
 export interface PayloadFinding {
@@ -204,7 +207,7 @@ function schemaCapacity(
   )
     return unknownCapacity;
   if (compositionKeywords.some((key) => schema[key] !== undefined)) {
-    const alternatives = normalizeAlternatives(schema, ancestors);
+    const alternatives = normalizeAlternatives(schema, ancestors, 'capacity');
     if (!alternatives) return unknownCapacity;
     const capacity = { ...emptyCapacity };
     for (const alternative of alternatives) {
@@ -665,6 +668,7 @@ function normalizeIntersection(
 function normalizeAlternatives(
   schema: Schema,
   ancestors: readonly Schema[],
+  purpose: 'containment' | 'capacity' = 'containment',
 ): Schema[] | undefined {
   const work = { remaining: maxSchemaVisits };
   const { anyOf, oneOf, ...parent } = schema;
@@ -700,11 +704,29 @@ function normalizeAlternatives(
       alternatives.some((branch, index) =>
         alternatives
           .slice(0, index)
-          .some((other) => !hasExclusiveTag(branch, other)),
+          .some(
+            (other) =>
+              !hasExclusiveTag(branch, other) &&
+              !(purpose === 'capacity' && disjointScalarTypes(branch, other)),
+          ),
       ))
   )
     return undefined;
   return alternatives;
+}
+
+// Capacity needs a lower bound on valid values. Pairwise disjoint scalar
+// types let us count oneOf branches as a union for this purpose.
+function disjointScalarTypes(left: Schema, right: Schema): boolean {
+  return (
+    [left, right].every(
+      (schema) =>
+        !permitsKind(schema, 'object') && !permitsKind(schema, 'array'),
+    ) &&
+    scalarKinds.every(
+      (kind) => !permitsKind(left, kind) || !permitsKind(right, kind),
+    )
+  );
 }
 
 function tagValues(schema: unknown): unknown[] | undefined {
@@ -1026,7 +1048,7 @@ export const builtinPayloadAnalyzer: PayloadAnalyzer = {
   name: 'builtin',
   version: '1',
   formatFor: effectiveSchemaFormat,
-  analyze: ({ before, after, direction, schemaFormat }) => {
+  analyze: ({ before, after, direction, schemaFormat, originalSchemas }) => {
     const { dialect } = effectiveSchemaFormat(schemaFormat);
     if (!dialect) {
       return [
@@ -1039,12 +1061,18 @@ export const builtinPayloadAnalyzer: PayloadAnalyzer = {
       ];
     }
     if (
-      !schemaValuesEqual(before, after) &&
-      mayHaveIdentifierReferences(before, after)
+      (!schemaValuesEqual(before, after) ||
+        (originalSchemas &&
+          !schemaValuesEqual(originalSchemas.before, originalSchemas.after))) &&
+      mayHaveIdentifierReferences(before, after, originalSchemas)
     ) {
       if (dialect === 'json-schema-draft-07') {
-        const previous = resolveIdentifierReferences(before);
-        const current = resolveIdentifierReferences(after);
+        const previous = resolveIdentifierReferences(
+          originalSchemas?.before ?? before,
+        );
+        const current = resolveIdentifierReferences(
+          originalSchemas?.after ?? after,
+        );
         if (previous && current)
           return walkSchemas(previous, current, direction);
       }

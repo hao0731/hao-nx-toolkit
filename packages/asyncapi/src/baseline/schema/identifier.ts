@@ -80,17 +80,34 @@ function referenceKeywords(value: unknown) {
   return { identifiers, reference, complete: true };
 }
 
-export function mayHaveIdentifierReferences(before: unknown, after: unknown) {
-  const prior = referenceKeywords(before);
-  const current = referenceKeywords(after);
-  if (!prior.complete || !current.complete)
-    return prior.identifiers.size + current.identifiers.size > 0;
-  if (!prior.reference && !current.reference) return false;
+export function mayHaveIdentifierReferences(
+  before: unknown,
+  after: unknown,
+  originals?: { before: unknown; after: unknown },
+) {
+  const pairs = [[referenceKeywords(before), referenceKeywords(after)]];
+  if (originals)
+    pairs.push([
+      referenceKeywords(originals.before),
+      referenceKeywords(originals.after),
+    ]);
+  // The expanded graph can contain identifiers from referenced components.
+  // The source graph retains reference keywords that expansion removed.
+  const hasReference = pairs.some((pair) =>
+    pair.some(({ reference, complete }) => reference || !complete),
+  );
   return (
-    prior.identifiers.size !== current.identifiers.size ||
-    [...prior.identifiers].some(
-      ([path, id]) =>
-        !current.identifiers.has(path) || current.identifiers.get(path) !== id,
+    hasReference &&
+    pairs.some(
+      ([prior, current]) =>
+        ((!prior.complete || !current.complete) &&
+          prior.identifiers.size + current.identifiers.size > 0) ||
+        prior.identifiers.size !== current.identifiers.size ||
+        [...prior.identifiers].some(
+          ([path, id]) =>
+            !current.identifiers.has(path) ||
+            current.identifiers.get(path) !== id,
+        ),
     )
   );
 }

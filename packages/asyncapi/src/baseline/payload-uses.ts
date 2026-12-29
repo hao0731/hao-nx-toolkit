@@ -2,6 +2,7 @@ import type { PayloadDirection } from './payload-analyzer';
 import {
   isComponentMembershipChange,
   referencePaths,
+  referenceValue,
   type PayloadReferenceDocuments,
 } from './payload-references';
 import { pointer, pointerSegment } from './pointer';
@@ -104,10 +105,29 @@ function messageOrigins(use: PayloadUse) {
   ];
 }
 
-function referenceScope(document: Document, use: PayloadUse) {
+function schemaOrigins(use: PayloadUse) {
   const suffix =
     use.schemaFormat === undefined ? [use.field] : [use.field, 'schema'];
-  const origins = messageOrigins(use).map((origin) => [...origin, ...suffix]);
+  return messageOrigins(use).map((origin) => [...origin, ...suffix]);
+}
+
+function originalSchema(document: Document, use: PayloadUse): unknown {
+  for (const origin of schemaOrigins(use)) {
+    // Follow message aliases and the schema's entry reference. The original
+    // target still contains any references inside the schema.
+    const path = referencePaths(document, origin, '').at(-1);
+    if (path === undefined) continue;
+    const value = referenceValue(
+      document,
+      path.slice(1).split('/').map(pointerSegment),
+    );
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function referenceScope(document: Document, use: PayloadUse) {
+  const origins = schemaOrigins(use);
   const cache = new Map<string, Set<string>>();
   return (relative: string) => {
     let paths = cache.get(relative);
@@ -224,6 +244,12 @@ export function matchPayloadUses(
         : [],
     );
     pairs.push({
+      originalSchemas() {
+        return {
+          before: originalSchema(references.before, prior),
+          after: originalSchema(references.after, current),
+        };
+      },
       representationPath(path: string) {
         for (const root of payloadRoots) {
           if (path !== root && !path.startsWith(root + '/')) continue;

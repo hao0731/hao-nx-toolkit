@@ -4,11 +4,12 @@ import {
   unresolvedSchemaFormat,
   type SchemaFormats,
 } from '../formats/registry';
-import type {
-  AnalyzerIdentity,
-  PayloadAnalyzer,
-  PayloadDirection,
-  PayloadFinding,
+import {
+  builtinPayloadAnalyzer,
+  type AnalyzerIdentity,
+  type PayloadAnalyzer,
+  type PayloadDirection,
+  type PayloadFinding,
 } from '../payload-analyzer';
 import type { NativePayloadEdit } from '../payload-reconcile';
 import { matchPayloadUses } from '../payload-uses';
@@ -72,7 +73,15 @@ export function observePayloadChanges(
       schemaFormat,
     } = use;
     const formatChanged = beforeSchemaFormat !== schemaFormat;
-    if (!formatChanged && isDeepStrictEqual(before, after)) return [];
+    const originalSchemas =
+      analyzer === builtinPayloadAnalyzer ? use.originalSchemas() : undefined;
+    if (
+      !formatChanged &&
+      isDeepStrictEqual(before, after) &&
+      (!originalSchemas ||
+        isDeepStrictEqual(originalSchemas.before, originalSchemas.after))
+    )
+      return [];
     const evidence = native.map((edit) => ({
       edit,
       paths: use.occurrences(edit.path, edit.action),
@@ -110,6 +119,7 @@ export function observePayloadChanges(
             after: field === 'headers' ? (after ?? { type: 'object' }) : after,
             direction,
             schemaFormat,
+            ...(originalSchemas && { originalSchemas }),
           })
         : [
             {
