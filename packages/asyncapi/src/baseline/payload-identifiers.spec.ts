@@ -198,3 +198,58 @@ it('keeps a type edit unresolved when a stable identifier accompanies an unsuppo
     }),
   ]);
 });
+
+it('keeps an identifier edit in review when traversal cannot reach the relative reference', () => {
+  const siblings = Object.fromEntries(
+    Array.from({ length: 8191 }, (_, index) => [
+      'field' + index,
+      { type: 'string' },
+    ]),
+  );
+  const payload = ($id: string) => ({
+    type: 'object',
+    properties: {
+      ...siblings,
+      scope: {
+        $id,
+        type: 'object',
+        properties: { detail: { $ref: 'detail.json' } },
+      },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('https://example.org/v1/order'),
+      after: payload('https://example.org/v2/order'),
+      direction: 'receive',
+      schemaFormat: 'application/schema+json;version=draft-07',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      result: 'unknown',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
+it('keeps a sibling reference in review after its absolute target identifier changes', () => {
+  const payload = ($id: string) => ({
+    type: 'object',
+    properties: {
+      detail: { $ref: 'https://example.org/v1/detail' },
+    },
+    definitions: {
+      Detail: { $id, type: 'string' },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('https://example.org/v1/detail'),
+      after: payload('https://example.org/v2/detail'),
+      direction: 'receive',
+      schemaFormat: 'application/schema+json;version=draft-07',
+    }),
+  ).toEqual([expect.objectContaining({ result: 'unknown', coveredPaths: [] })]);
+});

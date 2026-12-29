@@ -46,38 +46,141 @@ function* children(
   }
 }
 
-function referenceKeywords(value: unknown) {
-  const identifiers = new Map<string, unknown>();
-  let reference = false;
-  let remaining = maxSchemaNodes;
-  const pending: { schema: Schema; path: string }[] = [];
-  const seen = new WeakSet<Schema>();
+type Identifier = { value: unknown; uri?: string };
+type Reference = { value: unknown; uri?: string; relative: boolean };
+type SchemaPosition = { schema: Schema; path: string; base?: string };
 
-  function enqueue(value: unknown, path: string) {
+function referenceKeywords(value: unknown) {
+  const identifiers = new Map<string, Identifier>();
+  const references = new Map<string, Reference>();
+  let remaining = maxSchemaNodes;
+  const pending: (SchemaPosition | { leave: Schema })[] = [];
+  const active = new WeakSet<Schema>();
+
+  function enqueue(value: unknown, path: string, base?: string) {
     const schema = record(value);
-    if (!schema || seen.has(schema)) return true;
+    if (!schema || active.has(schema)) return true;
     if (--remaining < 0) return false;
-    seen.add(schema);
-    pending.push({ schema, path });
+    pending.push({ schema, path, base });
     return true;
   }
 
   enqueue(value, '');
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
-    const { schema, path } = entry;
-    if (Object.hasOwn(schema, '$ref')) {
-      reference = true;
+    if ('leave' in entry) {
+      active.delete(entry.leave);
       continue;
     }
-    if (Object.hasOwn(schema, '$id')) identifiers.set(path, schema.$id);
+    const { schema, path } = entry;
+    if (Object.hasOwn(schema, '$ref')) {
+      const absolute = identifierUri(schema.$ref);
+      references.set(path, {
+        value: schema.$ref,
+        uri: absolute ?? identifierUri(schema.$ref, entry.base),
+        relative: absolute === undefined,
+      });
+      continue;
+    }
+    active.add(schema);
+    pending.push({ leave: schema });
+    let base = entry.base;
+    if (Object.hasOwn(schema, '$id')) {
+      base = identifierUri(schema.$id, base);
+      identifiers.set(path, { value: schema.$id, uri: base });
+    }
     for (const { key, member, value } of children(schema)) {
       const childPath =
         path + pointer(key) + (member === undefined ? '' : pointer(member));
-      if (!enqueue(value, childPath))
-        return { identifiers, reference, complete: false };
+      if (!enqueue(value, childPath, base))
+        return { identifiers, references, complete: false };
     }
   }
-  return { identifiers, reference, complete: true };
+  return { identifiers, references, complete: true };
+}
+
+function* schemaScopes(path: string): Iterable<string> {
+  for (let scope = path; ; scope = scope.slice(0, scope.lastIndexOf('/'))) {
+    yield scope;
+    if (!scope) return;
+  }
+}
+
+function indexReferences(
+  pairs: readonly (readonly [
+    ReadonlyMap<string, Reference>,
+    ReadonlyMap<string, Reference>,
+  ])[],
+) {
+  const paths = new Set<string>();
+  const relativeScopes = new Set<string>();
+  const uris = new Set<string>();
+  const resources = new Set<string>();
+  let unresolvedResource = false;
+  let unresolvedFragment = false;
+
+  for (const [before, after] of pairs) {
+    for (const [current, other] of [
+      [before, after],
+      [after, before],
+    ] as const) {
+      for (const [path, ref] of current) {
+        paths.add(path);
+        if (ref.uri) {
+          uris.add(ref.uri);
+          resources.add(ref.uri.split('#', 1)[0]);
+        } else if (
+          typeof ref.value === 'string' &&
+          ref.value.startsWith('#') &&
+          ref.value.length > 1
+        ) {
+          unresolvedFragment = true;
+        } else {
+          unresolvedResource = true;
+        }
+        // A nested absolute identifier can keep the target stable even
+        // when an outer identifier changes.
+        if (ref.relative && (!ref.uri || ref.uri !== other.get(path)?.uri)) {
+          for (const scope of schemaScopes(path)) {
+            if (relativeScopes.has(scope)) break;
+            relativeScopes.add(scope);
+          }
+        }
+      }
+    }
+  }
+
+  function mayName(id: Identifier | undefined): boolean {
+    if (!id) return false;
+    if (unresolvedResource) return true;
+    if (
+      unresolvedFragment &&
+      (typeof id.value !== 'string' || id.value.includes('#'))
+    )
+      return true;
+    if (!id.uri) return uris.size > 0;
+    // A fragment reference can select a subschema of a named resource.
+    return uris.has(id.uri) || resources.has(id.uri.replace(/#$/, ''));
+  }
+
+  // Identifiers in a parser-expanded component may enclose reference
+  // keywords that are unavailable at the original use site.
+  const coveredPaths = new Map<string, boolean>();
+  function isExpanded(path: string): boolean {
+    const unchecked: string[] = [];
+    let covered = false;
+    for (const scope of schemaScopes(path)) {
+      const cached = coveredPaths.get(scope);
+      if (paths.has(scope) || cached !== undefined) {
+        covered = cached ?? true;
+        break;
+      }
+      unchecked.push(scope);
+    }
+    for (const scope of unchecked) coveredPaths.set(scope, covered);
+    return covered;
+  }
+
+  return { hasReferences: paths.size > 0, relativeScopes, mayName, isExpanded };
 }
 
 export function mayHaveIdentifierReferences(
@@ -85,31 +188,41 @@ export function mayHaveIdentifierReferences(
   after: unknown,
   originals?: { before: unknown; after: unknown },
 ) {
-  const pairs = [[referenceKeywords(before), referenceKeywords(after)]];
+  const pairs = [
+    [referenceKeywords(before), referenceKeywords(after)] as const,
+  ];
   if (originals)
     pairs.push([
       referenceKeywords(originals.before),
       referenceKeywords(originals.after),
     ]);
-  // The expanded graph can contain identifiers from referenced components.
-  // The source graph retains reference keywords that expansion removed.
-  const hasReference = pairs.some((pair) =>
-    pair.some(({ reference, complete }) => reference || !complete),
+  if (pairs.some((pair) => pair.some(({ complete }) => !complete))) return true;
+  const refs = indexReferences(
+    pairs.map(([prior, current]) => [prior.references, current.references]),
   );
-  return (
-    hasReference &&
-    pairs.some(
-      ([prior, current]) =>
-        ((!prior.complete || !current.complete) &&
-          prior.identifiers.size + current.identifiers.size > 0) ||
-        prior.identifiers.size !== current.identifiers.size ||
-        [...prior.identifiers].some(
-          ([path, id]) =>
-            !current.identifiers.has(path) ||
-            current.identifiers.get(path) !== id,
-        ),
-    )
-  );
+  if (!refs.hasReferences) return false;
+  for (const [prior, current] of pairs) {
+    for (const path of new Set([
+      ...prior.identifiers.keys(),
+      ...current.identifiers.keys(),
+    ])) {
+      const oldId = prior.identifiers.get(path);
+      const newId = current.identifiers.get(path);
+      if (
+        oldId?.uri === newId?.uri &&
+        (oldId?.uri || oldId?.value === newId?.value)
+      )
+        continue;
+      if (
+        refs.relativeScopes.has(path) ||
+        refs.mayName(oldId) ||
+        refs.mayName(newId) ||
+        refs.isExpanded(path)
+      )
+        return true;
+    }
+  }
+  return false;
 }
 
 function identifierUri(value: unknown, base?: string) {
