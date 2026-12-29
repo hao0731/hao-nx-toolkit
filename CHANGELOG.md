@@ -1,3 +1,12 @@
+## 0.8.0 (unreleased)
+
+- **AsyncAPI** — Check selected messages, headers, replies, schema constraints and supported bindings in the direction each operation uses them. A change that passed in 0.7.0 can now fail. Use `--shadow=true` to inspect how the analyzer reached its proposal.
+- **AsyncAPI in CI** — Git comparisons flag changes to the active analyzer and tracked override rules even in warning mode. Use a saved bundle to compare content under different settings.
+- **OpenAPI Go** — Upgrade the adapter and OpenAPI Core together. The adapter requires Core `^0.8.0`.
+- **Golang, Project Boundary and Protobuf** — Existing configurations continue to work.
+
+See the [0.8.0 upgrade guide](./docs/releases/0.8.0.md).
+
 ## 0.7.0 (2026-12-28)
 
 - **AsyncAPI** — Check payload changes by operation direction. The built-in analyzer is on by default. Use `payloadAnalyzer=none` to keep 0.6.0 classifications ([#27](https://github.com/hao0731/hao-nx-toolkit/issues/27)).

@@ -1,6 +1,6 @@
 # GitLab merge request checks
 
-These templates target Toolkit 0.7.0. Keep the job definition and the source
+These templates use the baseline policy available since Toolkit 0.7.0. Keep the job definition and the source
 of `NX_BASE` under trusted CI control. Both templates pass the merge request
 base to `--against` and use `--policy.source=baseline` for content comparisons.
 A project changing `enforce` to `warn` must still pass the policy at the base.
@@ -10,6 +10,12 @@ AsyncAPI and Protobuf also compare renamed contracts during `check-deletions`.
 OpenAPI checks the inventory there and applies the policy in `breaking`.
 For a standalone `baselineFile`, use `--policy.source=current` on `breaking`.
 Keep the independent Git inventory check.
+
+With AsyncAPI 0.8.0, the Git checks also compare the effective analyzer
+and tracked override rules. A change to these settings can fail the job
+even if content findings only warn. Review the
+[compatibility settings](../../docs/asyncapi-governance.md) before changing
+the job or a contract’s configuration.
 
 ## OpenAPI
 

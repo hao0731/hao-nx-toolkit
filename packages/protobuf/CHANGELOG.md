@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- Existing Buf rules, generation settings and breaking policies continue to work without changes.
+
 ## 0.7.0 (2026-12-28)
 
 - Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks and verified rename comparisons. Reports include policy provenance. Use the default `current` with standalone Buf images.

@@ -40,7 +40,7 @@ done
 
 ### Test local archives
 
-To test a local build, follow the [build and pack steps](../docs/releasing.md#current-fixed-release-group). Keep `artifacts` set to the absolute path of the directory containing the tarballs. In that same shell, select the version and verify the checksums.
+To try 0.8.0 before publication, use the scripts and archives from the same 0.8.0 checkout. Follow the [build and pack steps](../docs/releasing.md#current-fixed-release-group). Keep `artifacts` set to the absolute path of the directory containing the tarballs. In that same shell, select the version and verify the checksums.
 
 ```sh
 toolkit_version=$(node -p "require('./packages/openapi/package.json').version")
@@ -68,4 +68,4 @@ sh examples/protobuf-only/run.sh "$artifacts/hao-nx-toolkit-protobuf-${toolkit_v
 bash examples/ecommerce-checkout/run.sh "$artifacts/hao-nx-toolkit-asyncapi-${toolkit_version}.tgz" "$artifacts/hao-nx-toolkit-protobuf-${toolkit_version}.tgz"
 ```
 
-See each example above for expected results. Keep the verified archives for release. If you downloaded copies from npm just for a demo, you can remove those copies afterwards.
+See each example above for expected results. If you downloaded copies from npm just for a demo, you can remove those copies afterwards.
