@@ -898,3 +898,165 @@ it('preserves a type break when an absolute identifier gains an empty fragment',
     { path: '/$id', result: 'compatible' },
   ]);
 });
+
+function nestedTargetBundle(
+  parentId: string,
+  child: Record<string, unknown>,
+  expanded: Record<string, unknown>,
+  placement: 'payload' | 'property',
+  siblingRef?: string,
+) {
+  const result = bundle('https://example.org/order', 'string');
+  const target = { $ref: '#/components/schemas/Container/properties/child' };
+  Object.assign(result.references.components.schemas, {
+    Container: {
+      $id: parentId,
+      type: 'object',
+      properties: { child },
+    },
+  });
+  if (placement === 'payload') {
+    result.references.components.messages.Order.payload = target;
+    Object.assign(result.document.components.schemas, { Order: expanded });
+  } else {
+    Object.assign(result.document.components.schemas.Order.properties, {
+      code: expanded,
+    });
+    Object.assign(result.references.components.schemas.Order.properties, {
+      code: target,
+      detail: siblingRef ? { $ref: siblingRef } : { type: 'string' },
+    });
+  }
+  return result;
+}
+
+it.each([
+  ['https://example.org/v1/', 'https://example.org/v2/', 'property'],
+  ['v1/', 'v2/', 'property'],
+  ['urn:v1', 'urn:v2', 'property'],
+  ['', 'https://example.org/v2/', 'property'],
+  ['https://example.org/v1/', 'https://example.org/v2/', 'payload'],
+] as const)(
+  'requires review when a fragment-named target inherits a changed base from %j to %j (%s)',
+  (before, after, placement) => {
+    const target = ($id: string, note: Record<string, unknown>) => ({
+      $id,
+      type: 'object',
+      properties: { note },
+    });
+    const revision = (parentId: string) =>
+      nestedTargetBundle(
+        parentId,
+        target('#child', { $ref: '#/components/schemas/Detail' }),
+        target('#child', { type: 'string' }),
+        placement,
+      );
+
+    const { observations } = observePayloadChanges(
+      revision(before),
+      revision(after),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);
+
+it.each([
+  ['#container', '#renamed', '#child', 'payload'],
+  [
+    'https://example.org/v1/',
+    'https://example.org/v2/',
+    'https://example.org/child#name',
+    'property',
+  ],
+] as const)(
+  'keeps a nested target stable when parent %j changes to %j and child identifier stays %j (%s)',
+  (before, after, childId, placement) => {
+    function revision(parentId: string, type: string) {
+      const target = (note: Record<string, unknown>) => ({
+        $id: childId,
+        type: 'object',
+        properties: { code: { type }, note },
+      });
+      return nestedTargetBundle(
+        parentId,
+        target({ $ref: '#/components/schemas/Detail' }),
+        target({ type: 'string' }),
+        placement,
+      );
+    }
+
+    const { observations } = observePayloadChanges(
+      revision(before, 'string'),
+      revision(after, 'integer'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      {
+        path:
+          placement === 'property'
+            ? '/properties/code/properties/code/type'
+            : '/properties/code/type',
+        result: 'incompatible',
+      },
+    ]);
+  },
+);
+
+it.each([
+  ['#container', '#a', '#b', 'string'],
+  ['folder/', '#a', '#b', 'integer'],
+  ['folder/', '#a', undefined, 'string'],
+  ['#container', undefined, '#b', 'string'],
+  ['urn:container', '#a', '#b', 'integer'],
+  ['https://example.org/container/', '#a', '#b', 'string'],
+] as const)(
+  'compares a pointer-selected child under %j with identifier %j changing to %j and type %j',
+  (parentId, before, after, type) => {
+    function revision(childId: string | undefined, childType: string) {
+      const child = {
+        ...(childId === undefined ? {} : { $id: childId }),
+        type: childType,
+      };
+      return nestedTargetBundle(parentId, child, child, 'property');
+    }
+
+    const { observations } = observePayloadChanges(
+      revision(before, 'string'),
+      revision(after, type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      ...(type === 'string'
+        ? []
+        : [{ path: '/properties/code/type', result: 'incompatible' }]),
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it('requires review when a reference can name the affected child in an unresolved resource', () => {
+  function revision($id: string) {
+    const child = { $id, type: 'string' };
+    return nestedTargetBundle('folder/', child, child, 'property', '#child');
+  }
+
+  const { observations } = observePayloadChanges(
+    revision('#child'),
+    revision('#renamed'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '', result: 'unknown', coveredPaths: [] },
+  ]);
+});

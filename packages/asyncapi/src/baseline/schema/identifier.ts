@@ -59,10 +59,14 @@ function* children(
   }
 }
 
-type Identifier = {
-  value: unknown;
+type Resource = {
   uri?: string;
-  unresolvedBase?: readonly string[];
+  unresolved?: { value: unknown; inherited?: Resource };
+};
+type IdentifierName = { value: unknown; uri?: string };
+type Identifier = {
+  name?: IdentifierName;
+  resource?: Resource;
 };
 type Reference = {
   occurrence: string;
@@ -70,12 +74,12 @@ type Reference = {
   uri?: string;
   relative: boolean;
   targetInspected: boolean;
-  inherited?: Identifier;
+  inherited?: Resource;
 };
-type ScopedSchema = { schema: Schema; inherited?: Identifier };
+type ScopedSchema = { schema: Schema; inherited?: Resource };
 type SchemaPosition = ScopedSchema & {
   path: string;
-  base?: string;
+  resource?: Resource;
   aliasDepth: number;
 };
 
@@ -131,14 +135,12 @@ function nestedSchema(
   const rootLength = schemaRootLength(document, path);
   if (rootLength === undefined) return undefined;
   let schema = record(referenceValue(document, path.slice(0, rootLength)));
-  let base: string | undefined;
-  const inheritedIds: string[] = [];
+  let inherited: Resource | undefined;
   for (let index = rootLength; schema && index < path.length;) {
     if (Object.hasOwn(schema, '$ref')) return undefined;
     if (definesIdentifier(schema)) {
       if (typeof schema.$id !== 'string') return undefined;
-      inheritedIds.push(schema.$id);
-      base = identifierUri(schema.$id, base);
+      inherited = scopeIdentifier(schema.$id, inherited).resource;
     }
     const key = path[index];
     const value = referenceValue(schema, [key]);
@@ -159,18 +161,7 @@ function nestedSchema(
     }
   }
   if (!schema) return undefined;
-  return {
-    schema,
-    ...(inheritedIds.length && {
-      inherited: {
-        value: JSON.stringify(inheritedIds),
-        uri: base,
-        ...(base === undefined && {
-          unresolvedBase: inheritedIds.map(resourcePart).filter(Boolean),
-        }),
-      },
-    }),
-  };
+  return { schema, inherited };
 }
 
 function localSchemaTarget(document: Schema | undefined, ref: unknown) {
@@ -193,7 +184,7 @@ function localSchemaTarget(document: Schema | undefined, ref: unknown) {
 function referenceKeywords(
   value: unknown,
   document?: Schema,
-  inherited?: Identifier,
+  inherited?: Resource,
 ) {
   const identifiers = new Map<string, Identifier>();
   const references = new Map<string, Reference>();
@@ -204,24 +195,25 @@ function referenceKeywords(
   function enqueue(
     value: unknown,
     path: string,
-    base?: string,
-    inherited?: Identifier,
+    resource?: Resource,
+    inherited?: Resource,
     aliasDepth = 0,
   ) {
     const schema = record(value);
     if (!schema || active.has(schema)) return true;
     if (--remaining < 0) return false;
-    pending.push({ schema, path, base, inherited, aliasDepth });
+    pending.push({ schema, path, resource, inherited, aliasDepth });
     return true;
   }
 
-  enqueue(value, '', inherited?.uri, inherited);
+  enqueue(value, '', inherited, inherited);
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     if ('leave' in entry) {
       active.delete(entry.leave);
       continue;
     }
     const { schema, path, inherited, aliasDepth } = entry;
+    let { resource } = entry;
     if (Object.hasOwn(schema, '$ref')) {
       const absolute = identifierUri(schema.$ref);
       const target = localSchemaTarget(document, schema.$ref);
@@ -231,11 +223,11 @@ function referenceKeywords(
       // Distinguish the scope of each hop without changing the path of the
       // expanded target in the payload.
       const hop = aliasDepth ? path + '/$ref/' + aliasDepth : path;
-      if (inherited) identifiers.set(hop, inherited);
+      if (inherited) identifiers.set(hop, { resource: inherited });
       references.set(hop, {
         occurrence: path,
         value: schema.$ref,
-        uri: absolute ?? identifierUri(schema.$ref, entry.base),
+        uri: absolute ?? identifierUri(schema.$ref, resource?.uri),
         relative: absolute === undefined,
         targetInspected,
         inherited,
@@ -245,7 +237,7 @@ function referenceKeywords(
         !enqueue(
           target.schema,
           path,
-          target.inherited?.uri,
+          target.inherited,
           target.inherited,
           aliasDepth + 1,
         )
@@ -255,33 +247,17 @@ function referenceKeywords(
     }
     active.add(schema);
     pending.push({ leave: schema });
-    let base = entry.base;
     if (definesIdentifier(schema)) {
-      base = identifierUri(schema.$id, base);
-      identifiers.set(path, {
-        value:
-          base === undefined && inherited && typeof schema.$id === 'string'
-            ? JSON.stringify([inherited.value, schema.$id])
-            : schema.$id,
-        uri: base,
-        ...(base === undefined &&
-          inherited &&
-          typeof schema.$id === 'string' && {
-            unresolvedBase: [
-              ...(inherited.unresolvedBase ?? [
-                resourcePart(inherited.uri ?? ''),
-              ]),
-              resourcePart(schema.$id),
-            ].filter(Boolean),
-          }),
-      });
+      const identifier = scopeIdentifier(schema.$id, resource);
+      identifiers.set(path, identifier);
+      resource = identifier.resource;
     } else if (inherited) {
-      identifiers.set(path, inherited);
+      identifiers.set(path, { resource: inherited });
     }
     for (const { key, member, value } of children(schema)) {
       const childPath =
         path + pointer(key) + (member === undefined ? '' : pointer(member));
-      if (!enqueue(value, childPath, base))
+      if (!enqueue(value, childPath, resource))
         return { identifiers, references, complete: false };
     }
   }
@@ -354,7 +330,7 @@ function indexReferences(
           (ref.uri !== peer?.uri ||
             (!ref.uri &&
               (!ref.inherited ||
-                ref.inherited.value !== peer?.inherited?.value)))
+                changesReferenceBase(ref.inherited, peer?.inherited))))
         ) {
           if (ref.inherited) {
             relativeScopes.add(path);
@@ -372,7 +348,7 @@ function indexReferences(
     }
   }
 
-  function mayName(id: Identifier | undefined): boolean {
+  function mayName(id: IdentifierName | undefined): boolean {
     if (!id) return false;
     // When the base is unknown, a plain-name identifier can only
     // be selected by a reference carrying the same fragment.
@@ -421,7 +397,7 @@ function indexReferences(
 function keywordPresence(
   value: unknown,
   document?: Schema,
-  inherited?: Identifier,
+  inherited?: Resource,
 ) {
   const seen = new WeakSet<Schema>();
   const pending: Schema[] = [];
@@ -483,7 +459,7 @@ function identifiersUnchanged(
         if (
           !prior ||
           !current ||
-          prior.inherited?.value !== current.inherited?.value
+          changesReferenceBase(prior.inherited, current.inherited)
         )
           return false;
         pending.push([prior.schema, current.schema]);
@@ -517,23 +493,41 @@ function resourcePart(value: string) {
   return value.split('#', 1)[0];
 }
 
-function changesReferenceBase(before?: Identifier, after?: Identifier) {
-  const beforeValue = before ? before.value : '';
-  const afterValue = after ? after.value : '';
-  if (typeof beforeValue !== 'string' || typeof afterValue !== 'string')
-    return true;
-  // A fragment-only identifier and an omitted identifier both inherit the
-  // resource URI for outgoing references. Named references are checked apart.
-  if (!resourcePart(beforeValue) && !resourcePart(afterValue)) return false;
-  const beforeBase =
-    before?.unresolvedBase ??
-    [resourcePart(before?.uri ?? beforeValue)].filter(Boolean);
-  const afterBase =
-    after?.unresolvedBase ??
-    [resourcePart(after?.uri ?? afterValue)].filter(Boolean);
+function scopeIdentifier(value: unknown, inherited?: Resource): Identifier {
+  const uri = identifierUri(value, inherited?.uri);
+  const part = typeof value === 'string' ? resourcePart(value) : value;
+  // A fragment names a location in the inherited resource.
+  const resource =
+    part === ''
+      ? inherited
+      : uri
+        ? { uri: resourcePart(uri) }
+        : { unresolved: { value: part, inherited } };
+  return { name: { value, uri }, resource };
+}
+
+function changesReferenceBase(before?: Resource, after?: Resource) {
+  while (before !== after) {
+    if (
+      before?.uri !== after?.uri ||
+      before?.unresolved?.value !== after?.unresolved?.value ||
+      !!before?.unresolved !== !!after?.unresolved
+    )
+      return true;
+    before = before?.unresolved?.inherited;
+    after = after?.unresolved?.inherited;
+  }
+  return false;
+}
+
+function possibleIdentifierName(id?: Identifier): IdentifierName | undefined {
+  if (id?.name) return id.name;
+  const resource = id?.resource;
   return (
-    beforeBase.length !== afterBase.length ||
-    beforeBase.some((part, index) => part !== afterBase[index])
+    resource && {
+      value: resource.uri ?? resource.unresolved?.value,
+      uri: resource.uri,
+    }
   );
 }
 
@@ -585,7 +579,7 @@ export function mayHaveIdentifierReferences(
     return (
       keywords.some(({ identifier }) => identifier) &&
       keywords.some(({ reference }) => reference) &&
-      (beforeScope?.value !== afterScope?.value ||
+      (changesReferenceBase(beforeScope, afterScope) ||
         !identifiersUnchanged(before, after) ||
         (!!originals &&
           !identifiersUnchanged(
@@ -606,15 +600,26 @@ export function mayHaveIdentifierReferences(
     ])) {
       const oldId = prior.identifiers.get(path);
       const newId = current.identifiers.get(path);
+      const changedBase = changesReferenceBase(
+        oldId?.resource,
+        newId?.resource,
+      );
       if (
-        oldId?.uri === newId?.uri &&
-        (oldId?.uri || oldId?.value === newId?.value)
+        !changedBase &&
+        oldId?.name?.uri === newId?.name?.uri &&
+        (oldId?.name?.uri ||
+          (!!oldId?.name === !!newId?.name &&
+            oldId?.name?.value === newId?.name?.value))
       )
         continue;
       if (
-        (refs.relativeScopes.has(path) && changesReferenceBase(oldId, newId)) ||
-        refs.mayName(oldId) ||
-        refs.mayName(newId) ||
+        (refs.relativeScopes.has(path) && changedBase) ||
+        refs.mayName(
+          changedBase ? possibleIdentifierName(oldId) : oldId?.name,
+        ) ||
+        refs.mayName(
+          changedBase ? possibleIdentifierName(newId) : newId?.name,
+        ) ||
         refs.mayHideReferences(path)
       )
         return true;
