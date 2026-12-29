@@ -17,13 +17,21 @@ export function isUriReference(value: unknown): value is string {
 export function identifierUri(value: unknown, base?: string) {
   if (!isUriReference(value)) return undefined;
   try {
-    const uri = new URL(normalizeUriReference(value), base);
+    const uri = urlWithNormalizedHost(normalizeUriReference(value), base);
     // A trailing empty fragment identifies the same resource as no fragment.
     if (!uri.hash) uri.hash = '';
     return uri.href;
   } catch {
     return undefined;
   }
+}
+
+function urlWithNormalizedHost(value: string, base?: string | URL) {
+  const uri = new URL(value, base);
+  // The platform parser preserves hostname case for non-special schemes.
+  const host = normalizeHost(uri.hostname);
+  if (host !== uri.hostname) uri.hostname = host;
+  return uri;
 }
 
 export type RelativeResource = {
@@ -71,10 +79,13 @@ function normalizeAuthority(authority: string) {
   const parts = /^([^@]*@)?(\[[^\]]+\]|[^:[\]@]*)(:\d*)?$/.exec(authority);
   if (!parts) return authority;
   const [, userInfo = '', host, port = ''] = parts;
-  const normalizedHost = host.replace(/%[\da-f]{2}|[a-z]/gi, (part) =>
+  return userInfo + normalizeHost(host) + port;
+}
+
+function normalizeHost(host: string) {
+  return host.replace(/%[\da-f]{2}|[a-z]/gi, (part) =>
     part.startsWith('%') ? part : part.toLowerCase(),
   );
-  return userInfo + normalizedHost + port;
 }
 
 function normalizeRelativePath(path: string) {
@@ -106,7 +117,7 @@ export function mayNameResolvedReference(value: unknown, resolved: string) {
   const normalized = normalizeUriReference(value);
   const path = normalized.split(/[?#]/, 1)[0];
   try {
-    const candidate = new URL(normalized, target);
+    const candidate = urlWithNormalizedHost(normalized, target);
     if (candidate.hash && candidate.hash !== target.hash) return false;
     if (
       path.startsWith('//') &&

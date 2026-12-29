@@ -1061,11 +1061,15 @@ it('requires review when a reference can name the affected child in an unresolve
   ]);
 });
 
-function independentlyScopedBundle(id: string, type: string) {
+function independentlyScopedBundle(
+  id: string,
+  type: string,
+  scope = 'https://example.org/stable?kind=stable',
+) {
   return bundle(undefined, type, (code, detail) => ({
     code: { ...code, $id: id },
     scoped: {
-      $id: 'https://example.org/stable?kind=stable',
+      $id: scope,
       type: 'object',
       properties: { detail },
     },
@@ -1298,3 +1302,74 @@ it.each([
     ]);
   },
 );
+
+function mqttParentBundle(id: string, type: string) {
+  return bundle('mqtt://broker.example.org/order', type, (code, detail) => ({
+    code,
+    nested: {
+      $id: id,
+      type: 'object',
+      properties: { detail },
+    },
+  }));
+}
+
+it('keeps a type break when a nested network path changes host casing under an MQTT identifier', () => {
+  const { observations } = observePayloadChanges(
+    mqttParentBundle('//example.org/nested', 'string'),
+    mqttParentBundle('//EXAMPLE.ORG/nested', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/code/type', result: 'incompatible' },
+    { path: '/properties/nested/$id', result: 'compatible' },
+  ]);
+});
+
+it('requires review when a network-path identifier can name a resolved reference with different host casing', () => {
+  const scope = 'mqtt://example.org/stable';
+  const { observations } = observePayloadChanges(
+    independentlyScopedBundle('//EXAMPLE.ORG/stable', 'string', scope),
+    independentlyScopedBundle('/renamed', 'string', scope),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '', result: 'unknown', coveredPaths: [] },
+  ]);
+});
+
+it.each([
+  ['//User:Secret@other.org:87/nested'],
+  ['//user:Secret@example.org:87/nested'],
+  ['//User:secret@example.org:87/nested'],
+  ['//User:Secret@example.org:88/nested'],
+  ['//User:Secret@example.org:87/Nested'],
+])('requires review when a nested MQTT scope changes to %s', (id) => {
+  const { observations } = observePayloadChanges(
+    mqttParentBundle('//User:Secret@example.org:87/nested', 'string'),
+    mqttParentBundle(id, 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '', result: 'unknown', coveredPaths: [] },
+  ]);
+});
+
+it('requires review when the case of an opaque identifier changes a reference target', () => {
+  const { observations } = observePayloadChanges(
+    mqttParentBundle('tag:Example.org,2026:nested', 'string'),
+    mqttParentBundle('tag:example.org,2026:nested', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '', result: 'unknown', coveredPaths: [] },
+  ]);
+});
