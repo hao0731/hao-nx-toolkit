@@ -1223,3 +1223,78 @@ it.each([
     ]);
   },
 );
+
+it('compares a nested network-path identifier edit that only changes host casing', () => {
+  const revision = (id: string) =>
+    bundle('folder/', 'string', (code, detail) => ({
+      code,
+      nested: {
+        $id: id,
+        type: 'object',
+        properties: { detail },
+      },
+    }));
+
+  const { observations } = observePayloadChanges(
+    revision('//example.org/nested'),
+    revision('//EXAMPLE.ORG/nested'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/nested/$id', result: 'compatible' },
+  ]);
+});
+
+function networkPathParentBundle(id: string, type: string) {
+  return bundle(id, type, (code, detail) => ({
+    nested: {
+      $id: 'nested',
+      type: 'object',
+      properties: { code, detail },
+    },
+  }));
+}
+
+it('keeps a nested type break when its inherited host changes only in case and unreserved escaping', () => {
+  const { observations } = observePayloadChanges(
+    networkPathParentBundle('//User:Secret@%65XAMPLE.ORG:87/order', 'string'),
+    networkPathParentBundle('//User:Secret@example.org:87/order', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    {
+      path: '/properties/nested/properties/code/type',
+      result: 'incompatible',
+    },
+    { path: '/$id', result: 'compatible' },
+  ]);
+});
+
+it.each([
+  '//User:Secret@other.org:87/folder/order',
+  '//user:Secret@example.org:87/folder/order',
+  '//User:secret@example.org:87/folder/order',
+  '//User:Secret@example.org/folder/order',
+  '//User:Secret@example.org:87/Folder/order',
+])(
+  'requires review when %s can redirect a reference under an inherited network-path identifier',
+  (id) => {
+    const { observations } = observePayloadChanges(
+      networkPathParentBundle(
+        '//User:Secret@example.org:87/folder/order',
+        'string',
+      ),
+      networkPathParentBundle(id, 'integer'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);

@@ -49,7 +49,7 @@ export function relativeResource(
     const authority = pathStart < 0 ? path.slice(2) : path.slice(2, pathStart);
     if (!authority) return undefined;
     return {
-      authority,
+      authority: normalizeAuthority(authority),
       path: pathStart < 0 ? '' : normalizeRelativePath(path.slice(pathStart)),
       query,
     };
@@ -65,6 +65,16 @@ export function relativeResource(
     path: normalizeRelativePath(path.startsWith('/') ? path : directory + path),
     query,
   };
+}
+
+function normalizeAuthority(authority: string) {
+  const parts = /^([^@]*@)?(\[[^\]]+\]|[^:[\]@]*)(:\d*)?$/.exec(authority);
+  if (!parts) return authority;
+  const [, userInfo = '', host, port = ''] = parts;
+  const normalizedHost = host.replace(/%[\da-f]{2}|[a-z]/gi, (part) =>
+    part.startsWith('%') ? part : part.toLowerCase(),
+  );
+  return userInfo + normalizedHost + port;
 }
 
 function normalizeRelativePath(path: string) {
