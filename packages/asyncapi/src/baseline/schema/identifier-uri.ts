@@ -7,13 +7,15 @@ export function normalizeUriReference(value: string): string {
   });
 }
 
+export function isUriReference(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    !/[^a-z\d\-._~:/?#[\]@!$&'()*+,;=%]|%(?![\da-f]{2})/i.test(value)
+  );
+}
+
 export function identifierUri(value: unknown, base?: string) {
-  if (
-    typeof value !== 'string' ||
-    /[^a-z\d\-._~:/?#[\]@!$&'()*+,;=%]|%(?![\da-f]{2})/i.test(value)
-  ) {
-    return undefined;
-  }
+  if (!isUriReference(value)) return undefined;
   try {
     const uri = new URL(normalizeUriReference(value), base);
     // A trailing empty fragment identifies the same resource as no fragment.
@@ -22,6 +24,69 @@ export function identifierUri(value: unknown, base?: string) {
   } catch {
     return undefined;
   }
+}
+
+export type RelativeResource = {
+  authority?: string;
+  path?: string;
+  query?: string;
+};
+
+// Retain the parts that depend on the unknown document URI symbolically.
+// A network path replaces the authority, and an absolute path replaces only
+// the path and query. Neither establishes a scheme.
+export function relativeResource(
+  value: unknown,
+  base?: RelativeResource,
+): RelativeResource | undefined {
+  if (!isUriReference(value) || /^[^/?]*:/.test(value)) return undefined;
+  const separator = value.indexOf('?');
+  const path = separator < 0 ? value : value.slice(0, separator);
+  const query = separator < 0 ? undefined : value.slice(separator + 1);
+
+  if (path.startsWith('//')) {
+    const pathStart = path.indexOf('/', 2);
+    const authority = pathStart < 0 ? path.slice(2) : path.slice(2, pathStart);
+    if (!authority) return undefined;
+    return {
+      authority,
+      path: pathStart < 0 ? '' : normalizeRelativePath(path.slice(pathStart)),
+      query,
+    };
+  }
+  if (!path) return { ...base, query };
+
+  const parent = base?.path ?? '';
+  const directory =
+    parent.slice(0, parent.lastIndexOf('/') + 1) ||
+    (base?.authority ? '/' : '');
+  return {
+    authority: base?.authority,
+    path: normalizeRelativePath(path.startsWith('/') ? path : directory + path),
+    query,
+  };
+}
+
+function normalizeRelativePath(path: string) {
+  const rooted = path.startsWith('/');
+  const segments = (rooted ? path.slice(1) : path).split('/');
+  const normalized: string[] = [];
+  for (const [index, segment] of segments.entries()) {
+    if (segment === '..') {
+      const previous = normalized.at(-1);
+      if (previous !== undefined && previous !== '..') normalized.pop();
+      else if (!rooted) normalized.push(segment);
+    } else if (segment !== '.') {
+      normalized.push(segment);
+      continue;
+    }
+    if (index === segments.length - 1) normalized.push('');
+  }
+  const suffix = normalized.join('/');
+  if (rooted) return '/' + suffix;
+  // Keep an empty relative directory distinct from the unknown document path,
+  // and keep repeated slashes from turning a relative path into a rooted one.
+  return !suffix || suffix.startsWith('/') ? './' + suffix : suffix;
 }
 
 // Resolve only the components that cannot depend on an unknown base URI.

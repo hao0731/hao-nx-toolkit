@@ -36,8 +36,9 @@ original target when the known URI components rule out a match to an edited
 identifier. URI comparison treats an empty fragment as equivalent to no
 fragment and normalizes escapes for unreserved characters. The analyzer inspects
 local pointer aliases and nested schema targets in the original bundle. It
-checks enclosing identifiers at each reference hop, including when the
-parser expands both revisions to the same schema. When an identifier edit
+compares the effective resource at each reference hop, including when the
+parser expands both revisions to the same schema. It can compare normalized
+relative paths even when the document URI is unknown. When an identifier edit
 can redirect a reference, the Draft 07 comparison can evaluate targets named
 by URI within the supplied schema. The change requires review if the analyzer
 cannot establish the targets, including when it reaches the reference

@@ -1131,3 +1131,95 @@ it.each([
     ]);
   },
 );
+
+it.each([
+  ['v1/order', 'v2/order', '/nested'],
+  [
+    '//v1.example.org/order',
+    '//v2.example.org/order',
+    '//stable.example.org/nested',
+  ],
+] as const)(
+  'preserves the outgoing reference when parent %s changes to %s under stable child %s',
+  (before, after, child) => {
+    const revision = (id: string, type: string) =>
+      bundle(id, type, (code, detail) => ({
+        code,
+        nested: {
+          $id: child,
+          type: 'object',
+          properties: { detail },
+        },
+      }));
+
+    const { observations } = observePayloadChanges(
+      revision(before, 'string'),
+      revision(after, 'integer'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '/properties/code/type', result: 'incompatible' },
+      { path: '/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it('preserves the outgoing reference when a relative child walks back over the changed parent directory', () => {
+  const revision = (id: string) =>
+    bundle(id, 'string', (code, detail) => ({
+      code,
+      nested: {
+        $id: '../nested',
+        type: 'object',
+        properties: { detail },
+      },
+    }));
+
+  const { observations } = observePayloadChanges(
+    revision('v1/order'),
+    revision('v2/order'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/$id', result: 'compatible' },
+  ]);
+});
+
+it.each([
+  ['v1/order', 'v2/order', 'nested'],
+  ['../order', 'order', './nested'],
+  ['//v1.example.org/order', '//v2.example.org/order', '/nested'],
+  [
+    'http://example.org/v1',
+    'https://example.org/v2',
+    '//stable.example.org/nested',
+  ],
+] as const)(
+  'requires review when parent %s changes to %s and can redirect a reference under child %s',
+  (before, after, child) => {
+    const revision = (id: string) =>
+      bundle(id, 'string', (code, detail) => ({
+        code,
+        nested: {
+          $id: child,
+          type: 'object',
+          properties: { detail },
+        },
+      }));
+
+    const { observations } = observePayloadChanges(
+      revision(before),
+      revision(after),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);

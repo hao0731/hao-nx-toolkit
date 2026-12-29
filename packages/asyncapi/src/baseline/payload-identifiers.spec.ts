@@ -385,3 +385,51 @@ it('treats an encoded reserved slash as distinct from a path separator', () => {
     }),
   ]);
 });
+
+it('preserves a type break when a nested fragment name leaves the outgoing pointer in the same relative resource', () => {
+  const payload = (type: string, $id?: string) => ({
+    $id: 'folder/',
+    type: 'object',
+    properties: {
+      code: { type },
+      nested: {
+        ...($id === undefined ? {} : { $id }),
+        type: 'object',
+        properties: { detail: { $ref: '#/components/schemas/Detail' } },
+      },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('string'),
+      after: payload('integer', '#child'),
+      direction: 'receive',
+    }),
+  ).toMatchObject([
+    { result: 'incompatible', path: '/properties/code/type' },
+    { result: 'compatible', path: '/properties/nested/$id' },
+  ]);
+});
+
+it('treats equivalent relative identifier spellings as compatible beside an unchanged relative reference', () => {
+  const payload = ($id: string) => ({
+    $id: 'folder/',
+    type: 'object',
+    properties: {
+      nested: {
+        $id,
+        type: 'object',
+        properties: { detail: { $ref: 'detail.json' } },
+      },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('child.json'),
+      after: payload('./child.json'),
+      direction: 'send',
+    }),
+  ).toMatchObject([{ result: 'compatible', path: '/properties/nested/$id' }]);
+});

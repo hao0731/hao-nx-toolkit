@@ -7,8 +7,11 @@ import {
 } from '../payload-references';
 import {
   identifierUri,
+  isUriReference,
   mayNameResolvedReference,
   normalizeUriReference,
+  relativeResource,
+  type RelativeResource,
 } from './identifier-uri';
 
 type Schema = Record<string, unknown>;
@@ -66,9 +69,14 @@ function* children(
 
 type Resource = {
   uri?: string;
+  relative?: { value: string; components: RelativeResource };
   unresolved?: { value: unknown; inherited?: Resource };
 };
-type IdentifierName = { value: unknown; uri?: string };
+type IdentifierName = {
+  value: unknown;
+  uri?: string;
+  relativeFragment?: string;
+};
 type Identifier = {
   name?: IdentifierName;
   resource?: Resource;
@@ -79,6 +87,7 @@ type Reference = {
   uri?: string;
   relative: boolean;
   targetInspected: boolean;
+  resource?: Resource;
   inherited?: Resource;
 };
 type ScopedSchema = { schema: Schema; inherited?: Resource };
@@ -235,6 +244,7 @@ function referenceKeywords(
         uri: absolute ?? identifierUri(schema.$ref, resource?.uri),
         relative: absolute === undefined,
         targetInspected,
+        resource,
         inherited,
       });
       if (
@@ -330,15 +340,16 @@ function indexReferences(
         } else {
           unresolvedResource = true;
         }
-        // A nested absolute identifier can keep the target stable even
-        // when an outer identifier changes.
+        // An identifier edit matters to an outgoing reference only if
+        // the effective scope at that occurrence can change its target.
         const peer = other.get(path);
         if (
           ref.relative &&
           (ref.uri !== peer?.uri ||
             (!ref.uri &&
-              (!ref.inherited ||
-                changesReferenceBase(ref.inherited, peer?.inherited))))
+              (!peer ||
+                ref.value !== peer.value ||
+                changesReferenceBase(ref.resource, peer.resource))))
         ) {
           if (ref.inherited) {
             relativeScopes.add(path);
@@ -511,19 +522,42 @@ function scopeIdentifier(value: unknown, inherited?: Resource): Identifier {
   const uri = identifierUri(value, inherited?.uri);
   const part = typeof value === 'string' ? resourcePart(value) : value;
   // A fragment names a location in the inherited resource.
-  const resource =
-    part === ''
-      ? inherited
-      : uri
-        ? { uri: resourcePart(uri) }
-        : { unresolved: { value: part, inherited } };
-  return { name: { value, uri }, resource };
+  let resource = inherited;
+  if (part !== '') {
+    if (uri) {
+      resource = { uri: resourcePart(uri) };
+    } else {
+      resource = { unresolved: { value: part, inherited } };
+      if (
+        typeof part === 'string' &&
+        !inherited?.uri &&
+        !inherited?.unresolved
+      ) {
+        const components = relativeResource(
+          part,
+          inherited?.relative?.components,
+        );
+        if (components) resource = { relative: { value: part, components } };
+      }
+    }
+  }
+  const relativeFragment =
+    resource?.relative && isUriReference(value)
+      ? value.slice(resourcePart(value).length)
+      : undefined;
+  return { name: { value, uri, relativeFragment }, resource };
 }
 
 function changesReferenceBase(before?: Resource, after?: Resource) {
   while (before !== after) {
+    const left = before?.relative?.components;
+    const right = after?.relative?.components;
     if (
       before?.uri !== after?.uri ||
+      !!left !== !!right ||
+      left?.authority !== right?.authority ||
+      left?.path !== right?.path ||
+      left?.query !== right?.query ||
       before?.unresolved?.value !== after?.unresolved?.value ||
       !!before?.unresolved !== !!after?.unresolved
     )
@@ -534,12 +568,24 @@ function changesReferenceBase(before?: Resource, after?: Resource) {
   return false;
 }
 
+function sameIdentifierName(before?: IdentifierName, after?: IdentifierName) {
+  if (!before || !after) return before === after;
+  if (before.uri !== after.uri) return false;
+  return (
+    !!before.uri ||
+    before.value === after.value ||
+    (before.relativeFragment !== undefined &&
+      before.relativeFragment === after.relativeFragment)
+  );
+}
+
 function possibleIdentifierName(id?: Identifier): IdentifierName | undefined {
   if (id?.name) return id.name;
   const resource = id?.resource;
   return (
     resource && {
-      value: resource.uri ?? resource.unresolved?.value,
+      value:
+        resource.uri ?? resource.relative?.value ?? resource.unresolved?.value,
       uri: resource.uri,
     }
   );
@@ -618,13 +664,7 @@ export function mayHaveIdentifierReferences(
         oldId?.resource,
         newId?.resource,
       );
-      if (
-        !changedBase &&
-        oldId?.name?.uri === newId?.name?.uri &&
-        (oldId?.name?.uri ||
-          (!!oldId?.name === !!newId?.name &&
-            oldId?.name?.value === newId?.name?.value))
-      )
+      if (!changedBase && sameIdentifierName(oldId?.name, newId?.name))
         continue;
       if (
         (refs.relativeScopes.has(path) && changedBase) ||
