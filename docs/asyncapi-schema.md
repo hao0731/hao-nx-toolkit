@@ -32,7 +32,9 @@ A valid `$id` without an effect on references does not introduce a
 validation constraint. The analyzer can retain type and constraint findings
 for schemas with identifiers, including identifier-only edits that leave
 validation unchanged. A reference elsewhere in the payload can keep its
-original target when an unrelated identifier changes. The analyzer inspects
+original target when the known URI components rule out a match to an edited
+identifier. URI comparison treats an empty fragment as equivalent to no
+fragment and normalizes escapes for unreserved characters. The analyzer inspects
 local pointer aliases and nested schema targets in the original bundle. It
 checks enclosing identifiers at each reference hop, including when the
 parser expands both revisions to the same schema. When an identifier edit

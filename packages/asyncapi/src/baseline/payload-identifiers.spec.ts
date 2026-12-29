@@ -331,3 +331,57 @@ it('keeps a sibling reference in review after its plain-name identifier changes'
     }),
   ).toMatchObject([{ path: '', result: 'unknown', coveredPaths: [] }]);
 });
+
+it('compares Draft 07 targets selected by a percent-encoded plain name', () => {
+  const payload = (stringId: string, integerId: string) => ({
+    $id: 'https://example.org/order',
+    type: 'object',
+    properties: { code: { $ref: '#%63ode' } },
+    definitions: {
+      asString: { $id: stringId, type: 'string' },
+      asInteger: { $id: integerId, type: 'integer' },
+    },
+  });
+
+  const findings = builtinPayloadAnalyzer.analyze({
+    before: payload('#code', '#new'),
+    after: payload('#new', '#code'),
+    direction: 'receive',
+    schemaFormat: 'application/schema+json;version=draft-07',
+  });
+
+  expect(findings).toEqual([
+    expect.objectContaining({
+      path: '/properties/code/type',
+      result: 'incompatible',
+      ruleId: 'payload-type-changed',
+    }),
+  ]);
+});
+
+it('treats an encoded reserved slash as distinct from a path separator', () => {
+  const payload = (stringId: string, integerId: string) => ({
+    $id: 'https://example.org/order',
+    type: 'object',
+    properties: { code: { $ref: '/codes/a%2Fb' } },
+    definitions: {
+      asString: { $id: stringId, type: 'string' },
+      asInteger: { $id: integerId, type: 'integer' },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('/codes/a%2Fb', '/codes/a/b'),
+      after: payload('/codes/a/b', '/codes/a%2Fb'),
+      direction: 'receive',
+      schemaFormat: 'application/schema+json;version=draft-07',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/properties/code/type',
+      result: 'incompatible',
+      ruleId: 'payload-type-changed',
+    }),
+  ]);
+});

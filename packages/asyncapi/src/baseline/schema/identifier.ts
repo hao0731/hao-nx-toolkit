@@ -5,6 +5,11 @@ import {
   referenceValue,
   type PayloadReferenceDocuments,
 } from '../payload-references';
+import {
+  identifierUri,
+  mayNameResolvedReference,
+  normalizeUriReference,
+} from './identifier-uri';
 
 type Schema = Record<string, unknown>;
 
@@ -274,8 +279,11 @@ function* schemaScopes(path: string): Iterable<string> {
 function referenceFragment(value: string) {
   const separator = value.indexOf('#');
   if (separator < 0) return undefined;
+  const fragment = value.slice(separator);
   try {
-    return decodeURIComponent(value.slice(separator + 1));
+    // Keep malformed fragments conservative while comparing valid URI names.
+    decodeURIComponent(fragment);
+    return normalizeUriReference(fragment).slice(1);
   } catch {
     return undefined;
   }
@@ -366,7 +374,12 @@ function indexReferences(
       const fragment = referenceFragment(id.uri ?? id.value);
       if (fragment && unresolvedFragments.has(fragment)) return true;
     }
-    if (!id.uri) return uris.size > 0;
+    if (!id.uri) {
+      for (const uri of uris) {
+        if (mayNameResolvedReference(id.value, uri)) return true;
+      }
+      return false;
+    }
     // A fragment reference can select a subschema of a named resource.
     return uris.has(id.uri) || resources.has(id.uri);
   }
@@ -494,6 +507,7 @@ function resourcePart(value: string) {
 }
 
 function scopeIdentifier(value: unknown, inherited?: Resource): Identifier {
+  if (typeof value === 'string') value = normalizeUriReference(value);
   const uri = identifierUri(value, inherited?.uri);
   const part = typeof value === 'string' ? resourcePart(value) : value;
   // A fragment names a location in the inherited resource.
@@ -626,23 +640,6 @@ export function mayHaveIdentifierReferences(
     }
   }
   return false;
-}
-
-function identifierUri(value: unknown, base?: string) {
-  if (
-    typeof value !== 'string' ||
-    /[^a-z\d\-._~:/?#[\]@!$&'()*+,;=%]|%(?![\da-f]{2})/i.test(value)
-  ) {
-    return undefined;
-  }
-  try {
-    const uri = new URL(value, base);
-    // A trailing empty fragment identifies the same resource as no fragment.
-    if (!uri.hash) uri.hash = '';
-    return uri.href;
-  } catch {
-    return undefined;
-  }
 }
 
 export function isIdentifierMetadata(schema: Schema, key: string): boolean {

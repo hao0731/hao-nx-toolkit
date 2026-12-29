@@ -1060,3 +1060,74 @@ it('requires review when a reference can name the affected child in an unresolve
     { path: '', result: 'unknown', coveredPaths: [] },
   ]);
 });
+
+function independentlyScopedBundle(id: string, type: string) {
+  return bundle(undefined, type, (code, detail) => ({
+    code: { ...code, $id: id },
+    scoped: {
+      $id: 'https://example.org/stable?kind=stable',
+      type: 'object',
+      properties: { detail },
+    },
+  }));
+}
+
+it('preserves a type break when a relative identifier gains an empty fragment', () => {
+  const { observations } = observePayloadChanges(
+    independentlyScopedBundle('child.json', 'string'),
+    independentlyScopedBundle('child.json#', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/code/type', result: 'incompatible' },
+    { path: '/properties/code/$id', result: 'compatible' },
+  ]);
+});
+
+it.each([
+  ['/child.json', '/other.json', 'string'],
+  ['//foo.org/stable?kind=stable', '//bar.org/stable?kind=stable', 'integer'],
+  ['stable?kind=before', 'stable?kind=after', 'integer'],
+  ['stable?kind=stable#before', 'stable?kind=stable#after', 'string'],
+  ['before/stable?kind=stable', 'after/stable?kind=stable', 'integer'],
+] as const)(
+  'compares disjoint relative identifiers %s and %s when code becomes %s',
+  (before, after, type) => {
+    const { observations } = observePayloadChanges(
+      independentlyScopedBundle(before, 'string'),
+      independentlyScopedBundle(after, type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      ...(type === 'string'
+        ? []
+        : [{ path: '/properties/code/type', result: 'incompatible' }]),
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each([
+  '/stable?kind=stable',
+  '//example.org/stable?kind=stable',
+  'stable?kind=stable',
+  '?kind=stable',
+])(
+  'requires review when relative identifier %s can name a resolved reference resource',
+  (id) => {
+    const { observations } = observePayloadChanges(
+      independentlyScopedBundle(id, 'string'),
+      independentlyScopedBundle('/renamed', 'string'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);
