@@ -2,14 +2,6 @@
 
 This guide is for maintainers. To install a plugin in your own workspace, start with the [plugin guide](../README.md#choose-a-plugin).
 
-## Prepare 0.8.0
-
-**Unpublished.** The six package manifests already specify 0.8.0. Skip the versioning step on this branch. See the [upgrade guide](./releases/0.8.0.md) for the behavior to verify.
-
-1. Use a clean checkout of the preparation commit with Node.js 24 and pnpm 11.20.0. Run `pnpm install --frozen-lockfile`.
-2. Follow the [build and pack steps](#current-fixed-release-group) below. Keep the six archives and their checksums together. Use those exact files for the [examples](../examples/README.md#test-local-archives) and a fresh consumer installation.
-3. Check the Linux and Windows [CI matrix](../.github/workflows/ci.yml). Verify the Go adapter declares the Core peer range `^0.8.0`. Keep 0.7.0 in the published-version table until all six registry downloads have been verified.
-
 ## Current fixed release group
 
 The group includes `golang`, `project-boundary`, `openapi`, `openapi-go`, `asyncapi`, and `protobuf`. Nx builds all six in the pre-version command. AsyncAPI and Protobuf can each be installed from a local tarball and share the workspace with the OpenAPI plugins. Keep their package versions aligned. The Go adapter's Core peer uses `workspace:^` in the source manifest. Create its release artifact with `pnpm pack` to replace that protocol with the matching Toolkit version range.
@@ -45,6 +37,10 @@ The suites install packed plugins into temporary workspaces with strict peer che
 For future releases, use `pnpm pack` for all six packages so the published exports resolve to compiled files. Verify `SHA256SUMS` and run `npm publish --dry-run` on each file. Publish OpenAPI Core before the Go adapter and verify the adapter declares the matching Core peer range. Compare the registry integrity and `latest` tag with each local artifact before marking the release complete.
 
 After publication, check each package against the public registry. For example, run `npm view @hao-nx-toolkit/openapi dist-tags time --json --registry=https://registry.npmjs.org/`. Use the version's own timestamp in `time`, converted to Asia/Taipei. Update the [compatibility table](../README.md#nx-version-compatibility), release notes and changelogs for the packages released. Keep older entries tied to their publication dates.
+
+## 0.8.0 release
+
+All six plugins were published to npm on **2026-12-29 (Asia/Taipei)**. Registry downloads matched the SHA-256 checksums in [PR #50](https://github.com/hao0731/hao-nx-toolkit/pull/50) and the archives from commit [f4cb4f0](https://github.com/hao0731/hao-nx-toolkit/commit/f4cb4f01cf93abc0efa2369bc4ff4f4b07d43da9) byte for byte. See the [upgrade guide](./releases/0.8.0.md) and [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.8.0).
 
 ## 0.7.0 release
 

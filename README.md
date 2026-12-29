@@ -2,9 +2,7 @@
 
 Add API checks, code generation, or dependency rules to an existing Nx workspace. Install only the plugins you need from npm.
 
-**On npm** — [0.7.0](./docs/releases/0.7.0.md)
-
-**Preparing for 0.8.0?** [See which AsyncAPI changes can affect CI and how to preview them](./docs/releases/0.8.0.md).
+**New in 0.8.0** — [See which AsyncAPI changes can affect CI and how to preview them](./docs/releases/0.8.0.md).
 
 ## Choose a plugin
 
@@ -68,10 +66,11 @@ Read `status` for what changed, `decision` for the policy outcome and `success` 
 
 ## Nx version compatibility
 
-Toolkit **[0.7.0](./docs/releases/0.7.0.md)** was published to npm on **2026-12-28** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
+Toolkit **[0.8.0](./docs/releases/0.8.0.md)** was published to npm on **2026-12-29** for all six plugins. It supports stable Nx versions matching `^23.2.0 || ^24.0.0`. The installed packages were tested with Nx 23.2.0, 23.2.1, 23.3.0, and 24.0.0.
 
 | Toolkit                                | Published on npm (Asia/Taipei) | Supported stable Nx versions |
 | -------------------------------------- | ------------------------------ | ---------------------------- |
+| [0.8.0](./docs/releases/0.8.0.md)      | 2026-12-29                     | `>=23.2.0 <25.0.0`           |
 | [0.7.0](./docs/releases/0.7.0.md)      | 2026-12-28                     | `>=23.2.0 <25.0.0`           |
 | [0.6.0](./docs/releases/0.6.0.md)      | 2026-12-27                     | `>=23.2.0 <25.0.0`           |
 | [0.5.0](./docs/releases/0.5.0.md)      | 2026-12-23                     | `>=23.2.0 <25.0.0`           |
