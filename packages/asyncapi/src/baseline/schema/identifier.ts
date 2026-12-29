@@ -54,13 +54,19 @@ function* children(
 
 type Identifier = { value: unknown; uri?: string };
 type Reference = {
+  occurrence: string;
   value: unknown;
   uri?: string;
   relative: boolean;
   targetInspected: boolean;
+  inherited?: Identifier;
 };
 type ScopedSchema = { schema: Schema; inherited?: Identifier };
-type SchemaPosition = ScopedSchema & { path: string; base?: string };
+type SchemaPosition = ScopedSchema & {
+  path: string;
+  base?: string;
+  aliasDepth: number;
+};
 
 export interface OriginalSchemas {
   before: unknown;
@@ -73,21 +79,32 @@ export interface OriginalSchemas {
 }
 
 function schemaRootLength(document: Schema, path: readonly string[]) {
-  if (path[0] === 'components' && path[1] === 'schemas' && path.length >= 3)
-    return 3;
-  let messageLength: number;
-  if (path[0] === 'components' && path[1] === 'messages') {
-    messageLength = 3;
-  } else if (path[0] === 'channels' && path[2] === 'messages') {
-    messageLength = 4;
+  const offset = path[0] === 'components' ? 1 : 0;
+  const section = path[offset];
+  let length: number;
+  if (offset && section === 'schemas' && path.length >= 3) {
+    length = 3;
+  } else if (offset && section === 'messageTraits' && path[3] === 'headers') {
+    length = 4;
   } else {
-    return undefined;
+    const messageLength =
+      offset && section === 'messages'
+        ? 3
+        : section === 'channels' && path[offset + 2] === 'messages'
+          ? offset + 4
+          : undefined;
+    if (messageLength === undefined) return undefined;
+    const field = path[messageLength];
+    if (field === 'traits' && path[messageLength + 2] === 'headers') {
+      length = messageLength + 3;
+    } else if (field === 'headers' || field === 'payload') {
+      length = messageLength + 1;
+    } else {
+      return undefined;
+    }
   }
-  const field = path[messageLength];
-  if (field !== 'headers' && field !== 'payload') return undefined;
-  const length = messageLength + 1;
   const fieldSchema = record(referenceValue(document, path.slice(0, length)));
-  if (field === 'payload' && typeof fieldSchema?.schemaFormat === 'string') {
+  if (typeof fieldSchema?.schemaFormat === 'string') {
     return path[length] === 'schema' &&
       effectiveSchemaFormat(fieldSchema.schemaFormat).dialect
       ? length + 1
@@ -149,7 +166,7 @@ function localSchemaTarget(document: Schema | undefined, ref: unknown) {
     if (!target || seen.has(target.schema)) return undefined;
     if (!Object.hasOwn(target.schema, '$ref')) return target;
     // A fragment at a nested alias may resolve against an enclosing resource.
-    if (target.inherited) return undefined;
+    if (target.inherited) return target;
     seen.add(target.schema);
     ref = target.schema.$ref;
   }
@@ -172,11 +189,12 @@ function referenceKeywords(
     path: string,
     base?: string,
     inherited?: Identifier,
+    aliasDepth = 0,
   ) {
     const schema = record(value);
     if (!schema || active.has(schema)) return true;
     if (--remaining < 0) return false;
-    pending.push({ schema, path, base, inherited });
+    pending.push({ schema, path, base, inherited, aliasDepth });
     return true;
   }
 
@@ -186,20 +204,34 @@ function referenceKeywords(
       active.delete(entry.leave);
       continue;
     }
-    const { schema, path, inherited } = entry;
+    const { schema, path, inherited, aliasDepth } = entry;
     if (Object.hasOwn(schema, '$ref')) {
       const absolute = identifierUri(schema.$ref);
       const target = localSchemaTarget(document, schema.$ref);
+      active.add(schema);
+      pending.push({ leave: schema });
       const targetInspected = !!target && !active.has(target.schema);
-      references.set(path, {
+      // Distinguish the scope of each hop without changing the path of the
+      // expanded target in the payload.
+      const hop = aliasDepth ? path + '/$ref/' + aliasDepth : path;
+      if (inherited) identifiers.set(hop, inherited);
+      references.set(hop, {
+        occurrence: path,
         value: schema.$ref,
         uri: absolute ?? identifierUri(schema.$ref, entry.base),
         relative: absolute === undefined,
         targetInspected,
+        inherited,
       });
       if (
         targetInspected &&
-        !enqueue(target.schema, path, target.inherited?.uri, target.inherited)
+        !enqueue(
+          target.schema,
+          path,
+          target.inherited?.uri,
+          target.inherited,
+          aliasDepth + 1,
+        )
       )
         return { identifiers, references, complete: false };
       continue;
@@ -236,6 +268,16 @@ function* schemaScopes(path: string): Iterable<string> {
   }
 }
 
+function referenceFragment(value: string) {
+  const separator = value.indexOf('#');
+  if (separator < 0) return undefined;
+  try {
+    return decodeURIComponent(value.slice(separator + 1));
+  } catch {
+    return undefined;
+  }
+}
+
 function indexReferences(
   pairs: readonly (readonly [
     ReadonlyMap<string, Reference>,
@@ -248,7 +290,7 @@ function indexReferences(
   const uris = new Set<string>();
   const resources = new Set<string>();
   let unresolvedResource = false;
-  let unresolvedFragment = false;
+  const unresolvedFragments = new Set<string>();
 
   for (const [before, after] of pairs) {
     for (const [current, other] of [
@@ -257,7 +299,7 @@ function indexReferences(
     ] as const) {
       for (const [path, ref] of current) {
         hasReferences = true;
-        if (!ref.targetInspected) uninspected.add(path);
+        if (!ref.targetInspected) uninspected.add(ref.occurrence);
         if (ref.uri) {
           uris.add(ref.uri);
           resources.add(ref.uri.split('#', 1)[0]);
@@ -266,17 +308,30 @@ function indexReferences(
           ref.value.startsWith('#') &&
           ref.value.length > 1
         ) {
-          unresolvedFragment = true;
+          const fragment = referenceFragment(ref.value);
+          if (fragment === undefined) unresolvedResource = true;
+          else unresolvedFragments.add(fragment);
         } else {
           unresolvedResource = true;
         }
         // A nested absolute identifier can keep the target stable even
         // when an outer identifier changes.
-        if (ref.relative && (!ref.uri || ref.uri !== other.get(path)?.uri)) {
-          for (const scope of schemaScopes(path)) {
+        const peer = other.get(path);
+        if (
+          ref.relative &&
+          (ref.uri !== peer?.uri ||
+            (!ref.uri &&
+              (!ref.inherited ||
+                ref.inherited.value !== peer?.inherited?.value)))
+        ) {
+          if (ref.inherited) {
+            relativeScopes.add(path);
+            continue;
+          }
+          for (const scope of schemaScopes(ref.occurrence)) {
             // A target's own identifier has no bearing on how the incoming
             // reference was resolved in its containing schema.
-            if (scope === path) continue;
+            if (scope === ref.occurrence) continue;
             if (relativeScopes.has(scope)) break;
             relativeScopes.add(scope);
           }
@@ -288,11 +343,13 @@ function indexReferences(
   function mayName(id: Identifier | undefined): boolean {
     if (!id) return false;
     if (unresolvedResource) return true;
-    if (
-      unresolvedFragment &&
-      (typeof id.value !== 'string' || id.value.includes('#'))
-    )
-      return true;
+    if (unresolvedFragments.size) {
+      if (typeof id.value !== 'string') return true;
+      // An empty fragment identifies the resource itself. A plain name can
+      // match the same fragment, while a JSON Pointer selects a location.
+      const fragment = referenceFragment(id.uri ?? id.value);
+      if (fragment && unresolvedFragments.has(fragment)) return true;
+    }
     if (!id.uri) return uris.size > 0;
     // A fragment reference can select a subschema of a named resource.
     return uris.has(id.uri) || resources.has(id.uri.replace(/#$/, ''));

@@ -113,13 +113,13 @@ function schemaOrigins(use: PayloadUse) {
 
 function originalSchema(document: Document, use: PayloadUse) {
   for (const origin of schemaOrigins(use)) {
-    // Follow message aliases and the schema's entry reference. The original
-    // target still contains any references inside the schema.
-    const path = referencePaths(document, origin, '').at(-1);
-    if (path === undefined) continue;
-    const location = path.slice(1).split('/').map(pointerSegment);
-    const value = referenceValue(document, location);
-    if (value !== undefined) return { value, location };
+    // Keep the first available schema so the analyzer can inspect the
+    // identifier scopes on the way to a schema reference's final target.
+    for (const path of referencePaths(document, origin, '')) {
+      const location = path.slice(1).split('/').map(pointerSegment);
+      const value = referenceValue(document, location);
+      if (value !== undefined) return { value, location };
+    }
   }
   return undefined;
 }

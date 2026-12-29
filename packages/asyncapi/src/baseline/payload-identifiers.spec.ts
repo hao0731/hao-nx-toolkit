@@ -310,3 +310,22 @@ it('preserves an independent type break beside a shared schema subtree', () => {
     }),
   ]);
 });
+
+it('keeps a sibling reference in review after its plain-name identifier changes', () => {
+  const payload = ($id: string) => ({
+    type: 'object',
+    properties: {
+      code: { $id, type: 'string' },
+      detail: { $ref: '#code' },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      direction: 'receive',
+      before: payload('#code'),
+      after: payload('#new-code'),
+      schemaFormat: 'application/schema+json;version=draft-07',
+    }),
+  ).toMatchObject([{ path: '', result: 'unknown', coveredPaths: [] }]);
+});

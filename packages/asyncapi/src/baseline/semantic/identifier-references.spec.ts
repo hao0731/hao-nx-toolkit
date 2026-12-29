@@ -507,3 +507,232 @@ it.each(['payload', 'property'] as const)(
     ]);
   },
 );
+
+it.each([
+  ['payload', false],
+  ['property', false],
+  ['payload', true],
+  ['property', true],
+] as const)(
+  'requires review when an enclosing identifier redirects a nested alias used as a %s (chained: %s)',
+  (location, chained) => {
+    function revision(id: string) {
+      const result = bundle(undefined, 'string');
+      const expanded = { type: 'string' };
+      const pointer = {
+        $ref: chained
+          ? '#/components/schemas/AliasContainer/properties/alias'
+          : '#/components/schemas/Container/properties/contained',
+      };
+      if (location === 'payload') {
+        Object.assign(result.document.components.schemas, { Order: expanded });
+        Object.assign(result.references.components.messages.Order, {
+          payload: pointer,
+        });
+      } else {
+        Object.assign(result.document.components.schemas.Order.properties, {
+          detail: expanded,
+        });
+        Object.assign(result.references.components.schemas.Order.properties, {
+          detail: pointer,
+        });
+      }
+      Object.assign(result.references.components.schemas, {
+        Container: {
+          $id: id,
+          type: 'object',
+          properties: { contained: { $ref: '#/components/schemas/Detail' } },
+        },
+        ...(chained && {
+          AliasContainer: {
+            $id: 'https://example.org/alias-container',
+            type: 'object',
+            properties: {
+              alias: {
+                $ref: '#/components/schemas/Container/properties/contained',
+              },
+            },
+          },
+        }),
+      });
+      return result;
+    }
+
+    const old = revision('https://example.org/v1/container');
+    const current = revision('https://example.org/v2/container');
+    const compare = (
+      before: ReturnType<typeof revision>,
+      after: ReturnType<typeof revision>,
+    ) =>
+      observePayloadChanges(
+        before,
+        after,
+        builtinPayloadAnalyzer,
+        [],
+      ).observations.map(({ verdict }) => verdict);
+
+    expect(compare(old, old)).toEqual([]);
+    expect(compare(old, current)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);
+
+it.each([
+  '#/components/channels/C/messages/listed/payload',
+  '#/components/channels/C/messages/listed/headers',
+  '#/components/channels/C/messages/listed/payload/schema',
+  '#/components/messageTraits/T/headers',
+  '#/components/messageTraits/T/headers/schema',
+  '#/channels/C/messages/listed/traits/0/headers',
+  '#/channels/C/messages/listed/traits/0/headers/schema',
+  '#/components/channels/C/messages/listed/traits/0/headers',
+  '#/components/channels/C/messages/listed/traits/0/headers/schema',
+  '#/components/messages/M/traits/0/headers',
+  '#/components/messages/M/traits/0/headers/schema',
+  '#/components/schemas/Container/schema',
+])(
+  'retains reference scope and independent findings at schema root %s',
+  (root) => {
+    function revision(id: string, type: string, redirect: boolean) {
+      const target = redirect
+        ? {
+            type: 'object',
+            properties: { note: { $ref: '#/components/schemas/Detail' } },
+          }
+        : {
+            type: 'object',
+            properties: { code: { $id: 'https://example.org/' + type, type } },
+          };
+      const expanded = redirect
+        ? { type: 'object', properties: { note: { type: 'string' } } }
+        : target;
+      const result = bundle(undefined, 'string');
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: expanded,
+      });
+      Object.assign(result.references.components.schemas.Order.properties, {
+        detail: { $ref: root + '/properties/contained' },
+      });
+      const segments = root.slice(2).split('/');
+      let cursor: Record<string, unknown> = result.references;
+      for (const [index, key] of segments.entries()) {
+        const next = cursor[key] ?? (segments[index + 1] === '0' ? [] : {});
+        cursor[key] = next;
+        if (key === 'schema')
+          cursor.schemaFormat = 'application/schema+json;version=draft-07';
+        cursor = next as Record<string, unknown>;
+      }
+      Object.assign(cursor, {
+        $id: id,
+        type: 'object',
+        properties: { contained: target },
+      });
+      return result;
+    }
+    const compare = (
+      before: ReturnType<typeof revision>,
+      after: ReturnType<typeof revision>,
+    ) =>
+      observePayloadChanges(
+        before,
+        after,
+        builtinPayloadAnalyzer,
+        [],
+      ).observations.map(({ verdict }) => verdict);
+
+    expect(
+      compare(
+        revision('https://example.org/v1/container', 'string', true),
+        revision('https://example.org/v2/container', 'string', true),
+      ),
+    ).toMatchObject([{ path: '', result: 'unknown', coveredPaths: [] }]);
+    expect(
+      compare(
+        revision('https://example.org/container', 'string', false),
+        revision('https://example.org/container', 'integer', false),
+      ),
+    ).toMatchObject([
+      {
+        path: '/properties/detail/properties/code/type',
+        result: 'incompatible',
+      },
+      { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each([
+  ['https://example.org/v1/code#', 'https://example.org/v2/code#'],
+  ['#code1', '#code2'],
+  ['https://example.org/code#first', 'https://example.org/code#second'],
+])(
+  'preserves independent changes beside a local pointer when $id changes from %s to %s',
+  (before, after) => {
+    function revision(id: string, type: string) {
+      return bundle(undefined, type, (code, detail) => ({
+        code: { ...code, $id: id },
+        detail,
+      }));
+    }
+    const compare = (type: string) =>
+      observePayloadChanges(
+        revision(before, 'string'),
+        revision(after, type),
+        builtinPayloadAnalyzer,
+        [],
+      ).observations.map(({ verdict }) => verdict);
+
+    expect(compare('string')).toMatchObject([
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+    expect(compare('integer')).toMatchObject([
+      { path: '/properties/code/type', result: 'incompatible' },
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it('retains a separate type break with two unchanged nested alias scopes', () => {
+  function revision(type: string) {
+    const result = bundle(undefined, 'string');
+    const detail = {
+      type: 'object',
+      properties: { code: { type, $id: 'https://example.org/' + type } },
+    };
+    const aliasContainer = ($id: string, $ref: string) => ({
+      $id,
+      type: 'object',
+      properties: { alias: { $ref } },
+    });
+    Object.assign(result.document.components.schemas.Order.properties, {
+      detail,
+    });
+    Object.assign(result.references.components.schemas.Order.properties, {
+      detail: { $ref: '#/components/schemas/Outer/properties/alias' },
+    });
+    Object.assign(result.references.components.schemas, {
+      Outer: aliasContainer(
+        'https://example.org/outer',
+        '#/components/schemas/Inner/properties/alias',
+      ),
+      Inner: aliasContainer(
+        'https://example.org/inner',
+        '#/components/schemas/Detail',
+      ),
+      Detail: detail,
+    });
+    return result;
+  }
+
+  const { observations } = observePayloadChanges(
+    revision('string'),
+    revision('integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/detail/properties/code/type', result: 'incompatible' },
+    { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+  ]);
+});
