@@ -1,11 +1,12 @@
 import { schemaValuesEqual } from './schema/equality';
 import { pointer } from './pointer';
 import { effectiveSchemaFormat } from './formats/registry';
-import {
-  intersect,
-  schemaAnnotations as annotations,
-} from './schema/composition';
+import { intersect, isSchemaAnnotation } from './schema/composition';
 import { range } from './schema/length';
+import {
+  mayHaveIdentifierReferences,
+  resolveIdentifierReferences,
+} from './schema/identifier';
 import {
   additionalSchema,
   arrayPopulation,
@@ -404,12 +405,19 @@ function keywordReviewReason(
   }
 }
 
+function onlyAnnotations(before: Schema, after: Schema, key: string) {
+  return (
+    (before[key] === undefined || isSchemaAnnotation(before, key)) &&
+    (after[key] === undefined || isSchemaAnnotation(after, key))
+  );
+}
+
 function compareKeywords(before: Schema, after: Schema, path: string) {
   const findings: PayloadFinding[] = [];
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (constraints.has(key) || schemaValuesEqual(before[key], after[key]))
       continue;
-    const annotation = annotations.has(key);
+    const annotation = onlyAnnotations(before, after, key);
     findings.push(
       finding(
         annotation ? 'compatible' : 'unknown',
@@ -613,7 +621,7 @@ function hasUnsupportedConstraint(schema: Schema) {
     !validCollectionConstraints(schema) ||
     (schema.required !== undefined && !stringEnum(schema.required)) ||
     Object.keys(schema).some(
-      (key) => !constraints.has(key) && !annotations.has(key),
+      (key) => !constraints.has(key) && !isSchemaAnnotation(schema, key),
     )
   );
 }
@@ -632,7 +640,7 @@ function normalizeIntersection(
   const { allOf, ...plain } = schema;
   if (hasUnsupportedConstraint(plain)) return undefined;
   let combined = Object.fromEntries(
-    Object.entries(plain).filter(([key]) => !annotations.has(key)),
+    Object.entries(plain).filter(([key]) => !isSchemaAnnotation(plain, key)),
   );
   if (allOf === undefined) return combined;
   if (!Array.isArray(allOf) || !allOf.length || allOf.length > maxBranches)
@@ -821,7 +829,8 @@ function compareCompositions(
     ...new Set([...Object.keys(before), ...Object.keys(after)]),
   ].filter(
     (key) =>
-      !annotations.has(key) && !schemaValuesEqual(before[key], after[key]),
+      !schemaValuesEqual(before[key], after[key]) &&
+      !onlyAnnotations(before, after, key),
   );
   if (!changed.length) return undefined;
   const keyword = present.find((key) => changed.includes(key)) ?? present[0];
@@ -1018,13 +1027,33 @@ export const builtinPayloadAnalyzer: PayloadAnalyzer = {
   version: '1',
   formatFor: effectiveSchemaFormat,
   analyze: ({ before, after, direction, schemaFormat }) => {
-    if (!effectiveSchemaFormat(schemaFormat).dialect) {
+    const { dialect } = effectiveSchemaFormat(schemaFormat);
+    if (!dialect) {
       return [
         finding(
           'unknown',
           '',
           'payload-format-unsupported',
           `Unsupported schema format "${schemaFormat}".`,
+        ),
+      ];
+    }
+    if (
+      !schemaValuesEqual(before, after) &&
+      mayHaveIdentifierReferences(before, after)
+    ) {
+      if (dialect === 'json-schema-draft-07') {
+        const previous = resolveIdentifierReferences(before);
+        const current = resolveIdentifierReferences(after);
+        if (previous && current)
+          return walkSchemas(previous, current, direction);
+      }
+      return [
+        finding(
+          'unknown',
+          '',
+          'payload-constraint-unsupported',
+          'The effective reference targets under a schema identifier could not be established.',
         ),
       ];
     }

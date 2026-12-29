@@ -20,6 +20,14 @@ references. A recursion that prevents proof yields
 `@asyncapi/bundler@1.1.1` can reject circular references during input
 preparation, before semantic analysis can run.
 
+A valid `$id` without an effect on references does not introduce a
+validation constraint. The analyzer can retain type and constraint findings
+for schemas with identifiers, including identifier-only edits that leave
+validation unchanged. When an identifier edit can redirect a reference, the
+Draft 07 comparison can evaluate targets named by URI within the supplied
+schema. If the affected targets cannot be established, the change requires
+review. Invalid references still fail input validation.
+
 ## Partial overrides
 
 An explicit override applies to the paths it covers for the affected operation. The analyzer can still prove an incompatibility outside those paths for scalar enums, type unions, required properties, supported `anyOf` or `oneOf` branches, and distinguishable message selections. For replacements at the same selection slot or referenced schema path, addition and removal overrides cover their respective members. The analyzer still checks for an independent incompatibility in the operation direction, including the reverse direction for replies. An uncovered change that cannot be proved compatible or incompatible remains subject to the review policy.

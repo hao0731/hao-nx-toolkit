@@ -7,7 +7,7 @@ import {
   requiredNames,
   validCollectionConstraints,
 } from '../schema/collection';
-import { schemaAnnotations } from '../schema/composition';
+import { isSchemaAnnotation } from '../schema/composition';
 import { schemaValuesEqual } from '../schema/equality';
 import { range, stringKeywords } from '../schema/length';
 import {
@@ -37,7 +37,6 @@ const scalarKeywords = new Set<string>([
 const supported = new Set([
   ...scalarKeywords,
   ...collectionKeywords,
-  ...schemaAnnotations,
   'items',
   'properties',
   'required',
@@ -64,7 +63,9 @@ function supportedNode(node: Schema) {
         typeof child === 'boolean' ||
         record(child) !== undefined,
     ) &&
-    Object.keys(node).every((key) => supported.has(key))
+    Object.keys(node).every(
+      (key) => supported.has(key) || isSchemaAnnotation(node, key),
+    )
   );
 }
 

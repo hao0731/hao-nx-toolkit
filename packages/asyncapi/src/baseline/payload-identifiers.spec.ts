@@ -1,0 +1,200 @@
+import { expect, it } from 'vitest';
+import { builtinPayloadAnalyzer } from './payload-analyzer';
+
+it.each(['receive', 'send'] as const)(
+  'finds a %s type break under a stable root identifier',
+  (direction) => {
+    const payload = (type: string) => ({
+      $id: 'https://example.org/event',
+      type: 'object',
+      properties: { code: { type } },
+    });
+
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: payload('string'),
+        after: payload('integer'),
+        direction,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        result: 'incompatible',
+        path: '/properties/code/type',
+        ruleId: 'payload-type-changed',
+      }),
+    ]);
+  },
+);
+
+it('recognizes Draft 07 widening with stable root and nested identifiers', () => {
+  const payload = (type: string) => ({
+    $id: 'https://example.org/event',
+    type: 'object',
+    properties: {
+      code: { $id: 'https://example.org/code', type },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('integer'),
+      after: payload('number'),
+      direction: 'receive',
+      schemaFormat: 'application/schema+json;version=draft-07',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      result: 'compatible',
+      path: '/properties/code/type',
+      ruleId: 'payload-type-changed',
+    }),
+  ]);
+});
+
+it.each([
+  [undefined, 'https://example.org/event'],
+  ['https://example.org/event', undefined],
+  ['https://example.org/event', 'https://example.org/event-v2'],
+])(
+  'treats an unreferenced identifier edit from %s to %s as compatible',
+  (before, after) => {
+    const payload = ($id: string | undefined) =>
+      $id === undefined ? { type: 'string' } : { type: 'string', $id };
+
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: payload(before),
+        after: payload(after),
+        direction: 'receive',
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        result: 'compatible',
+        path: '/$id',
+        coveredPaths: ['/$id'],
+      }),
+    ]);
+  },
+);
+
+it('keeps a relative reference in review when an identifier can redirect it', () => {
+  const payload = ($id: string) => ({
+    type: 'object',
+    properties: {
+      code: { $ref: 'code' },
+      description: { type: 'string', $id },
+    },
+  });
+
+  const findings = builtinPayloadAnalyzer.analyze({
+    before: payload('https://example.org/v1/code'),
+    after: payload('https://example.org/v2/code'),
+    direction: 'receive',
+  });
+  expect(findings).toEqual([
+    expect.objectContaining({
+      result: 'unknown',
+      path: '',
+      coveredPaths: [],
+    }),
+  ]);
+});
+
+it('keeps an independent type break beside an unchanged optional reference', () => {
+  const payload = (type: string) => ({
+    $id: 'https://example.org/event',
+    type: 'object',
+    properties: {
+      code: { type },
+      detail: { $ref: 'detail.json' },
+    },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('string'),
+      after: payload('integer'),
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      result: 'incompatible',
+      path: '/properties/code/type',
+    }),
+  ]);
+});
+
+it('compares locally available targets when an identifier redirects a relative reference', () => {
+  const payload = (version: number) => ({
+    $id: `https://example.org/v${version}/event.json`,
+    type: 'object',
+    properties: { code: { $ref: 'code.json' } },
+    definitions: {
+      previous: { $id: 'https://example.org/v1/code.json', type: 'string' },
+      current: { $id: 'https://example.org/v2/code.json', type: 'integer' },
+    },
+  });
+
+  const findings = builtinPayloadAnalyzer.analyze({
+    before: payload(1),
+    after: payload(2),
+    direction: 'receive',
+    schemaFormat: 'application/schema+json;version=draft-07',
+  });
+  expect(findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        result: 'incompatible',
+        path: '/properties/code/type',
+        ruleId: 'payload-type-changed',
+      }),
+    ]),
+  );
+  expect(findings.map(({ result }) => result)).not.toContain('unknown');
+});
+
+it('compares intersections whose branches carry distinct identifiers', () => {
+  const payload = (minLength: number) => ({
+    allOf: [
+      { $id: 'https://example.org/type', type: 'string' },
+      { $id: 'https://example.org/bounds', minLength },
+    ],
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload(2),
+      after: payload(3),
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      result: 'incompatible',
+      path: '/allOf',
+      ruleId: 'payload-composition-changed',
+    }),
+  ]);
+});
+
+it('keeps a type edit unresolved when a stable identifier accompanies an unsupported constraint', () => {
+  const payload = (type: string) => ({
+    $id: 'https://example.org/event',
+    type,
+    not: { type: 'string' },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('string'),
+      after: payload('integer'),
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      result: 'unknown',
+      path: '/type',
+      ruleId: 'payload-constraint-unsupported',
+      coveredPaths: [],
+    }),
+  ]);
+});
