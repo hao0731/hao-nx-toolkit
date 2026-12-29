@@ -246,6 +246,10 @@ Use only one of `against` and `baselineFile` at any one level. The default
 readable Git inventory that proves the contract is new and accounts for all
 removed names. Inventory removals and changes to scan scope, ignore rules or
 lint policy can block the task even in warning mode.
+Set `options.breaking.governance.lintPolicyUnverifiable` to `warn` in the
+workspace plugin registration to allow an unchanged ruleset with unverifiable
+dependencies to warn in both Git checks.
+See [lint policy governance](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-governance.md#warn-when-a-lint-policy-cannot-be-verified).
 
 The default `policy.mode=enforce` fails on breaking findings and
 requires review of unclassified findings. Set `policy.mode=warn` for a

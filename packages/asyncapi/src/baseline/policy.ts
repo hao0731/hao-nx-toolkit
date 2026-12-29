@@ -2,6 +2,7 @@ import type { ExecutorContext } from '@nx/devkit';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readWorkspaceFile } from '../config/files';
+import { parseAsyncApiPluginOptions } from '../config/plugin';
 import { collectRulesets } from '../config/rulesets';
 import type { Finding } from './compare';
 import { resolveGitBaseline } from './git';
@@ -17,7 +18,9 @@ function lintPolicy(
   read: Parameters<typeof collectRulesets>[1],
 ) {
   if (!entry) return { complete: true, documents: new Map<string, string>() };
-  const { complete, documents } = collectRulesets(entry, read);
+  const { complete, documents } = collectRulesets(entry, read, (cause) => {
+    throw cause;
+  });
   // Compare local dependencies relative to the entry so a move with unchanged
   // rules and references can retain its policy.
   const directory = posix.dirname(entry);
@@ -57,6 +60,11 @@ export function checkHistory(
     });
   }
   const currentRegistration = workspaceRegistration(context.root);
+  const governance =
+    typeof currentRegistration === 'object'
+      ? parseAsyncApiPluginOptions(currentRegistration.options).breaking
+          ?.governance
+      : undefined;
   const scope = (value: typeof currentRegistration) =>
     typeof value === 'object'
       ? [value.include ?? [], value.exclude ?? []]
@@ -105,7 +113,7 @@ export function checkHistory(
         ruleId: 'lint-policy-unverifiable',
         severity: 'review-required',
         classification: 'review-required',
-        action: 'fail',
+        action: governance?.lintPolicyUnverifiable ?? 'fail',
         location,
         message:
           'The AsyncAPI ruleset has dependencies that cannot be compared from Git and the workspace. Review the lint policy.',

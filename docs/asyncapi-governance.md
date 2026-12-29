@@ -29,6 +29,36 @@ baseline lacks version information.
 A verified new project can still use `--onMissingBaseline=skip-new`. A saved
 bundle compared with `--baselineFile` uses current settings.
 
+## Warn when a lint policy cannot be verified
+
+Both Git checks fail by default when comparable Spectral ruleset files are
+unchanged but the ruleset has dependencies the checks cannot compare. To keep
+this review visible while allowing CI to proceed, add
+`options.breaking.governance.lintPolicyUnverifiable` to the AsyncAPI plugin
+registration in the current `nx.json`.
+
+```json
+{
+  "plugins": [
+    {
+      "plugin": "@hao-nx-toolkit/asyncapi",
+      "options": {
+        "breaking": {
+          "governance": { "lintPolicyUnverifiable": "warn" }
+        }
+      }
+    }
+  ]
+}
+```
+
+The check still reports `lint-policy-unverifiable` with
+`severity=review-required` and `action=warn`. If this is the only finding,
+the report has `status=review-required`, `decision=warn` and `success=true`.
+The setting applies independently of the content policy, including
+`policy.source=baseline`. Detected ruleset changes, inventory failures and
+missing or malformed required local ruleset files still fail the task.
+
 Protect the CI workflow and its baseline selection separately. Apply your
 review controls to changes to the workflow, tool declarations, and lockfile.
 Pin the Nx, plugin, and AsyncAPI tool versions that run in CI. A Git baseline

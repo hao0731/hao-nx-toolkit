@@ -16,10 +16,41 @@ const defaults = {
   checkDeletionsTargetName: 'check-deletions',
 };
 
+type GovernanceOptions = {
+  lintPolicyUnverifiable?: 'fail' | 'warn';
+};
+
+function parseGovernanceOptions(value: unknown): GovernanceOptions | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).some((key) => key !== 'lintPolicyUnverifiable')
+  ) {
+    throw new Error(
+      'AsyncAPI breaking.governance must be an object with lintPolicyUnverifiable.',
+    );
+  }
+  const { lintPolicyUnverifiable } = value as {
+    lintPolicyUnverifiable?: unknown;
+  };
+  if (
+    lintPolicyUnverifiable !== undefined &&
+    lintPolicyUnverifiable !== 'fail' &&
+    lintPolicyUnverifiable !== 'warn'
+  ) {
+    throw new Error(
+      'Set breaking.governance.lintPolicyUnverifiable to fail or warn.',
+    );
+  }
+  return { lintPolicyUnverifiable };
+}
+
 export type ResolvedAsyncApiPluginOptions = typeof defaults & {
   onGraphError: 'throw' | 'report';
   bundleDirectory: string;
-  breaking?: Record<string, unknown>;
+  breaking?: Record<string, unknown> & { governance?: GovernanceOptions };
 };
 export type AsyncApiPluginOptions = Partial<ResolvedAsyncApiPluginOptions>;
 
@@ -44,7 +75,9 @@ export function parseAsyncApiPluginOptions(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      result.breaking = value as Record<string, unknown>;
+      const breaking = value as Record<string, unknown>;
+      const governance = parseGovernanceOptions(breaking.governance);
+      result.breaking = { ...breaking, ...(governance && { governance }) };
     } else if (key === 'bundleDirectory' && typeof value === 'string') {
       result.bundleDirectory = relativePath(value, 'bundleDirectory');
       if (
