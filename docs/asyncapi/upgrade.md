@@ -1,10 +1,23 @@
-# Upgrade AsyncAPI compatibility checks from 0.7.0 to 0.8.0
+# Upgrade AsyncAPI compatibility checks
 
-The default analyzer is still `builtin`. It now checks more message and
-operation changes. To compare plugin versions, save the 0.7.0 report first.
-Run 0.8.0 with the same input, baseline, overrides and policy. A shadow
-report shows the current analyzer's proposal for each change. It cannot
-recreate an older plugin's output.
+## From 0.8.0 to 0.9.0
+
+Keep the default `builtin` analyzer and your existing schema identifiers.
+A type change previously left for review can now be a confirmed break,
+including when another field requires a nonempty array. If you allow
+unclassified changes but enforce confirmed breaks, rerun CI before merging.
+The [0.9.0 guide](../releases/0.9.0.md) shows the affected payload, how to
+read the result and when to allow a lint review to warn.
+
+When comparing versions, save the report from 0.8.0 before upgrading and
+rerun the same comparison with 0.9.0. Shadow mode shows the installed
+analyzer's proposal. It cannot recreate a previous version's output.
+
+## From 0.7.0 to 0.8.0
+
+Version 0.8.0 expanded `builtin` checks to more message and operation
+changes. See the [0.8.0 upgrade guide](../releases/0.8.0.md) and the
+[rule changes](#changes-since-v070) below.
 
 ## Compare outcomes on a fixed baseline
 
@@ -93,6 +106,4 @@ version if you need exact replay of its decisions. See
 | Analyzer selection or effective native override changes in Git | Content results could change with the rule settings.                             | `payload-analyzer-changed` and `override-rule-changed` require separate review of analyzer selection and tracked override rules. Native-only mode does not disable this check.                                                                             |
 
 For the unchanged sender type-break case and historical rename policy, see
-the [JSON contract and archived examples](./report-contract.md). The
-[compatibility benchmark](../../tools/asyncapi-benchmark/README.md) records
-observed verdict and policy changes on the fixed corpus.
+the [JSON contract and archived examples](./report-contract.md).

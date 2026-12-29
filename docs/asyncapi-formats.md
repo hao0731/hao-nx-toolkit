@@ -1,4 +1,4 @@
-# AsyncAPI payload compatibility
+# Supported AsyncAPI payload formats
 
 The built-in analyzer selects a schema dialect from the message payload format
 in each revision. It compares payloads within one dialect in the direction of
@@ -20,8 +20,10 @@ Both dialects share directional checks for supported types, scalar enum and
 const values, numeric and string bounds, object properties, required keys and
 additional properties, homogeneous array items, and collection cardinality.
 Composition is supported where the analyzer can resolve the intersection or
-establish containment between branches. The analyzer requires disjoint
-alternatives with mutually exclusive required tags for `oneOf`.
+establish containment between branches. To compare changes to `oneOf` directly, use
+object alternatives with mutually exclusive required tags. An unchanged
+array with disjoint scalar alternatives can still admit a valid item when
+[checking a change to another property](./asyncapi-schema.md#can-another-property-hide-a-type-change).
 
 Containment can remain unresolved for regular expression patterns, custom
 format validators, negation, conditionals, overlapping compositions, and other

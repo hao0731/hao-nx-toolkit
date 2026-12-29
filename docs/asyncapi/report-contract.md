@@ -41,9 +41,17 @@ They do not name a toolkit rule.
 
 Common rules outside the field matrix include `contract-removed` for a
 missing managed project at `/projects/{name}`, `inventory-scope-changed`
-for a changed scan boundary, and `lint-policy-changed` or
-`lint-policy-unverifiable` for changes or missing evidence at a project's
-ruleset. `parser-schema-id-renumbered` records a compatible parser annotation
+for a changed scan boundary, and `lint-policy-changed` for a change
+to a ruleset or tracked extension. These findings block the task.
+
+With [warning-only lint review](../asyncapi-governance.md#warn-when-a-lint-policy-cannot-be-verified),
+`lint-policy-unverifiable` keeps `classification=review-required` and
+`severity=review-required` at `/projects/{name}/ruleset`, with `action=warn`.
+On its own it gives `status=review-required`, `decision=warn` and
+`success=true`. Another finding with `action=fail` still fails the task.
+A missing or invalid required local file is an input error.
+
+`parser-schema-id-renumbered` records a compatible parser annotation
 edit. An input or execution failure is reported as `comparison-error`.
 
 The [versioned report fixtures](../../e2e/asyncapi-e2e/src/compatibility/v0.7.0/README.md)

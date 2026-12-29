@@ -21,6 +21,17 @@ done
 
 Inspect all six archives for their manifests, entry points, types, applicable executor and generator collections, schemas, README, and license. OpenAPI Core, AsyncAPI, and Protobuf also expose `./devkit`. Record SHA-256 digests of the archives used in clean consumer verification and ensure their dependency declarations contain no unresolved `workspace:` protocols. Use the [contract tool versions and commands](./contracts-tools.md) when repeating generation or interoperability checks. Test the exact artifacts in a fresh consumer by passing the local archive paths to [the example scripts](../examples/README.md) in place of the npm downloads and run the installed-package matrix specified by [CI](../.github/workflows/ci.yml). Linux and Windows jobs validate different paths. Record the actual platform, package manager, and Nx version for each run.
 
+For the standalone tool versions, commands and limitations, see the
+[contract tool smoke test](../tools/contracts-smoke/README.md).
+
+### Check the AsyncAPI rule catalog
+
+Run `node tools/asyncapi-coverage/check.mjs` from the repository root. It checks
+the [field table](./asyncapi/coverage/3.0.0.md) against the independent
+[inventory](./asyncapi/coverage/3.0.0-fields.json) for missing, duplicate
+or unknown entries, invalid labels and missing explanations. Pass a file
+path or `-` for standard input to check an alternate table.
+
 ### Verify Golang and Project Boundary
 
 From the repository root, run the package checks and installed-package tests. Repeat the second command for each Nx version in the CI matrix.

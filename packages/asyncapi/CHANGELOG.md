@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- Keep required `$id` values in your schemas. Type changes can still be identified when references are unaffected or an adjacent required array can be populated.
+- Both Git checks accept `options.breaking.governance.lintPolicyUnverifiable: "warn"` in the current workspace plugin registration. The default is `fail`. Changes to tracked lint rules still block CI.
+
 ## 0.8.0 (2026-12-29)
 
 - Check messages and headers per operation, including replies in the opposite direction. Detect changes to channel addresses, encodings, correlation IDs, Kafka keys and AMQP destinations.

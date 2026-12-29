@@ -1,5 +1,9 @@
 # OpenAPI changelog
 
+## 0.9.0
+
+- If you use OpenAPI Go, upgrade both packages together. The 0.9.0 adapter requires Core `^0.9.0`. Existing contract settings still apply.
+
 ## 0.8.0 (2026-12-29)
 
 - If you use the Go adapter, upgrade both packages together. The 0.8.0 adapter requires OpenAPI Core `^0.8.0`. Existing contract settings still apply.

@@ -1,3 +1,12 @@
+## 0.9.0 (unreleased)
+
+- **AsyncAPI** — Keep schema identifiers required by lint. A type break can now be detected with a stable `$id` or alongside a required array with disjoint scalar `oneOf` alternatives.
+- **AsyncAPI in CI** — Choose whether `lint-policy-unverifiable` blocks both Git checks. The default remains `fail`. Detected lint policy changes still block CI.
+- **OpenAPI Go** — Upgrade the adapter and Core together. The adapter requires Core `^0.9.0`.
+- **Golang, Project Boundary and Protobuf** — No configuration changes are required.
+
+See the [0.9.0 upgrade guide](./docs/releases/0.9.0.md).
+
 ## 0.8.0 (2026-12-29)
 
 - **AsyncAPI** — Check selected messages, headers, replies, schema constraints and supported bindings in the direction each operation uses them. A change that passed in 0.7.0 can now fail. Use `--shadow=true` to inspect how the analyzer reached its proposal.
