@@ -32,10 +32,11 @@ A valid `$id` without an effect on references does not introduce a
 validation constraint. The analyzer can retain type and constraint findings
 for schemas with identifiers, including identifier-only edits that leave
 validation unchanged. A reference elsewhere in the payload can keep its
-original target when an unrelated identifier changes. When an identifier
-edit can redirect a reference, the Draft 07 comparison can evaluate targets
-named by URI within the supplied schema. The change requires review if the
-analyzer cannot establish the targets. This includes comparisons where the
+original target when an unrelated identifier changes. The analyzer inspects
+local pointer aliases and nested schema targets in the original bundle. When
+an identifier edit can redirect a reference, the Draft 07 comparison can
+evaluate targets named by URI within the supplied schema. The change requires
+review if the analyzer cannot establish the targets. This includes comparisons where the
 reference traversal budget leaves a possible redirect unresolved. Invalid
 references still fail input validation.
 

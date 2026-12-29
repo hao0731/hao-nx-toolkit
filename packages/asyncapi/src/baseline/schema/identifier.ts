@@ -1,3 +1,4 @@
+import { effectiveSchemaFormat } from '../formats/registry';
 import { pointer } from '../pointer';
 import {
   localPointer,
@@ -58,58 +59,148 @@ type Reference = {
   relative: boolean;
   targetInspected: boolean;
 };
-type SchemaPosition = { schema: Schema; path: string; base?: string };
+type ScopedSchema = { schema: Schema; inherited?: Identifier };
+type SchemaPosition = ScopedSchema & { path: string; base?: string };
 
 export interface OriginalSchemas {
   before: unknown;
   after: unknown;
   documents?: PayloadReferenceDocuments;
+  locations?: {
+    before?: readonly string[];
+    after?: readonly string[];
+  };
 }
 
-function componentSchema(document: Schema | undefined, ref: unknown) {
-  if (!document || typeof ref !== 'string') return undefined;
-  const path = localPointer(ref);
-  // A top-level component has no containing Schema Object whose identifier
-  // could affect the base of references inside the component.
-  if (path?.length !== 3 || path[0] !== 'components' || path[1] !== 'schemas')
+function schemaRootLength(document: Schema, path: readonly string[]) {
+  if (path[0] === 'components' && path[1] === 'schemas' && path.length >= 3)
+    return 3;
+  let messageLength: number;
+  if (path[0] === 'components' && path[1] === 'messages') {
+    messageLength = 3;
+  } else if (path[0] === 'channels' && path[2] === 'messages') {
+    messageLength = 4;
+  } else {
     return undefined;
-  const schema = record(referenceValue(document, path));
-  return schema && !Object.hasOwn(schema, '$ref') ? schema : undefined;
+  }
+  const field = path[messageLength];
+  if (field !== 'headers' && field !== 'payload') return undefined;
+  const length = messageLength + 1;
+  const fieldSchema = record(referenceValue(document, path.slice(0, length)));
+  if (field === 'payload' && typeof fieldSchema?.schemaFormat === 'string') {
+    return path[length] === 'schema' &&
+      effectiveSchemaFormat(fieldSchema.schemaFormat).dialect
+      ? length + 1
+      : undefined;
+  }
+  return length;
 }
 
-function referenceKeywords(value: unknown, document?: Schema) {
+function nestedSchema(
+  document: Schema,
+  path: readonly string[],
+): ScopedSchema | undefined {
+  const rootLength = schemaRootLength(document, path);
+  if (rootLength === undefined) return undefined;
+  let schema = record(referenceValue(document, path.slice(0, rootLength)));
+  let base: string | undefined;
+  const inheritedIds: string[] = [];
+  for (let index = rootLength; schema && index < path.length;) {
+    if (Object.hasOwn(schema, '$ref')) return undefined;
+    if (Object.hasOwn(schema, '$id')) {
+      if (typeof schema.$id !== 'string') return undefined;
+      inheritedIds.push(schema.$id);
+      base = identifierUri(schema.$id, base);
+    }
+    const key = path[index];
+    const value = referenceValue(schema, [key]);
+    const collection =
+      schemaMaps.includes(key) ||
+      (schemaArrays.includes(key) && Array.isArray(value));
+    if (collection && index + 1 < path.length) {
+      schema = record(referenceValue(schema, path.slice(index, index + 2)));
+      index += 2;
+    } else if (
+      !collection &&
+      (singleSchemas.includes(key) || schemaArrays.includes(key))
+    ) {
+      schema = record(value);
+      index += 1;
+    } else {
+      return undefined;
+    }
+  }
+  if (!schema) return undefined;
+  return {
+    schema,
+    ...(inheritedIds.length && {
+      inherited: { value: JSON.stringify(inheritedIds), uri: base },
+    }),
+  };
+}
+
+function localSchemaTarget(document: Schema | undefined, ref: unknown) {
+  if (!document) return undefined;
+  const seen = new Set<Schema>();
+  while (typeof ref === 'string' && seen.size < maxSchemaNodes) {
+    const path = localPointer(ref);
+    if (!path) return undefined;
+    const target = nestedSchema(document, path);
+    if (!target || seen.has(target.schema)) return undefined;
+    if (!Object.hasOwn(target.schema, '$ref')) return target;
+    // A fragment at a nested alias may resolve against an enclosing resource.
+    if (target.inherited) return undefined;
+    seen.add(target.schema);
+    ref = target.schema.$ref;
+  }
+  return undefined;
+}
+
+function referenceKeywords(
+  value: unknown,
+  document?: Schema,
+  inherited?: Identifier,
+) {
   const identifiers = new Map<string, Identifier>();
   const references = new Map<string, Reference>();
   let remaining = maxSchemaNodes;
   const pending: (SchemaPosition | { leave: Schema })[] = [];
   const active = new WeakSet<Schema>();
 
-  function enqueue(value: unknown, path: string, base?: string) {
+  function enqueue(
+    value: unknown,
+    path: string,
+    base?: string,
+    inherited?: Identifier,
+  ) {
     const schema = record(value);
     if (!schema || active.has(schema)) return true;
     if (--remaining < 0) return false;
-    pending.push({ schema, path, base });
+    pending.push({ schema, path, base, inherited });
     return true;
   }
 
-  enqueue(value, '');
+  enqueue(value, '', inherited?.uri, inherited);
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     if ('leave' in entry) {
       active.delete(entry.leave);
       continue;
     }
-    const { schema, path } = entry;
+    const { schema, path, inherited } = entry;
     if (Object.hasOwn(schema, '$ref')) {
       const absolute = identifierUri(schema.$ref);
-      const target = componentSchema(document, schema.$ref);
-      const targetInspected = !!target && !active.has(target);
+      const target = localSchemaTarget(document, schema.$ref);
+      const targetInspected = !!target && !active.has(target.schema);
       references.set(path, {
         value: schema.$ref,
         uri: absolute ?? identifierUri(schema.$ref, entry.base),
         relative: absolute === undefined,
         targetInspected,
       });
-      if (targetInspected && !enqueue(target, path))
+      if (
+        targetInspected &&
+        !enqueue(target.schema, path, target.inherited?.uri, target.inherited)
+      )
         return { identifiers, references, complete: false };
       continue;
     }
@@ -118,7 +209,15 @@ function referenceKeywords(value: unknown, document?: Schema) {
     let base = entry.base;
     if (Object.hasOwn(schema, '$id')) {
       base = identifierUri(schema.$id, base);
-      identifiers.set(path, { value: schema.$id, uri: base });
+      identifiers.set(path, {
+        value:
+          base === undefined && inherited && typeof schema.$id === 'string'
+            ? JSON.stringify([inherited.value, schema.$id])
+            : schema.$id,
+        uri: base,
+      });
+    } else if (inherited) {
+      identifiers.set(path, inherited);
     }
     for (const { key, member, value } of children(schema)) {
       const childPath =
@@ -222,10 +321,14 @@ function indexReferences(
 
 // The scope analysis counts occurrences. An existence check only needs to
 // visit each input object once, even when the parser shares schema objects.
-function keywordPresence(value: unknown, document?: Schema) {
+function keywordPresence(
+  value: unknown,
+  document?: Schema,
+  inherited?: Identifier,
+) {
   const seen = new WeakSet<Schema>();
   const pending: Schema[] = [];
-  let identifier = false;
+  let identifier = inherited !== undefined;
   let reference = false;
 
   function enqueue(value: unknown) {
@@ -239,7 +342,9 @@ function keywordPresence(value: unknown, document?: Schema) {
   for (let schema = pending.pop(); schema; schema = pending.pop()) {
     if (Object.hasOwn(schema, '$ref')) {
       reference = true;
-      enqueue(componentSchema(document, schema.$ref));
+      const target = localSchemaTarget(document, schema.$ref);
+      identifier ||= target?.inherited !== undefined;
+      enqueue(target?.schema);
     } else {
       if (Object.hasOwn(schema, '$id')) identifier = true;
       for (const child of children(schema)) enqueue(child.value);
@@ -276,10 +381,15 @@ function identifiersUnchanged(
     if (Object.hasOwn(left, '$ref') || Object.hasOwn(right, '$ref')) {
       if (left.$ref !== right.$ref) return false;
       if (documents) {
-        const prior = componentSchema(documents.before, left.$ref);
-        const current = componentSchema(documents.after, right.$ref);
-        if (!prior || !current) return false;
-        pending.push([prior, current]);
+        const prior = localSchemaTarget(documents.before, left.$ref);
+        const current = localSchemaTarget(documents.after, right.$ref);
+        if (
+          !prior ||
+          !current ||
+          prior.inherited?.value !== current.inherited?.value
+        )
+          return false;
+        pending.push([prior.schema, current.schema]);
       }
       continue;
     }
@@ -312,22 +422,48 @@ export function mayHaveIdentifierReferences(
   const pairs = [
     [referenceKeywords(before), referenceKeywords(after)] as const,
   ];
+  function enclosingScope(side: 'before' | 'after') {
+    const document = originals?.documents?.[side];
+    const location = originals?.locations?.[side];
+    return document && location
+      ? nestedSchema(document, location)?.inherited
+      : undefined;
+  }
+  const beforeScope = enclosingScope('before');
+  const afterScope = enclosingScope('after');
   if (originals)
     pairs.push([
-      referenceKeywords(originals.before, originals.documents?.before),
-      referenceKeywords(originals.after, originals.documents?.after),
+      referenceKeywords(
+        originals.before,
+        originals.documents?.before,
+        beforeScope,
+      ),
+      referenceKeywords(
+        originals.after,
+        originals.documents?.after,
+        afterScope,
+      ),
     ]);
   if (pairs.some((pair) => pair.some(({ complete }) => !complete))) {
     const keywords = [
       keywordPresence(before),
       keywordPresence(after),
-      keywordPresence(originals?.before, originals?.documents?.before),
-      keywordPresence(originals?.after, originals?.documents?.after),
+      keywordPresence(
+        originals?.before,
+        originals?.documents?.before,
+        beforeScope,
+      ),
+      keywordPresence(
+        originals?.after,
+        originals?.documents?.after,
+        afterScope,
+      ),
     ];
     return (
       keywords.some(({ identifier }) => identifier) &&
       keywords.some(({ reference }) => reference) &&
-      (!identifiersUnchanged(before, after) ||
+      (beforeScope?.value !== afterScope?.value ||
+        !identifiersUnchanged(before, after) ||
         (!!originals &&
           !identifiersUnchanged(
             originals.before,

@@ -1062,7 +1062,8 @@ export const builtinPayloadAnalyzer: PayloadAnalyzer = {
       ];
     }
     if (
-      (!schemaValuesEqual(before, after) ||
+      (originalSchemas?.documents ||
+        !schemaValuesEqual(before, after) ||
         (originalSchemas &&
           !schemaValuesEqual(originalSchemas.before, originalSchemas.after))) &&
       mayHaveIdentifierReferences(before, after, originalSchemas)

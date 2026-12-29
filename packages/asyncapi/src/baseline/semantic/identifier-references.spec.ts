@@ -340,3 +340,170 @@ it('keeps a type break past the scope budget with a stable identifier and refere
     { path: '/properties/code/type', result: 'incompatible' },
   ]);
 });
+
+it.each(['string', 'integer'] as const)(
+  'keeps the verdicts for a child reached through a local component alias when code becomes %s',
+  (type) => {
+    function revision(id: string, type: string) {
+      const result = bundle(undefined, 'string');
+      const detail = {
+        type: 'object',
+        properties: { code: { $id: id, type } },
+      };
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: { ...detail, 'x-parser-schema-id': 'Detail' },
+      });
+      Object.assign(result.references.components.schemas.Order.properties, {
+        detail: { $ref: '#/components/schemas/Alias' },
+      });
+      Object.assign(result.references.components.schemas, {
+        Alias: { $ref: '#/components/schemas/Detail' },
+        Detail: detail,
+      });
+      return result;
+    }
+
+    const { observations } = observePayloadChanges(
+      revision('https://example.org/v1/code', 'string'),
+      revision('https://example.org/v2/code', type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      ...(type === 'integer'
+        ? [
+            {
+              path: '/properties/detail/properties/code/type',
+              result: 'incompatible',
+            },
+          ]
+        : []),
+      { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each([undefined, 'https://example.org/container'])(
+  'compares an identifier-only edit through an escaped nested pointer with enclosing ID %s',
+  (enclosingId) => {
+    function revision(id: string) {
+      const result = bundle(undefined, 'string');
+      const detail = {
+        type: 'object',
+        properties: { code: { $id: id, type: 'string' } },
+      };
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: { ...detail, 'x-parser-schema-id': '<anonymous-schema-1>' },
+      });
+      Object.assign(result.references.components.schemas.Order.properties, {
+        detail: { $ref: '#/components/schemas/Container/properties/deep~1~0' },
+      });
+      Object.assign(result.references.components.schemas, {
+        Container: {
+          ...(enclosingId === undefined ? {} : { $id: enclosingId }),
+          type: 'object',
+          properties: { 'deep/~': detail },
+        },
+      });
+      return result;
+    }
+
+    const { observations } = observePayloadChanges(
+      revision('https://example.org/v1/code'),
+      revision('https://example.org/v2/code'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it('compares a schema pointed to in another channel message', () => {
+  function revision(id: string, type: string) {
+    const result = bundle(undefined, 'string');
+    const detail = { type: 'object', properties: { code: { $id: id, type } } };
+    Object.assign(result.document.components.schemas.Order.properties, {
+      detail: { ...detail, 'x-parser-schema-id': '<anonymous-schema-1>' },
+    });
+    Object.assign(result.references.components.schemas.Order.properties, {
+      detail: { $ref: '#/channels/catalog/messages/listed/payload' },
+    });
+    Object.assign(result.references.channels, {
+      catalog: {
+        address: 'catalog',
+        messages: { listed: { payload: detail } },
+      },
+    });
+    return result;
+  }
+
+  const { observations } = observePayloadChanges(
+    revision('https://example.org/v1/code', 'string'),
+    revision('https://example.org/v2/code', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    {
+      path: '/properties/detail/properties/code/type',
+      result: 'incompatible',
+    },
+    { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+  ]);
+});
+
+it.each(['payload', 'property'] as const)(
+  'requires review when an enclosing identifier changes a reference in a nested target used as a %s',
+  (location) => {
+    function revision(id: string) {
+      const result = bundle(undefined, 'string');
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: { type: 'object', properties: { note: { type: 'string' } } },
+      });
+      const pointer = {
+        $ref: '#/components/schemas/Container/properties/contained',
+      };
+      if (location === 'payload') {
+        Object.assign(result.document.components.schemas, {
+          Order: { type: 'object', properties: { note: { type: 'string' } } },
+        });
+        Object.assign(result.references.components.messages.Order, {
+          payload: pointer,
+        });
+      } else {
+        Object.assign(result.references.components.schemas.Order.properties, {
+          detail: pointer,
+        });
+      }
+      Object.assign(result.references.components.schemas, {
+        Container: {
+          $id: id,
+          type: 'object',
+          properties: {
+            contained: {
+              type: 'object',
+              properties: { note: { $ref: '#/components/schemas/Detail' } },
+            },
+          },
+        },
+      });
+      return result;
+    }
+
+    const { observations } = observePayloadChanges(
+      revision('https://example.org/v1/container'),
+      revision('https://example.org/v2/container'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);

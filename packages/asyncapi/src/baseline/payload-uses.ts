@@ -111,17 +111,15 @@ function schemaOrigins(use: PayloadUse) {
   return messageOrigins(use).map((origin) => [...origin, ...suffix]);
 }
 
-function originalSchema(document: Document, use: PayloadUse): unknown {
+function originalSchema(document: Document, use: PayloadUse) {
   for (const origin of schemaOrigins(use)) {
     // Follow message aliases and the schema's entry reference. The original
     // target still contains any references inside the schema.
     const path = referencePaths(document, origin, '').at(-1);
     if (path === undefined) continue;
-    const value = referenceValue(
-      document,
-      path.slice(1).split('/').map(pointerSegment),
-    );
-    if (value !== undefined) return value;
+    const location = path.slice(1).split('/').map(pointerSegment);
+    const value = referenceValue(document, location);
+    if (value !== undefined) return { value, location };
   }
   return undefined;
 }
@@ -245,10 +243,13 @@ export function matchPayloadUses(
     );
     pairs.push({
       originalSchemas() {
+        const before = originalSchema(references.before, prior);
+        const after = originalSchema(references.after, current);
         return {
-          before: originalSchema(references.before, prior),
-          after: originalSchema(references.after, current),
+          before: before?.value,
+          after: after?.value,
           documents: references,
+          locations: { before: before?.location, after: after?.location },
         };
       },
       representationPath(path: string) {

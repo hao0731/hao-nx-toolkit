@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ComparisonBundle } from '../bundle';
 import {
+  effectiveSchemaFormat,
   unresolvedSchemaFormat,
   type SchemaFormats,
 } from '../formats/registry';
@@ -13,6 +14,7 @@ import {
 } from '../payload-analyzer';
 import type { NativePayloadEdit } from '../payload-reconcile';
 import { matchPayloadUses } from '../payload-uses';
+import { mayHaveIdentifierReferences } from '../schema/identifier';
 
 export function pathsOverlap(left: string, right: string): boolean {
   return (
@@ -61,6 +63,7 @@ export function observePayloadChanges(
     field,
   );
   const unresolved = new Set<NativePayloadEdit>();
+  let referenceDocumentsChanged: boolean | undefined;
   const observations = uses.flatMap<ChangeObservation>((use) => {
     const {
       before,
@@ -80,8 +83,20 @@ export function observePayloadChanges(
       isDeepStrictEqual(before, after) &&
       (!originalSchemas ||
         isDeepStrictEqual(originalSchemas.before, originalSchemas.after))
-    )
-      return [];
+    ) {
+      // A change outside the expanded payload can change a reference's base.
+      if (
+        !direction ||
+        !originalSchemas ||
+        !effectiveSchemaFormat(schemaFormat).dialect ||
+        !(referenceDocumentsChanged ??= !isDeepStrictEqual(
+          baseline.references,
+          revision.references,
+        )) ||
+        !mayHaveIdentifierReferences(undefined, undefined, originalSchemas)
+      )
+        return [];
+    }
     const evidence = native.map((edit) => ({
       edit,
       paths: use.occurrences(edit.path, edit.action),
