@@ -5,11 +5,12 @@ import {
   propertySchema,
 } from './collection';
 import { validValueConstraints } from './scalar';
+import { isIdentifierMetadata } from './identifier';
 
 type Schema = Record<string, unknown>;
 type IntersectionWork = { remaining: number };
 
-export const schemaAnnotations = new Set([
+const schemaAnnotations = new Set([
   '$comment',
   'title',
   'description',
@@ -19,6 +20,10 @@ export const schemaAnnotations = new Set([
   'deprecated',
   'x-parser-schema-id',
 ]);
+
+export function isSchemaAnnotation(schema: Schema, key: string): boolean {
+  return schemaAnnotations.has(key) || isIdentifierMetadata(schema, key);
+}
 
 const lowerBounds = new Set([
   'minimum',
@@ -87,11 +92,11 @@ export function intersect(
   const scoped = new Set(['properties', 'additionalProperties', 'items']);
   const intersection = Object.fromEntries(
     Object.entries(left).filter(
-      ([key]) => !schemaAnnotations.has(key) && !scoped.has(key),
+      ([key]) => !isSchemaAnnotation(left, key) && !scoped.has(key),
     ),
   );
   for (const [key, next] of Object.entries(right)) {
-    if (schemaAnnotations.has(key) || scoped.has(key)) continue;
+    if (isSchemaAnnotation(right, key) || scoped.has(key)) continue;
     if (key === '__proto__') return undefined;
     const previous = Object.hasOwn(intersection, key)
       ? intersection[key]

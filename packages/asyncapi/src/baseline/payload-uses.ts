@@ -2,6 +2,7 @@ import type { PayloadDirection } from './payload-analyzer';
 import {
   isComponentMembershipChange,
   referencePaths,
+  referenceValue,
   type PayloadReferenceDocuments,
 } from './payload-references';
 import { pointer, pointerSegment } from './pointer';
@@ -104,10 +105,27 @@ function messageOrigins(use: PayloadUse) {
   ];
 }
 
-function referenceScope(document: Document, use: PayloadUse) {
+function schemaOrigins(use: PayloadUse) {
   const suffix =
     use.schemaFormat === undefined ? [use.field] : [use.field, 'schema'];
-  const origins = messageOrigins(use).map((origin) => [...origin, ...suffix]);
+  return messageOrigins(use).map((origin) => [...origin, ...suffix]);
+}
+
+function originalSchema(document: Document, use: PayloadUse) {
+  for (const origin of schemaOrigins(use)) {
+    // Keep the first available schema so the analyzer can inspect the
+    // identifier scopes on the way to a schema reference's final target.
+    for (const path of referencePaths(document, origin, '')) {
+      const location = path.slice(1).split('/').map(pointerSegment);
+      const value = referenceValue(document, location);
+      if (value !== undefined) return { value, location };
+    }
+  }
+  return undefined;
+}
+
+function referenceScope(document: Document, use: PayloadUse) {
+  const origins = schemaOrigins(use);
   const cache = new Map<string, Set<string>>();
   return (relative: string) => {
     let paths = cache.get(relative);
@@ -224,6 +242,16 @@ export function matchPayloadUses(
         : [],
     );
     pairs.push({
+      originalSchemas() {
+        const before = originalSchema(references.before, prior);
+        const after = originalSchema(references.after, current);
+        return {
+          before: before?.value,
+          after: after?.value,
+          documents: references,
+          locations: { before: before?.location, after: after?.location },
+        };
+      },
       representationPath(path: string) {
         for (const root of payloadRoots) {
           if (path !== root && !path.startsWith(root + '/')) continue;

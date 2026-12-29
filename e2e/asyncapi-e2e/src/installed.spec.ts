@@ -5996,3 +5996,209 @@ it.each(['peer first', 'scoped peer first'])(
     }),
   180_000,
 );
+
+it(
+  'can warn on unverifiable lint policy in both Git compatibility checks',
+  () =>
+    withInstalledWorkspace('tarball', async ({ workspace, nx, run }) => {
+      const project = 'lint-policy-events';
+      const directory = 'contracts/asyncapi/' + project;
+      await nx(governanceArgs);
+      await nx([
+        'generate',
+        pluginName + ':contract',
+        '--name=' + project,
+        '--no-interactive',
+      ]);
+      const projectPath = join(workspace, directory, 'project.json');
+      const metadata = JSON.parse(await readFile(projectPath, 'utf8'));
+      metadata.metadata.asyncapi.ruleset = 'spectral.yaml';
+      await writeFile(projectPath, JSON.stringify(metadata));
+      await writeFile(
+        join(workspace, directory, metadata.metadata.asyncapi.entry),
+        [
+          'asyncapi: 3.0.0',
+          'info:',
+          '  title: Events',
+          '  version: 1.0.0',
+          '  description: Local fixture events',
+          '  contact: { name: Event Support }',
+          'channels: {}',
+        ].join('\n'),
+      );
+      const ruleset = directory + '/spectral.yaml';
+      const extension = directory + '/local-policy.yaml';
+      const localRules = (severity: 'error' | 'off') =>
+        JSON.stringify({
+          rules: {
+            'contract-title': {
+              severity,
+              given: '$.info.title',
+              then: { function: 'truthy' },
+            },
+          },
+        });
+      await writeFile(
+        join(workspace, ruleset),
+        'extends: ["spectral:asyncapi", "./local-policy.yaml"]\n',
+      );
+
+      const nxPath = join(workspace, 'nx.json');
+      const config = JSON.parse(await readFile(nxPath, 'utf8'));
+      const writeConfig = (
+        lintPolicyUnverifiable?: 'fail' | 'warn',
+        exclude?: string[],
+      ) =>
+        writeFile(
+          nxPath,
+          JSON.stringify({
+            ...config,
+            plugins: config.plugins.map(
+              (entry: string | { plugin: string; options?: object }) => {
+                if (
+                  (typeof entry === 'string' ? entry : entry.plugin) !==
+                  pluginName
+                ) {
+                  return entry;
+                }
+                return {
+                  ...(typeof entry === 'string' ? { plugin: entry } : entry),
+                  exclude,
+                  options: {
+                    ...(typeof entry === 'object' ? entry.options : {}),
+                    breaking: {
+                      policy: { mode: 'warn', unclassified: 'warn' },
+                      governance: lintPolicyUnverifiable
+                        ? { lintPolicyUnverifiable }
+                        : undefined,
+                    },
+                  },
+                };
+              },
+            ),
+          }),
+        );
+
+      const git = (args: string[]) => run('git', args);
+      const commit = async (message: string) => {
+        await git([
+          '-c',
+          'user.name=Contract Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          message,
+        ]);
+        return (await git(['rev-parse', 'HEAD'])).stdout;
+      };
+      await writeConfig();
+      await git(['init', '-q']);
+      await git(['add', 'nx.json', directory]);
+      const missing = await commit('Ruleset with a missing local extension');
+      await writeFile(join(workspace, extension), 'rules: [\n');
+      await git(['add', extension]);
+      const malformed = await commit(
+        'Ruleset with a malformed local extension',
+      );
+      await writeFile(join(workspace, extension), localRules('error'));
+      await git(['add', extension]);
+      const baseline = await commit('Ruleset with a valid local extension');
+
+      async function checkBoth(
+        against: string,
+        success: boolean,
+        expected: object,
+      ) {
+        for (const [name, target] of [
+          [project, 'breaking'],
+          ['asyncapi-governance', 'check-deletions'],
+        ]) {
+          const output = join(workspace, 'reports/asyncapi', name + '.json');
+          await rm(output, { force: true });
+          const task = nx([
+            'run',
+            name + ':' + target,
+            '--against=' + against,
+            '--format=json',
+            '--reportFile=reports/{protocol}/{projectName}.json',
+            '--output-style=static',
+          ]);
+          const result = await task.catch((error) => {
+            if (typeof error.exitCode !== 'number') throw error;
+            return error;
+          });
+          expect(result.exitCode === 0, result.stdout + result.stderr).toBe(
+            success,
+          );
+          const report = await readFile(output, 'utf8').catch((cause) => {
+            throw new Error(
+              `${name}:${target} did not write its JSON report.\n${result.stdout}\n${result.stderr}`,
+              { cause },
+            );
+          });
+          expect(JSON.parse(report), target).toMatchObject({
+            success,
+            ...expected,
+          });
+        }
+      }
+
+      const unverifiable = {
+        ruleId: 'lint-policy-unverifiable',
+        classification: 'review-required',
+        severity: 'review-required',
+        location: '/projects/' + project + '/ruleset',
+        message: expect.stringContaining('cannot be compared'),
+      };
+      for (const action of [undefined, 'fail'] as const) {
+        await writeConfig(action);
+        await checkBoth(baseline, false, {
+          status: 'review-required',
+          decision: 'fail',
+          findings: [{ ...unverifiable, action: 'fail' }],
+        });
+      }
+
+      await writeConfig('warn');
+      await checkBoth(baseline, true, {
+        status: 'review-required',
+        decision: 'warn',
+        findings: [{ ...unverifiable, action: 'warn' }],
+      });
+
+      await writeFile(join(workspace, extension), localRules('off'));
+      await checkBoth(baseline, false, {
+        decision: 'fail',
+        findings: [{ ruleId: 'lint-policy-changed', action: 'fail' }],
+      });
+      await writeFile(join(workspace, extension), localRules('error'));
+
+      await writeConfig('warn', ['unrelated/**']);
+      await checkBoth(baseline, false, {
+        decision: 'fail',
+        findings: [
+          { ruleId: 'inventory-scope-changed', action: 'fail' },
+          { ...unverifiable, action: 'warn' },
+        ],
+      });
+      await writeConfig('warn');
+
+      for (const invalid of [missing, malformed]) {
+        await checkBoth(invalid, false, {
+          status: 'error',
+          decision: 'fail',
+          findings: [
+            {
+              ruleId: 'comparison-error',
+              action: 'fail',
+              message: expect.stringContaining(extension),
+            },
+          ],
+        });
+      }
+    }),
+  180_000,
+);

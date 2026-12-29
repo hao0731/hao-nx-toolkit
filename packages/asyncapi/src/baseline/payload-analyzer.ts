@@ -1,11 +1,13 @@
 import { schemaValuesEqual } from './schema/equality';
 import { pointer } from './pointer';
 import { effectiveSchemaFormat } from './formats/registry';
-import {
-  intersect,
-  schemaAnnotations as annotations,
-} from './schema/composition';
+import { intersect, isSchemaAnnotation } from './schema/composition';
 import { range } from './schema/length';
+import {
+  mayHaveIdentifierReferences,
+  resolveIdentifierReferences,
+  type OriginalSchemas,
+} from './schema/identifier';
 import {
   additionalSchema,
   arrayPopulation,
@@ -22,7 +24,9 @@ import {
 } from './schema/collection';
 import {
   canContainCollection,
+  permitsKind,
   scalarCardinality,
+  scalarKinds,
   scalarSubset,
   validValueConstraints,
   valueKeywords,
@@ -37,6 +41,7 @@ export interface PayloadInput {
   after: unknown;
   schemaFormat?: string;
   direction: PayloadDirection;
+  originalSchemas?: OriginalSchemas;
 }
 
 export interface PayloadFinding {
@@ -203,7 +208,7 @@ function schemaCapacity(
   )
     return unknownCapacity;
   if (compositionKeywords.some((key) => schema[key] !== undefined)) {
-    const alternatives = normalizeAlternatives(schema, ancestors);
+    const alternatives = normalizeAlternatives(schema, ancestors, 'capacity');
     if (!alternatives) return unknownCapacity;
     const capacity = { ...emptyCapacity };
     for (const alternative of alternatives) {
@@ -404,12 +409,19 @@ function keywordReviewReason(
   }
 }
 
+function onlyAnnotations(before: Schema, after: Schema, key: string) {
+  return (
+    (before[key] === undefined || isSchemaAnnotation(before, key)) &&
+    (after[key] === undefined || isSchemaAnnotation(after, key))
+  );
+}
+
 function compareKeywords(before: Schema, after: Schema, path: string) {
   const findings: PayloadFinding[] = [];
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (constraints.has(key) || schemaValuesEqual(before[key], after[key]))
       continue;
-    const annotation = annotations.has(key);
+    const annotation = onlyAnnotations(before, after, key);
     findings.push(
       finding(
         annotation ? 'compatible' : 'unknown',
@@ -613,7 +625,7 @@ function hasUnsupportedConstraint(schema: Schema) {
     !validCollectionConstraints(schema) ||
     (schema.required !== undefined && !stringEnum(schema.required)) ||
     Object.keys(schema).some(
-      (key) => !constraints.has(key) && !annotations.has(key),
+      (key) => !constraints.has(key) && !isSchemaAnnotation(schema, key),
     )
   );
 }
@@ -632,7 +644,7 @@ function normalizeIntersection(
   const { allOf, ...plain } = schema;
   if (hasUnsupportedConstraint(plain)) return undefined;
   let combined = Object.fromEntries(
-    Object.entries(plain).filter(([key]) => !annotations.has(key)),
+    Object.entries(plain).filter(([key]) => !isSchemaAnnotation(plain, key)),
   );
   if (allOf === undefined) return combined;
   if (!Array.isArray(allOf) || !allOf.length || allOf.length > maxBranches)
@@ -657,6 +669,7 @@ function normalizeIntersection(
 function normalizeAlternatives(
   schema: Schema,
   ancestors: readonly Schema[],
+  purpose: 'containment' | 'capacity' = 'containment',
 ): Schema[] | undefined {
   const work = { remaining: maxSchemaVisits };
   const { anyOf, oneOf, ...parent } = schema;
@@ -692,11 +705,29 @@ function normalizeAlternatives(
       alternatives.some((branch, index) =>
         alternatives
           .slice(0, index)
-          .some((other) => !hasExclusiveTag(branch, other)),
+          .some(
+            (other) =>
+              !hasExclusiveTag(branch, other) &&
+              !(purpose === 'capacity' && disjointScalarTypes(branch, other)),
+          ),
       ))
   )
     return undefined;
   return alternatives;
+}
+
+// Capacity needs a lower bound on valid values. Pairwise disjoint scalar
+// types let us count oneOf branches as a union for this purpose.
+function disjointScalarTypes(left: Schema, right: Schema): boolean {
+  return (
+    [left, right].every(
+      (schema) =>
+        !permitsKind(schema, 'object') && !permitsKind(schema, 'array'),
+    ) &&
+    scalarKinds.every(
+      (kind) => !permitsKind(left, kind) || !permitsKind(right, kind),
+    )
+  );
 }
 
 function tagValues(schema: unknown): unknown[] | undefined {
@@ -821,7 +852,8 @@ function compareCompositions(
     ...new Set([...Object.keys(before), ...Object.keys(after)]),
   ].filter(
     (key) =>
-      !annotations.has(key) && !schemaValuesEqual(before[key], after[key]),
+      !schemaValuesEqual(before[key], after[key]) &&
+      !onlyAnnotations(before, after, key),
   );
   if (!changed.length) return undefined;
   const keyword = present.find((key) => changed.includes(key)) ?? present[0];
@@ -1017,14 +1049,41 @@ export const builtinPayloadAnalyzer: PayloadAnalyzer = {
   name: 'builtin',
   version: '1',
   formatFor: effectiveSchemaFormat,
-  analyze: ({ before, after, direction, schemaFormat }) => {
-    if (!effectiveSchemaFormat(schemaFormat).dialect) {
+  analyze: ({ before, after, direction, schemaFormat, originalSchemas }) => {
+    const { dialect } = effectiveSchemaFormat(schemaFormat);
+    if (!dialect) {
       return [
         finding(
           'unknown',
           '',
           'payload-format-unsupported',
           `Unsupported schema format "${schemaFormat}".`,
+        ),
+      ];
+    }
+    if (
+      (originalSchemas?.documents ||
+        !schemaValuesEqual(before, after) ||
+        (originalSchemas &&
+          !schemaValuesEqual(originalSchemas.before, originalSchemas.after))) &&
+      mayHaveIdentifierReferences(before, after, originalSchemas)
+    ) {
+      if (dialect === 'json-schema-draft-07') {
+        const previous = resolveIdentifierReferences(
+          originalSchemas?.before ?? before,
+        );
+        const current = resolveIdentifierReferences(
+          originalSchemas?.after ?? after,
+        );
+        if (previous && current)
+          return walkSchemas(previous, current, direction);
+      }
+      return [
+        finding(
+          'unknown',
+          '',
+          'payload-constraint-unsupported',
+          'The effective reference targets under a schema identifier could not be established.',
         ),
       ];
     }

@@ -63,6 +63,18 @@
       "type": "object",
       "description": "Workspace defaults for compatibility checks. CLI baseline sources replace this level.",
       "properties": {
+        "governance": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Workspace governance settings for Git compatibility checks.",
+          "properties": {
+            "lintPolicyUnverifiable": {
+              "enum": ["fail", "warn"],
+              "default": "fail",
+              "description": "How to handle unchanged rulesets with dependencies the Git checks cannot compare."
+            }
+          }
+        },
         "shadow": {
           "type": "boolean",
           "description": "Show independent payload comparisons without applying their proposed policy decisions."
