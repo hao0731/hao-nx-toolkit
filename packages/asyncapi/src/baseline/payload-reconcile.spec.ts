@@ -104,15 +104,18 @@ it('keeps a definitive override for a shared edit and preserves unrelated native
     ),
   ).toEqual([
     expect.objectContaining({
-      classification: 'unclassified',
-      classificationSource: 'override',
-      nativeEdits: explicit,
-    }),
-    expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'native',
       native: address,
     }),
+    ...['publish', 'consume'].map((operation) =>
+      expect.objectContaining({
+        operation,
+        classification: 'unclassified',
+        classificationSource: 'override',
+        nativeEdits: explicit,
+      }),
+    ),
   ]);
 });
 
@@ -199,7 +202,10 @@ it('keeps a nested edit under a non-string enum for review alongside a separate 
   ).toEqual([
     expect.objectContaining({
       classification: 'unclassified',
-      classificationSource: 'native',
+      classificationSource: 'payload-analyzer',
+      operation: 'consume',
+      schemaPath: '/items/type',
+      semanticResult: 'unknown',
       native: items,
     }),
     expect.objectContaining({
@@ -211,7 +217,7 @@ it('keeps a nested edit under a non-string enum for review alongside a separate 
   ]);
 });
 
-it('classifies a whole properties-map addition only when its child changes are supported', () => {
+it('retains native properties-map evidence for each declared property result', () => {
   function document(payload: Record<string, unknown>) {
     const channel = { messages: { message: { payload } } };
     return {
@@ -219,25 +225,35 @@ it('classifies a whole properties-map addition only when its child changes are s
       operations: { publish: { action: 'send', channel } },
     };
   }
-  const path = '/channels/events/messages/message/payload/properties';
-  const before = document({ type: 'object' });
-  for (const [properties, classification] of [
-    [{ note: { type: 'string' } }, 'non-breaking'],
-    [
-      { note: { type: 'string' }, other: { oneOf: [{ type: 'integer' }] } },
-      'unclassified',
-    ],
-  ] as const) {
-    const after = document({ type: 'object', properties });
-    expect(
-      reconcilePayloadEdits(
-        before,
-        after,
-        [{ path, type: 'unclassified', action: 'add', after: properties }],
-        builtinPayloadAnalyzer,
-      ),
-    ).toEqual([expect.objectContaining({ classification })]);
-  }
+  const properties = {
+    note: { type: 'string' },
+    other: { oneOf: [{ type: 'integer' }] },
+  };
+  const edit: NativePayloadEdit = {
+    path: '/channels/events/messages/message/payload/properties',
+    type: 'unclassified',
+    action: 'add',
+    after: properties,
+  };
+  expect(
+    reconcilePayloadEdits(
+      document({ type: 'object' }),
+      document({ type: 'object', properties }),
+      [edit],
+      builtinPayloadAnalyzer,
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      schemaPath: '/properties/note',
+      classification: 'non-breaking',
+      nativeEdits: [edit],
+    }),
+    expect.objectContaining({
+      schemaPath: '/properties/other',
+      classification: 'unclassified',
+      nativeEdits: [edit],
+    }),
+  ]);
 });
 
 it.each([
@@ -437,7 +453,7 @@ it.each([
     );
     expect(
       results.map(({ native, classification, classificationSource }) => ({
-        path: native.path,
+        path: native?.path,
         classification,
         classificationSource,
       })),
@@ -492,12 +508,16 @@ it('accepts schema ID renumbering at reply and Kafka key aliases shared by both 
     const reply = { channel, messages: [message] };
     return {
       channels: { answers: channel },
-      operations: { publish: { reply } },
+      operations: {
+        publish: { action: 'send', channel, messages: [], reply },
+      },
       components: { replies: { Response: reply } },
     };
   }
   const renumberings: NativePayloadEdit[] = [
     '/operations/publish/reply/messages/0/payload/x-parser-schema-id',
+    '/operations/publish/reply/channel/messages/answered/payload/x-parser-schema-id',
+    '/channels/answers/messages/answered/payload/x-parser-schema-id',
     '/components/replies/Response/messages/0/payload/x-parser-schema-id',
     '/channels/answers/messages/answered/bindings/kafka/key/x-parser-schema-id',
   ].map((path) => ({
@@ -841,7 +861,7 @@ it.each([
   },
 );
 
-it('does not apply a component message decision to a separate message sharing its schema', () => {
+it('reconciles a non-breaking component alias with the break for each message sharing its schema', () => {
   const first: NativePayloadEdit = {
     ...typeEdit('/components/messages/First/payload/type'),
     type: 'non-breaking',
@@ -869,8 +889,9 @@ it('does not apply a component message decision to a separate message sharing it
     ),
   ).toEqual([
     expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'native',
+      messageName: 'first',
+      classification: 'breaking',
+      classificationSource: 'payload-analyzer',
       native: first,
       nativeEdits: native,
     }),
@@ -941,12 +962,15 @@ it('honors an override on a shared schema across both channels', () => {
       { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
-    expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'override',
-      native: shared,
-      nativeEdits: native,
-    }),
+    ...['consume', 'publish'].map((operation) =>
+      expect.objectContaining({
+        operation,
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        native: shared,
+        nativeEdits: native,
+      }),
+    ),
   ]);
 });
 
@@ -1035,11 +1059,18 @@ it('scopes a nested override to each occurrence of its component schema', () => 
       { before: raw('string'), after: raw('integer') },
     ),
   ).toEqual([
-    expect.objectContaining({
-      classification: 'non-breaking',
-      classificationSource: 'override',
-      native: nested,
-    }),
+    ...[
+      '/properties/first/properties/orderId/type',
+      '/properties/list/items/properties/orderId/type',
+    ].map((schemaPath) =>
+      expect.objectContaining({
+        classification: 'non-breaking',
+        classificationSource: 'override',
+        operation: 'publish',
+        schemaPath,
+        native: nested,
+      }),
+    ),
     expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'payload-analyzer',
@@ -1223,15 +1254,23 @@ it('applies an inline definition override to its sibling references without clas
   ).toEqual([
     expect.objectContaining({
       classification: 'unclassified',
-      classificationSource: 'override',
-      native: definition,
-      nativeEdits: [definition, ...aliases],
-    }),
-    expect.objectContaining({
-      classification: 'unclassified',
       classificationSource: 'native',
       native: header,
     }),
+    ...[
+      '/properties/original/type',
+      '/properties/copy/type',
+      '/properties/list/items/type',
+    ].map((schemaPath) =>
+      expect.objectContaining({
+        classification: 'unclassified',
+        classificationSource: 'override',
+        operation: 'consume',
+        schemaPath,
+        native: definition,
+        nativeEdits: [definition, ...aliases],
+      }),
+    ),
     expect.objectContaining({
       classification: 'breaking',
       classificationSource: 'payload-analyzer',
@@ -1295,15 +1334,15 @@ it('honors an explicit definition pointer outside standard schema locations', ()
     ),
   ).toEqual([
     expect.objectContaining({
+      classification: 'unclassified',
+      classificationSource: 'native',
+      native: example,
+    }),
+    expect.objectContaining({
       classification: 'non-breaking',
       classificationSource: 'override',
       native: definition,
       nativeEdits: native,
-    }),
-    expect.objectContaining({
-      classification: 'unclassified',
-      classificationSource: 'native',
-      native: example,
     }),
   ]);
 });

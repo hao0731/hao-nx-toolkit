@@ -1,5 +1,33 @@
-import { isDeepStrictEqual } from 'node:util';
+import { schemaValuesEqual } from './schema/equality';
 import { pointer } from './pointer';
+import { effectiveSchemaFormat } from './formats/registry';
+import {
+  intersect,
+  schemaAnnotations as annotations,
+} from './schema/composition';
+import { range } from './schema/length';
+import {
+  additionalSchema,
+  arrayPopulation,
+  collectionKeywords,
+  objectPopulation,
+  objectProperties,
+  populationFeasibility,
+  populationFits,
+  propertySchema,
+  requiredNames,
+  validCollectionConstraints,
+  type Capacity,
+  type Population,
+} from './schema/collection';
+import {
+  canContainCollection,
+  scalarCardinality,
+  scalarSubset,
+  validValueConstraints,
+  valueKeywords,
+  valueRule,
+} from './schema/scalar';
 
 export type PayloadDirection = 'send' | 'receive';
 export type PayloadCompatibility = 'compatible' | 'incompatible' | 'unknown';
@@ -19,9 +47,14 @@ export interface PayloadFinding {
   coveredPaths: string[];
 }
 
-export interface PayloadAnalyzer {
+export interface AnalyzerIdentity {
   name: string;
   version: string;
+  dialect?: string;
+}
+
+export interface PayloadAnalyzer extends AnalyzerIdentity {
+  formatFor?: typeof effectiveSchemaFormat;
   analyze(input: PayloadInput): PayloadFinding[];
 }
 
@@ -31,27 +64,10 @@ function schemaRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-const jsonTypes = new Set<unknown>([
-  'array',
-  'boolean',
-  'integer',
-  'null',
-  'number',
-  'object',
-  'string',
-]);
-
 function stringEnum(value: unknown): value is string[] {
   return (
     Array.isArray(value) && value.every((item) => typeof item === 'string')
   );
-}
-
-function allowedEnumValues(schema: Schema): string[] | undefined {
-  if (!stringEnum(schema.enum)) return undefined;
-  return schema.type === undefined || schema.type === 'string'
-    ? schema.enum
-    : [];
 }
 
 function compareValues(
@@ -59,50 +75,66 @@ function compareValues(
   after: Schema,
   direction: PayloadDirection,
   path: string,
+  ancestors: readonly Schema[],
 ): PayloadFinding[] {
+  const changed = valueKeywords.filter(
+    (key) => !schemaValuesEqual(before[key], after[key]),
+  );
+  if (changed.length === 0) return [];
   const [source, target] =
     direction === 'send' ? [after, before] : [before, after];
-  const supported = [before, after].every(
-    ({ type, enum: values }) =>
-      (type === undefined || jsonTypes.has(type)) &&
-      (values === undefined || stringEnum(values)),
+  const valid = validValueConstraints(source) && validValueConstraints(target);
+  return changed.map((key) => {
+    // Keep the source's interacting restrictions and ask whether any of its
+    // values violates this target keyword.
+    const fits = valid
+      ? valuesFit(source, { [key]: target[key] }, ancestors)
+      : undefined;
+    return finding(
+      resultFor(fits),
+      path + pointer(key),
+      valueRule(key),
+      key === 'type'
+        ? `The ${direction} payload type changed from ${String(before.type)} to ${String(after.type)}.`
+        : `The ${direction} payload constraint "${key}" changed.${fits === undefined ? '' : fits ? ' All source values satisfy this target constraint.' : ' Some source values violate this target constraint.'}`,
+    );
+  });
+}
+
+function valuesFit(
+  source: Schema,
+  target: Schema,
+  ancestors: readonly Schema[],
+): boolean | undefined {
+  if (!scalarSubset(source, target)) return false;
+  let fits: boolean | undefined = true;
+  for (const kind of ['array', 'object'] as const) {
+    if (
+      !canContainCollection(source, kind) ||
+      canContainCollection(target, kind)
+    )
+      continue;
+    const possible = populationFeasibility(
+      collectionPopulation(source, kind, ancestors),
+    );
+    if (possible === 'feasible') return false;
+    if (possible === 'unknown') fits = undefined;
+  }
+  return fits;
+}
+
+export function compareSourceValue(
+  source: unknown,
+  keyword: 'enum' | 'type',
+  member: unknown,
+  target: unknown,
+): PayloadCompatibility {
+  const schema = schemaRecord(source);
+  if (!schema) return 'unknown';
+  const restriction = keyword === 'enum' ? [member] : member;
+  return resultFor(
+    valuesFit({ ...schema, [keyword]: restriction }, { [keyword]: target }, []),
   );
-  const sourceValues = allowedEnumValues(source);
-  const typeFits =
-    target.type === undefined ||
-    target.type === source.type ||
-    (source.type === 'integer' && target.type === 'number') ||
-    (sourceValues !== undefined &&
-      (sourceValues.length === 0 || target.type === 'string'));
-  const targetValues = target.enum;
-  const enumFits =
-    !stringEnum(targetValues) ||
-    (sourceValues !== undefined &&
-      sourceValues.every((value) => targetValues.includes(value)));
-  const findings: PayloadFinding[] = [];
-  if (!isDeepStrictEqual(before.type, after.type)) {
-    findings.push(
-      finding(
-        !supported ? 'unknown' : typeFits ? 'compatible' : 'incompatible',
-        path + '/type',
-        'payload-type-changed',
-        `The ${direction} payload type changed from ${String(before.type)} to ${String(after.type)}.`,
-      ),
-    );
-  }
-  if (!isDeepStrictEqual(before.enum, after.enum)) {
-    findings.push(
-      finding(
-        !supported ? 'unknown' : enumFits ? 'compatible' : 'incompatible',
-        path + '/enum',
-        'payload-enum-changed',
-        enumFits
-          ? 'Source enum values are accepted by the target.'
-          : 'The source allows enum values the target rejects.',
-      ),
-    );
-  }
-  return findings;
 }
 
 type Schema = Record<string, unknown>;
@@ -122,132 +154,260 @@ function finding(
   };
 }
 
-const annotations = new Set([
-  '$comment',
-  'title',
-  'description',
-  'default',
-  'examples',
-  'externalDocs',
-  'deprecated',
-  'x-parser-schema-id',
-]);
 const constraints = new Set([
-  'type',
-  'enum',
+  ...valueKeywords,
+  ...collectionKeywords,
   'properties',
   'required',
   'additionalProperties',
   'items',
 ]);
 
-function supportedSchema(
-  value: unknown,
-  ancestors: readonly unknown[] = [],
-): boolean {
-  const schema = schemaRecord(value);
-  if (!schema || ancestors.includes(schema)) return false;
-  const next = [...ancestors, schema];
-  return (
-    Object.keys(schema).every(
-      (key) => annotations.has(key) || constraints.has(key),
-    ) &&
-    (schema.type === undefined || jsonTypes.has(schema.type)) &&
-    (schema.enum === undefined || stringEnum(schema.enum)) &&
-    (schema.required === undefined || stringEnum(schema.required)) &&
-    (schema.additionalProperties === undefined ||
-      typeof schema.additionalProperties === 'boolean') &&
-    (schema.items === undefined || supportedSchema(schema.items, next)) &&
-    (schema.properties === undefined ||
-      (schemaRecord(schema.properties) !== undefined &&
-        Object.values(schemaRecord(schema.properties) ?? {}).every((property) =>
-          supportedSchema(property, next),
-        )))
-  );
-}
+type WorkLimit = { remaining: number };
+
+const maxBranches = 24;
+const maxSchemaDepth = 48;
+const maxSchemaVisits = 512;
 
 type Feasibility = 'feasible' | 'empty' | 'unknown';
+const emptyCapacity: Capacity = { known: 0, possible: 0 };
+const unknownCapacity: Capacity = { known: 0, possible: Infinity };
 
-// An array can always be empty within the supported subset, and object-only
-// constraints leave non-object values available when no type is specified.
-function schemaFeasibility(
+function collectionPopulation(
   schema: Schema,
-  ancestors: readonly Schema[] = [],
-): Feasibility {
-  if (hasUnsupportedConstraint(schema)) return 'unknown';
-  const enumValues = allowedEnumValues(schema);
-  if (enumValues !== undefined)
-    return enumValues.length === 0 ? 'empty' : 'feasible';
-  return schema.type === 'object'
-    ? objectFeasibility(schema, ancestors)
-    : 'feasible';
+  kind: 'object' | 'array',
+  ancestors: readonly Schema[],
+  presence?: { name: string; present: boolean },
+  work: WorkLimit = { remaining: maxSchemaVisits },
+): Population {
+  const children = [...ancestors, schema];
+  const capacity = (child: unknown) => schemaCapacity(child, children, work);
+  return kind === 'object'
+    ? objectPopulation(schema, capacity, presence)
+    : arrayPopulation(schema, capacity(schema.items ?? true));
 }
 
-function objectFeasibility(
-  schema: Schema,
-  ancestors: readonly Schema[] = [],
-): Feasibility {
-  if (ancestors.includes(schema) || hasUnsupportedConstraint(schema))
-    return 'unknown';
-  if (schema.required === undefined) return 'feasible';
-  if (!stringEnum(schema.required)) return 'unknown';
-  if (schema.required.length === 0) return 'feasible';
-
-  const properties = schemaRecord(schema.properties);
-  if (schema.properties !== undefined && properties === undefined)
-    return 'unknown';
-
-  const next = [...ancestors, schema];
-  let feasibility: Feasibility = 'feasible';
-  for (const name of schema.required) {
-    if (!properties || !Object.hasOwn(properties, name)) {
-      if (schema.additionalProperties === false) return 'empty';
-      if (
-        schema.additionalProperties !== undefined &&
-        schema.additionalProperties !== true
-      )
-        feasibility = 'unknown';
-      continue;
+function schemaCapacity(
+  value: unknown,
+  ancestors: readonly Schema[],
+  work: WorkLimit = { remaining: maxSchemaVisits },
+): Capacity {
+  if (value === false) return emptyCapacity;
+  if (value === true) return { known: Infinity, possible: Infinity };
+  const schema = schemaRecord(value);
+  if (
+    !schema ||
+    ancestors.includes(schema) ||
+    ancestors.length >= maxSchemaDepth ||
+    --work.remaining < 0
+  )
+    return unknownCapacity;
+  if (compositionKeywords.some((key) => schema[key] !== undefined)) {
+    const alternatives = normalizeAlternatives(schema, ancestors);
+    if (!alternatives) return unknownCapacity;
+    const capacity = { ...emptyCapacity };
+    for (const alternative of alternatives) {
+      const child = schemaCapacity(alternative, [...ancestors, schema], work);
+      // A union has at least as many values as its largest alternative.
+      // Its alternatives may overlap, so their sum is only an upper bound.
+      capacity.known = Math.max(capacity.known, child.known);
+      capacity.possible += child.possible;
     }
-    const child = schemaRecord(properties[name]);
-    const childFeasibility = child ? schemaFeasibility(child, next) : 'unknown';
-    if (childFeasibility === 'empty') return 'empty';
-    if (childFeasibility === 'unknown') feasibility = 'unknown';
+    return capacity;
   }
-  return feasibility;
+  if (hasUnsupportedConstraint(schema)) return unknownCapacity;
+  const count = scalarCardinality(schema);
+  const capacity: Capacity = { known: count, possible: count };
+  for (const kind of ['object', 'array'] as const) {
+    if (!canContainCollection(schema, kind)) continue;
+    const population = collectionPopulation(
+      schema,
+      kind,
+      ancestors,
+      undefined,
+      work,
+    );
+    if (populationFeasibility(population) === 'empty') continue;
+    if (populationFeasibility(population) === 'feasible') capacity.known++;
+    capacity.possible += population.possible.max === 0 ? 1 : Infinity;
+  }
+  return capacity;
 }
 
-function unconstrained(schema: Schema | undefined): boolean {
+function schemaFeasibility(
+  value: unknown,
+  ancestors: readonly Schema[],
+): Feasibility {
+  const { known, possible } = schemaCapacity(value, ancestors);
+  return known > 0 ? 'feasible' : possible > 0 ? 'unknown' : 'empty';
+}
+
+function resultFor(fits: boolean | undefined): PayloadCompatibility {
+  return fits === undefined ? 'unknown' : fits ? 'compatible' : 'incompatible';
+}
+
+function resultOf(findings: readonly PayloadFinding[]): PayloadCompatibility {
+  if (findings.some(({ result }) => result === 'incompatible'))
+    return 'incompatible';
+  return findings.some(({ result }) => result === 'unknown')
+    ? 'unknown'
+    : 'compatible';
+}
+
+function supportedSchema(
+  value: unknown,
+  ancestors: readonly Schema[],
+  work: WorkLimit = { remaining: maxSchemaVisits },
+): boolean {
+  if (typeof value === 'boolean') return true;
+  const schema = schemaRecord(value);
+  if (
+    !schema ||
+    ancestors.includes(schema) ||
+    hasUnsupportedConstraint(schema) ||
+    ancestors.length >= maxSchemaDepth ||
+    --work.remaining < 0
+  )
+    return false;
+  const children = [...ancestors, schema];
   return (
-    schema !== undefined &&
-    Object.entries(schema).every(([key, value]) => {
-      switch (key) {
-        case 'required':
-          return Array.isArray(value) && value.length === 0;
-        case 'additionalProperties':
-          return value === true;
-        case 'properties': {
-          const properties = schemaRecord(value);
-          return (
-            properties !== undefined &&
-            Object.values(properties).every((property) =>
-              unconstrained(schemaRecord(property)),
-            )
-          );
-        }
-        case 'items':
-          return unconstrained(schemaRecord(value));
-        default:
-          return annotations.has(key);
-      }
-    })
+    (schema.items === undefined ||
+      supportedSchema(schema.items, children, work)) &&
+    supportedSchema(additionalSchema(schema), children, work) &&
+    Object.values(objectProperties(schema)).every((child) =>
+      supportedSchema(child, children, work),
+    )
   );
+}
+
+function compareSchemaAlternative(
+  before: unknown,
+  after: unknown,
+  direction: PayloadDirection,
+  path: string,
+  ruleId: string,
+  reason: string,
+  reachability: Feasibility,
+  ancestors: readonly Schema[],
+  work: WorkLimit,
+): PayloadFinding {
+  const [source, target] =
+    direction === 'send' ? [after, before] : [before, after];
+  let result: PayloadCompatibility;
+  if (
+    !supportedSchema(source, ancestors) ||
+    !supportedSchema(target, ancestors)
+  )
+    result = 'unknown';
+  else if (source === false || target === true) result = 'compatible';
+  else if (target === false) {
+    const feasible = schemaFeasibility(source, ancestors);
+    result =
+      feasible === 'empty'
+        ? 'compatible'
+        : feasible === 'unknown'
+          ? 'unknown'
+          : 'incompatible';
+  } else {
+    result = resultOf(
+      walkSchemas(
+        before === true ? {} : before,
+        after === true ? {} : after,
+        direction,
+        path,
+        ancestors,
+        work,
+      ),
+    );
+  }
+  return accountForFeasibility(
+    [finding(result, path, ruleId, reason)],
+    reachability,
+    'The source cannot contain a value at this location.',
+  )[0];
+}
+
+function cardinalityFindings(
+  before: Schema,
+  after: Schema,
+  path: string,
+  kind: 'object' | 'array',
+  population: Population,
+  source: Schema,
+  target: Schema,
+): PayloadFinding[] {
+  const keys =
+    kind === 'array'
+      ? (['minItems', 'maxItems', 'uniqueItems'] as const)
+      : (['minProperties', 'maxProperties'] as const);
+  const duplicates =
+    source.uniqueItems !== true && target.uniqueItems === true
+      ? populationFeasibility(population, 2)
+      : 'empty';
+  return keys.flatMap((key) => {
+    if (schemaValuesEqual(before[key], after[key])) return [];
+    const fits =
+      key === 'uniqueItems'
+        ? duplicates === 'empty'
+          ? true
+          : duplicates === 'feasible'
+            ? false
+            : undefined
+        : populationFits(
+            population,
+            range({ [key]: target[key] }, keys[0], keys[1]),
+          );
+    return [
+      finding(
+        resultFor(fits),
+        path + pointer(key),
+        'payload-collection-constraint-changed',
+        `The payload collection constraint "${key}" changed.`,
+      ),
+    ];
+  });
+}
+
+const compositionKeywords = ['allOf', 'anyOf', 'oneOf'] as const;
+function keywordReviewReason(
+  key: string,
+  before: unknown,
+  after: unknown,
+): string {
+  if (
+    compositionKeywords.some((keyword) => keyword === key) &&
+    [before, after].some(
+      (value) => Array.isArray(value) && value.length > maxBranches,
+    )
+  )
+    return `The "${key}" composition exceeds the analysis limit of ${maxBranches} branches.`;
+
+  switch (key) {
+    case 'pattern':
+      return 'Containment between regular expression pattern constraints could not be established.';
+    case 'format':
+      return 'Containment for format validators is outside the supported subset.';
+    case 'not':
+      return 'The effect of schema negation on containment could not be established.';
+    case 'if':
+    case 'then':
+    case 'else':
+      return `The effect of the conditional schema at "${key}" could not be established.`;
+    case 'allOf':
+      return 'The allOf intersection could not be resolved while preserving each branch’s restrictions.';
+    case 'anyOf':
+      return 'Containment of the anyOf union could not be resolved with the supported branch comparisons.';
+    case 'oneOf':
+      return 'Containment of oneOf requires supported branches with mutually exclusive required tags.';
+    default:
+      return `Schema keyword "${key}" is outside the supported subset.`;
+  }
 }
 
 function compareKeywords(before: Schema, after: Schema, path: string) {
   const findings: PayloadFinding[] = [];
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (constraints.has(key) || isDeepStrictEqual(before[key], after[key]))
+    if (constraints.has(key) || schemaValuesEqual(before[key], after[key]))
       continue;
     const annotation = annotations.has(key);
     findings.push(
@@ -259,11 +419,33 @@ function compareKeywords(before: Schema, after: Schema, path: string) {
           : 'payload-keyword-unsupported',
         annotation
           ? `Schema annotation "${key}" changed.`
-          : `Schema keyword "${key}" is outside the supported subset.`,
+          : keywordReviewReason(key, before[key], after[key]),
       ),
     );
   }
   return findings;
+}
+
+export function compareRequiredProperty(
+  source: unknown,
+  name: string,
+  ancestors: readonly Schema[] = [],
+): PayloadCompatibility {
+  const schema = schemaRecord(source);
+  if (!schema) return 'unknown';
+  if (
+    !canContainCollection(schema, 'object') ||
+    requiredNames(schema).includes(name)
+  )
+    return 'compatible';
+  const omission = populationFeasibility(
+    collectionPopulation(schema, 'object', ancestors, { name, present: false }),
+  );
+  return omission === 'feasible'
+    ? 'incompatible'
+    : omission === 'empty'
+      ? 'compatible'
+      : 'unknown';
 }
 
 function compareObject(
@@ -271,160 +453,139 @@ function compareObject(
   after: Schema,
   direction: PayloadDirection,
   path: string,
-  ancestors: readonly unknown[],
+  ancestors: readonly Schema[],
+  population: Population,
+  work: WorkLimit,
 ): PayloadFinding[] {
   const [source, target] =
     direction === 'send' ? [after, before] : [before, after];
-  const properties = (schema: Schema) => schemaRecord(schema.properties) ?? {};
-  const required = (schema: Schema) =>
-    Array.isArray(schema.required) ? (schema.required as string[]) : [];
-  const names = new Set([
-    ...Object.keys(properties(before)),
-    ...Object.keys(properties(after)),
-  ]);
+  const children = [...ancestors, before, after];
   const findings: PayloadFinding[] = [];
-  if (!isDeepStrictEqual(before.required, after.required)) {
-    const missing = required(target).filter(
-      (name) => !required(source).includes(name),
+  const applicable = canContainCollection(source, 'object');
+  const sourceReach = (name: string, present: boolean): Feasibility =>
+    !applicable
+      ? 'empty'
+      : populationFeasibility(
+          collectionPopulation(source, 'object', ancestors, { name, present }),
+        );
+
+  if (!schemaValuesEqual(before.required, after.required)) {
+    const omissions = requiredNames(target).map((name) =>
+      compareRequiredProperty(source, name, ancestors),
     );
+    const result = omissions.includes('incompatible')
+      ? 'incompatible'
+      : omissions.includes('unknown')
+        ? 'unknown'
+        : 'compatible';
     findings.push(
       finding(
-        [before, after].some(
-          ({ required }) => required !== undefined && !stringEnum(required),
-        )
-          ? 'unknown'
-          : missing.length
-            ? 'incompatible'
-            : 'compatible',
+        result,
         path + '/required',
         'payload-required-changed',
-        missing.length
-          ? `The target requires properties the source may omit: ${missing.join(', ')}.`
-          : 'Source objects satisfy the target required properties.',
+        'The required properties changed.',
       ),
     );
   }
-  if (before.additionalProperties !== after.additionalProperties) {
-    const supported = [before, after].every(
-      ({ additionalProperties }) =>
-        additionalProperties === undefined ||
-        typeof additionalProperties === 'boolean',
-    );
+
+  if (
+    !schemaValuesEqual(before.additionalProperties, after.additionalProperties)
+  ) {
+    // Required names can consume all available slots while still receiving
+    // the additional-property schema in both revisions.
+    const declared = new Set([
+      ...Object.keys(objectProperties(before)),
+      ...Object.keys(objectProperties(after)),
+    ]);
+    const required = requiredNames(source);
+    const requiredExtra = required.find((name) => !declared.has(name));
+    let extra = requiredExtra ?? '';
+    if (requiredExtra === undefined) {
+      const occupied = new Set([...declared, ...required]);
+      while (occupied.has(extra)) extra += '.';
+    }
     findings.push(
-      finding(
-        !supported
-          ? 'unknown'
-          : target.additionalProperties === false &&
-              source.additionalProperties !== false
-            ? 'incompatible'
-            : 'compatible',
+      compareSchemaAlternative(
+        additionalSchema(before),
+        additionalSchema(after),
+        direction,
         path + '/additionalProperties',
         'payload-additional-properties-changed',
-        'The allowed set of additional properties changed.',
+        'The allowed values of additional properties changed.',
+        sourceReach(extra, true),
+        children,
+        work,
       ),
     );
   }
 
   const propertyFindings: PayloadFinding[] = [];
+  const names = new Set([
+    ...Object.keys(objectProperties(before)),
+    ...Object.keys(objectProperties(after)),
+  ]);
   for (const name of names) {
     const at = path + '/properties' + pointer(name);
-    const sourceHas = Object.hasOwn(properties(source), name);
-    const targetHas = Object.hasOwn(properties(target), name);
-    if (sourceHas && targetHas) {
-      propertyFindings.push(
-        ...walkSchemas(
-          properties(before)[name],
-          properties(after)[name],
-          direction,
-          at,
-          ancestors,
-        ),
-      );
-    } else {
-      const hasSchemaAdditional = [source, target].some(
-        ({ additionalProperties }) =>
-          additionalProperties !== undefined &&
-          typeof additionalProperties !== 'boolean',
-      );
-      // An undeclared property accepts any value in an open object and is
-      // forbidden in a closed object. A declared property whose schema
-      // permits no values is also forbidden.
-      const changedProperty = schemaRecord(
-        sourceHas ? properties(source)[name] : properties(target)[name],
-      );
-      const supported =
-        !hasSchemaAdditional &&
-        changedProperty !== undefined &&
-        supportedSchema(changedProperty);
-      const compatible =
-        supported &&
-        (sourceHas
-          ? target.additionalProperties !== false ||
-            schemaFeasibility(changedProperty) === 'empty'
-          : source.additionalProperties === false ||
-            unconstrained(changedProperty));
-      propertyFindings.push(
-        finding(
-          !supported ? 'unknown' : compatible ? 'compatible' : 'incompatible',
-          at,
-          'payload-property-changed',
-          compatible
-            ? `The target accepts values for property "${name}" permitted by the source.`
-            : `The source permits values for property "${name}" the target may reject.`,
-        ),
-      );
-    }
-  }
-  if ((before.properties === undefined) !== (after.properties === undefined)) {
-    const container = path + '/properties';
-    const properties = schemaRecord(before.properties ?? after.properties);
+    const previous = propertySchema(before, name);
+    const current = propertySchema(after, name);
     if (
-      !properties ||
-      propertyFindings.some(({ result }) => result === 'unknown')
+      Object.hasOwn(objectProperties(before), name) &&
+      Object.hasOwn(objectProperties(after), name) &&
+      schemaRecord(previous) &&
+      schemaRecord(current)
     ) {
-      findings.push(
-        finding(
-          'unknown',
-          container,
-          'payload-properties-unsupported',
-          'The properties map contains unsupported schema constraints.',
+      if (schemaValuesEqual(previous, current)) continue;
+      propertyFindings.push(
+        ...accountForFeasibility(
+          walkSchemas(previous, current, direction, at, children, work),
+          sourceReach(name, true),
+          'The source cannot contain this property.',
         ),
       );
-    } else {
-      const breaks = propertyFindings.filter(
-        ({ result }) => result === 'incompatible',
-      );
-      findings.push(
-        finding(
-          breaks.length ? 'incompatible' : 'compatible',
-          container,
-          'payload-properties-changed',
-          breaks.length
-            ? breaks.map(({ reason }) => reason).join(' ')
-            : 'The target accepts property values permitted by the source.',
-        ),
-      );
+      continue;
     }
+    propertyFindings.push(
+      compareSchemaAlternative(
+        previous,
+        current,
+        direction,
+        at,
+        'payload-property-changed',
+        `The permitted values for property "${name}" changed.`,
+        sourceReach(name, true),
+        children,
+        work,
+      ),
+    );
+  }
+
+  if (
+    propertyFindings.length === 0 &&
+    (before.properties === undefined) !== (after.properties === undefined)
+  ) {
+    findings.push(
+      finding(
+        'compatible',
+        path + '/properties',
+        'payload-properties-changed',
+        'The declared property map changed.',
+      ),
+    );
   } else {
     findings.push(...propertyFindings);
   }
-  return findings;
-}
-
-function applicableTo(
-  findings: PayloadFinding[],
-  source: Schema,
-  kind: 'array' | 'object',
-  feasibility: Feasibility = 'feasible',
-) {
-  const applicable =
-    (source.type === undefined || source.type === kind) &&
-    !stringEnum(source.enum);
-  return accountForFeasibility(
-    findings,
-    applicable ? feasibility : 'empty',
-    `The source does not permit ${kind} values.`,
+  findings.push(
+    ...cardinalityFindings(
+      before,
+      after,
+      path,
+      'object',
+      population,
+      source,
+      target,
+    ),
   );
+  return findings;
 }
 
 function accountForFeasibility(
@@ -441,19 +602,258 @@ function accountForFeasibility(
           'unknown',
           result.path,
           'payload-constraint-unsupported',
-          'The source required property constraints may prevent a counterexample.',
+          'Source collection constraints may prevent a counterexample at this path.',
         );
   });
 }
 
 function hasUnsupportedConstraint(schema: Schema) {
   return (
-    (schema.type !== undefined && !jsonTypes.has(schema.type)) ||
-    (schema.enum !== undefined && !stringEnum(schema.enum)) ||
+    !validValueConstraints(schema) ||
+    !validCollectionConstraints(schema) ||
+    (schema.required !== undefined && !stringEnum(schema.required)) ||
     Object.keys(schema).some(
       (key) => !constraints.has(key) && !annotations.has(key),
     )
   );
+}
+
+function normalizeIntersection(
+  schema: Schema,
+  ancestors: readonly Schema[],
+  work: WorkLimit,
+): Schema | undefined {
+  if (
+    ancestors.length >= maxSchemaDepth ||
+    ancestors.includes(schema) ||
+    --work.remaining < 0
+  )
+    return undefined;
+  const { allOf, ...plain } = schema;
+  if (hasUnsupportedConstraint(plain)) return undefined;
+  let combined = Object.fromEntries(
+    Object.entries(plain).filter(([key]) => !annotations.has(key)),
+  );
+  if (allOf === undefined) return combined;
+  if (!Array.isArray(allOf) || !allOf.length || allOf.length > maxBranches)
+    return undefined;
+
+  for (const branch of allOf) {
+    const child = schemaRecord(branch);
+    if (!child) return undefined;
+    const normalized = normalizeIntersection(
+      child,
+      [...ancestors, schema],
+      work,
+    );
+    if (!normalized) return undefined;
+    const intersection = intersect(combined, normalized);
+    if (!intersection) return undefined;
+    combined = intersection;
+  }
+  return combined;
+}
+
+function normalizeAlternatives(
+  schema: Schema,
+  ancestors: readonly Schema[],
+): Schema[] | undefined {
+  const work = { remaining: maxSchemaVisits };
+  const { anyOf, oneOf, ...parent } = schema;
+  const base = normalizeIntersection(parent, ancestors, work);
+  if (!base) return undefined;
+  if (anyOf !== undefined && oneOf !== undefined) return undefined;
+  const branches = anyOf ?? oneOf;
+  if (branches === undefined) return [base];
+  if (
+    !Array.isArray(branches) ||
+    !branches.length ||
+    branches.length > maxBranches
+  )
+    return undefined;
+
+  const alternatives: Schema[] = [];
+  for (const branch of branches) {
+    const child = schemaRecord(branch);
+    if (!child) return undefined;
+    const normalized = normalizeIntersection(
+      child,
+      [...ancestors, schema],
+      work,
+    );
+    if (!normalized) return undefined;
+    const alternative = intersect(base, normalized);
+    if (!alternative) return undefined;
+    alternatives.push(alternative);
+  }
+  if (
+    oneOf !== undefined &&
+    (alternatives.length < 2 ||
+      alternatives.some((branch, index) =>
+        alternatives
+          .slice(0, index)
+          .some((other) => !hasExclusiveTag(branch, other)),
+      ))
+  )
+    return undefined;
+  return alternatives;
+}
+
+function tagValues(schema: unknown): unknown[] | undefined {
+  const property = schemaRecord(schema);
+  if (!property) return undefined;
+  if (property.const !== undefined) return [property.const];
+  return Array.isArray(property.enum) ? property.enum : undefined;
+}
+
+function hasExclusiveTag(left: Schema, right: Schema): boolean {
+  const objectOnly = (schema: Schema) =>
+    schemaValuesEqual(schema.type, ['object']) || schema.type === 'object';
+  if (!objectOnly(left) || !objectOnly(right)) return false;
+  const shared = requiredNames(left).filter((name) =>
+    requiredNames(right).includes(name),
+  );
+  return shared.some((name) => {
+    const a = tagValues(propertySchema(left, name));
+    const b = tagValues(propertySchema(right, name));
+    return !!a && !!b && !a.some((value) => b.includes(value));
+  });
+}
+
+function provablyDisjoint(
+  left: Schema,
+  right: Schema,
+  ancestors: readonly Schema[],
+): boolean {
+  if (hasExclusiveTag(left, right)) return true;
+  const intersection = intersect(left, right);
+  return (
+    !!intersection && schemaFeasibility(intersection, ancestors) === 'empty'
+  );
+}
+
+function partitionAlternatives(schemas: readonly Schema[]): readonly Schema[] {
+  const parts = schemas.flatMap((schema) => {
+    if (
+      schema.const === undefined &&
+      Array.isArray(schema.enum) &&
+      schema.enum.length <= 24
+    )
+      return schema.enum.map((value) => ({ ...schema, const: value }));
+    if (Array.isArray(schema.type) && schema.type.length <= 24)
+      return schema.type.map((type) => ({ ...schema, type }));
+    return [schema];
+  });
+  return parts.length <= 48 ? parts : schemas;
+}
+
+function alternativesSubset(
+  source: readonly Schema[],
+  target: readonly Schema[],
+  ancestors: readonly Schema[],
+  work: WorkLimit,
+): PayloadCompatibility {
+  let uncertain = false;
+  for (const alternative of partitionAlternatives(source)) {
+    const feasibility = schemaFeasibility(alternative, ancestors);
+    if (feasibility === 'empty') continue;
+    const candidates = target.filter(
+      (candidate) => !provablyDisjoint(alternative, candidate, ancestors),
+    );
+    const results = candidates.map((candidate) =>
+      resultOf(
+        walkSchemas(alternative, candidate, 'receive', '', ancestors, work),
+      ),
+    );
+    if (results.includes('compatible')) continue;
+    // One negative comparison supplies a witness only when every other
+    // alternative excludes all values of this source branch.
+    if (
+      feasibility === 'feasible' &&
+      results.length <= 1 &&
+      !results.includes('unknown')
+    )
+      return 'incompatible';
+    uncertain = true;
+  }
+  return uncertain ? 'unknown' : 'compatible';
+}
+
+export function compareCompositionAlternatives(
+  keyword: 'oneOf' | 'anyOf',
+  source: unknown,
+  target: unknown,
+  includesBranch: (index: number) => boolean,
+): PayloadCompatibility | undefined {
+  const sourceSchema = schemaRecord(source);
+  const targetSchema = schemaRecord(target);
+  if (
+    !Array.isArray(sourceSchema?.[keyword]) ||
+    !Array.isArray(targetSchema?.[keyword])
+  )
+    return undefined;
+  // Establish the full composition's semantics, including oneOf exclusivity,
+  // before comparing only the source branches outside the override.
+  const alternatives = normalizeAlternatives(sourceSchema, []);
+  const accepted = normalizeAlternatives(targetSchema, []);
+  if (!alternatives || !accepted) return undefined;
+  return alternativesSubset(
+    alternatives.filter((_, index) => includesBranch(index)),
+    accepted,
+    [],
+    { remaining: maxSchemaVisits },
+  );
+}
+
+function compareCompositions(
+  before: Schema,
+  after: Schema,
+  direction: PayloadDirection,
+  path: string,
+  ancestors: readonly Schema[],
+  work: WorkLimit,
+): PayloadFinding[] | undefined {
+  const present = compositionKeywords.filter(
+    (key) => before[key] !== undefined || after[key] !== undefined,
+  );
+  if (!present.length) return undefined;
+  const changed = [
+    ...new Set([...Object.keys(before), ...Object.keys(after)]),
+  ].filter(
+    (key) =>
+      !annotations.has(key) && !schemaValuesEqual(before[key], after[key]),
+  );
+  if (!changed.length) return undefined;
+  const keyword = present.find((key) => changed.includes(key)) ?? present[0];
+  const previous = normalizeAlternatives(before, ancestors);
+  const current = normalizeAlternatives(after, ancestors);
+  if (
+    !previous ||
+    !current ||
+    ![...previous, ...current].every((schema) =>
+      supportedSchema(schema, ancestors),
+    )
+  )
+    return undefined;
+  const [source, target] =
+    direction === 'send' ? [current, previous] : [previous, current];
+  const result = alternativesSubset(source, target, ancestors, work);
+  const verdict = finding(
+    result,
+    path + pointer(keyword),
+    'payload-composition-changed',
+    result === 'unknown'
+      ? `Containment of the values admitted by "${keyword}" could not be established.`
+      : `The "${keyword}" composition changed.`,
+  );
+  if (result !== 'unknown')
+    verdict.coveredPaths = changed.map((key) => path + pointer(key));
+  return [
+    verdict,
+    ...compareKeywords(before, after, path).filter(
+      ({ ruleId }) => ruleId === 'payload-annotation-changed',
+    ),
+  ];
 }
 
 function walkSchemas(
@@ -461,69 +861,136 @@ function walkSchemas(
   after: unknown,
   direction: PayloadDirection,
   path = '',
-  ancestors: readonly unknown[] = [],
+  ancestors: readonly Schema[] = [],
+  work: WorkLimit = { remaining: maxSchemaVisits },
 ): PayloadFinding[] {
-  if (isDeepStrictEqual(before, after)) return [];
+  if (schemaValuesEqual(before, after)) return [];
+  if (ancestors.length >= maxSchemaDepth || --work.remaining < 0)
+    return [
+      finding(
+        'unknown',
+        path,
+        'payload-analysis-limit',
+        'Schema analysis reached its analysis limit at this path.',
+      ),
+    ];
   const oldSchema = schemaRecord(before);
   const newSchema = schemaRecord(after);
-  if (
-    !oldSchema ||
-    !newSchema ||
-    ancestors.includes(oldSchema) ||
-    ancestors.includes(newSchema)
-  )
+  if (!oldSchema || !newSchema)
     return [
       finding(
         'unknown',
         path,
         'payload-schema-unsupported',
-        'Expected a non-recursive Schema Object.',
+        'Expected a supported Schema Object.',
+      ),
+    ];
+  if (ancestors.includes(oldSchema) || ancestors.includes(newSchema))
+    return [
+      finding(
+        'unknown',
+        path,
+        'payload-schema-recursive',
+        'A recursive reference prevents proving containment at this schema path.',
       ),
     ];
 
-  const findings = compareValues(oldSchema, newSchema, direction, path);
-  const nextAncestors = [...ancestors, oldSchema, newSchema];
-  const itemFindings: PayloadFinding[] = [];
-  if (oldSchema.items !== undefined && newSchema.items !== undefined) {
-    itemFindings.push(
-      ...walkSchemas(
-        oldSchema.items,
-        newSchema.items,
+  const composition = compareCompositions(
+    oldSchema,
+    newSchema,
+    direction,
+    path,
+    ancestors,
+    work,
+  );
+  if (composition) return composition;
+
+  const findings = compareValues(
+    oldSchema,
+    newSchema,
+    direction,
+    path,
+    ancestors,
+  );
+  const children = [...ancestors, oldSchema, newSchema];
+  const [source, target] =
+    direction === 'send' ? [newSchema, oldSchema] : [oldSchema, newSchema];
+  const empty: Population = {
+    known: { min: 0, max: -1 },
+    possible: { min: 0, max: -1 },
+  };
+  const arrays = canContainCollection(source, 'array')
+    ? collectionPopulation(source, 'array', ancestors)
+    : empty;
+  const itemsReach = populationFeasibility(arrays, 1);
+  if (!schemaValuesEqual(oldSchema.items, newSchema.items)) {
+    if (schemaRecord(oldSchema.items) && schemaRecord(newSchema.items)) {
+      findings.push(
+        ...accountForFeasibility(
+          walkSchemas(
+            oldSchema.items,
+            newSchema.items,
+            direction,
+            path + '/items',
+            children,
+            work,
+          ),
+          itemsReach,
+          'The source cannot contain a nonempty array.',
+        ),
+      );
+    } else {
+      findings.push(
+        compareSchemaAlternative(
+          oldSchema.items ?? true,
+          newSchema.items ?? true,
+          direction,
+          path + '/items',
+          'payload-items-changed',
+          'The constraints on array items changed.',
+          itemsReach,
+          children,
+          work,
+        ),
+      );
+    }
+  }
+  findings.push(
+    ...cardinalityFindings(
+      oldSchema,
+      newSchema,
+      path,
+      'array',
+      arrays,
+      source,
+      target,
+    ),
+  );
+  const objects = canContainCollection(source, 'object')
+    ? collectionPopulation(source, 'object', ancestors)
+    : empty;
+  if (
+    !schemaValuesEqual(oldSchema.required, newSchema.required) ||
+    !schemaValuesEqual(
+      oldSchema.additionalProperties,
+      newSchema.additionalProperties,
+    ) ||
+    !schemaValuesEqual(oldSchema.properties, newSchema.properties) ||
+    oldSchema.minProperties !== newSchema.minProperties ||
+    oldSchema.maxProperties !== newSchema.maxProperties
+  ) {
+    findings.push(
+      ...compareObject(
+        oldSchema,
+        newSchema,
         direction,
-        path + '/items',
-        nextAncestors,
-      ),
-    );
-  } else if (oldSchema.items !== newSchema.items) {
-    const target = direction === 'send' ? oldSchema.items : newSchema.items;
-    const changed = oldSchema.items ?? newSchema.items;
-    itemFindings.push(
-      finding(
-        !supportedSchema(changed)
-          ? 'unknown'
-          : target === undefined || unconstrained(schemaRecord(target))
-            ? 'compatible'
-            : 'incompatible',
-        path + '/items',
-        'payload-items-changed',
-        'The constraints on array items changed.',
+        path,
+        ancestors,
+        objects,
+        work,
       ),
     );
   }
-  const source = direction === 'send' ? newSchema : oldSchema;
-  findings.push(...applicableTo(itemFindings, source, 'array'));
-  const sourceObjects =
-    source.type === undefined || source.type === 'object'
-      ? objectFeasibility(source)
-      : 'empty';
-  findings.push(
-    ...applicableTo(
-      compareObject(oldSchema, newSchema, direction, path, nextAncestors),
-      source,
-      'object',
-      sourceObjects,
-    ),
-  );
   if (
     hasUnsupportedConstraint(oldSchema) ||
     hasUnsupportedConstraint(newSchema)
@@ -543,25 +1010,15 @@ function walkSchemas(
     }
   }
   findings.push(...compareKeywords(oldSchema, newSchema, path));
-  return source.type === 'object'
-    ? accountForFeasibility(
-        findings,
-        sourceObjects,
-        'The source does not permit any values.',
-      )
-    : findings;
+  return findings;
 }
-
-const schemaFormats = new Set([
-  'application/vnd.aai.asyncapi+json;version=3.0.0',
-  'application/vnd.aai.asyncapi+yaml;version=3.0.0',
-]);
 
 export const builtinPayloadAnalyzer: PayloadAnalyzer = {
   name: 'builtin',
   version: '1',
+  formatFor: effectiveSchemaFormat,
   analyze: ({ before, after, direction, schemaFormat }) => {
-    if (schemaFormat !== undefined && !schemaFormats.has(schemaFormat)) {
+    if (!effectiveSchemaFormat(schemaFormat).dialect) {
       return [
         finding(
           'unknown',

@@ -25,6 +25,10 @@
       "pattern": "\\S",
       "description": "Workspace-relative entry in the historical Git snapshot."
     },
+    "shadow": {
+      "type": "boolean",
+      "description": "Show independent payload comparisons without applying their proposed policy decisions."
+    },
     "payloadAnalyzer": {
       "enum": ["builtin", "none"],
       "description": "Direction-aware payload analyzer. Defaults to builtin when omitted at all levels."

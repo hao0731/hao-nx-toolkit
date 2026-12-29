@@ -76,7 +76,7 @@ export function historicalInventory(git: GitBaseline) {
   const inventory = new Map<string, Contract>();
   const breakingSettings = new Map<
     string,
-    { legacy: unknown[]; nested: unknown }
+    { root: string; legacy: unknown[]; nested: unknown }
   >();
   if (!registration) {
     throw new Error(
@@ -132,6 +132,7 @@ export function historicalInventory(git: GitBaseline) {
       name,
     );
     breakingSettings.set(name, {
+      root,
       legacy: [
         manifest?.nx?.metadata?.asyncapiBreaking,
         project?.metadata?.asyncapiBreaking,

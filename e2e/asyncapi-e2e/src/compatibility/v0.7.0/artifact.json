@@ -1,0 +1,64 @@
+{
+  "protocol": "asyncapi",
+  "project": "orders",
+  "baseline": {
+    "kind": "artifact",
+    "identifier": "archive.json"
+  },
+  "revision": "b697f59a7ec4e7c9b140fb00da200f2da1d1aa2ffcc87f857049c4e9acd56aa6",
+  "engine": {
+    "name": "@asyncapi/diff",
+    "version": "0.6.1"
+  },
+  "policy": {
+    "source": "current",
+    "mode": "warn",
+    "unclassified": "warn"
+  },
+  "decision": "warn",
+  "success": true,
+  "toolVersions": {
+    "parser": "3.6.6"
+  },
+  "status": "breaking",
+  "findings": [
+    {
+      "path": "/channels/events/messages/updated/payload/properties/id/type",
+      "before": "string",
+      "after": "integer",
+      "nativeClassification": "unclassified",
+      "nativeAction": "edit",
+      "classificationSource": "payload-analyzer",
+      "analyzer": {
+        "name": "builtin",
+        "version": "1"
+      },
+      "operation": "publish",
+      "messageName": "updated",
+      "direction": "send",
+      "schemaPath": "/properties/id/type",
+      "ruleId": "payload-type-changed",
+      "nativeEdits": [
+        {
+          "path": "/operations/publish/channel/messages/updated/payload/properties/id/type",
+          "before": "string",
+          "after": "integer",
+          "nativeClassification": "unclassified",
+          "nativeAction": "edit"
+        },
+        {
+          "path": "/channels/events/messages/updated/payload/properties/id/type",
+          "before": "string",
+          "after": "integer",
+          "nativeClassification": "unclassified",
+          "nativeAction": "edit"
+        }
+      ],
+      "classification": "breaking",
+      "action": "warn",
+      "severity": "breaking",
+      "location": "/channels/events/messages/updated/payload/properties/id/type",
+      "message": "The send payload type changed from string to integer."
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "protocol": "asyncapi",
+  "project": "orders",
+  "baseline": {
+    "kind": "git",
+    "identifier": "0171f991523dd7833898dcbbe0a34ddcfdb921d8"
+  },
+  "revision": "6ec1c5335c001207cd9cd80ed7df59c20e64917667d5a00b8a4f8563dffc2113",
+  "engine": {
+    "name": "@asyncapi/diff",
+    "version": null
+  },
+  "policy": {
+    "source": "baseline",
+    "mode": "enforce",
+    "unclassified": "error"
+  },
+  "decision": "pass",
+  "success": true,
+  "toolVersions": {
+    "parser": "3.6.6"
+  },
+  "status": "skipped-new",
+  "findings": [],
+  "policyOrigin": {
+    "revision": "0171f991523dd7833898dcbbe0a34ddcfdb921d8",
+    "fields": {
+      "mode": "default",
+      "unclassified": "default"
+    },
+    "reason": "new-project"
+  }
+}

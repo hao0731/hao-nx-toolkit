@@ -1,158 +1,113 @@
 import type { PayloadDirection } from './payload-analyzer';
 import {
+  isComponentMembershipChange,
   referencePaths,
   type PayloadReferenceDocuments,
 } from './payload-references';
 import { pointer, pointerSegment } from './pointer';
 
+import {
+  operationUses,
+  record,
+  replyUses,
+  resolveSchema,
+} from './messages/uses';
+
+import { matchMessageIdentities } from './messages/identity';
+
 type Document = Record<string, unknown>;
 
-function record(value: unknown): Document | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Document)
-    : undefined;
-}
-
-function resolve(document: Document, value: unknown): Document | undefined {
-  let current = record(value);
-  const seen = new Set<Document>();
-  while (current && typeof current.$ref === 'string') {
-    if (!current.$ref.startsWith('#/') || seen.has(current)) return undefined;
-    seen.add(current);
-    current = current.$ref
-      .slice(2)
-      .split('/')
-      .reduce<Document | undefined>(
-        (parent, segment) => record(parent?.[pointerSegment(segment)]),
-        document,
-      );
-  }
-  return current;
-}
+type SchemaField = 'payload' | 'headers';
 
 type PayloadUse = {
+  field: SchemaField;
   operation: string;
+  reply: boolean;
   channelName: string;
   selectionIndexes: string[];
   message: string;
+  identity?: string;
   direction?: PayloadDirection;
-  schema: Document;
+  schema: unknown;
+  payload: unknown;
   schemaFormat?: string;
 };
 
-function documentUses(document: Document, references: Document) {
-  const channels = Object.entries(record(document.channels) ?? {}).map(
-    ([key, value]) => [key, resolve(document, value)] as const,
-  );
-  const uses = new Map<string, PayloadUse>();
-  for (const [operation, candidate] of Object.entries(
-    record(document.operations) ?? {},
-  )) {
-    const definition = resolve(document, candidate);
-    if (!definition) continue;
-    const channel = resolve(document, definition.channel);
-    if (!channel) continue;
-    const channelNames = channels
-      .filter(([, value]) => value === channel)
-      .map(([name]) => name);
-    const messages = Object.entries(record(channel.messages) ?? {}).map(
-      ([key, value]) => [key, resolve(document, value)] as const,
-    );
-    const operationPath = ['operations', operation];
-    const channelPaths = referencePaths(
-      references,
-      [...operationPath, 'channel'],
-      '',
-    );
-    // Prefer the first matching path in the chain so an explicit alias
-    // remains selected even if later references reach the same object.
-    const channelNamesByPath = new Map(
-      channelNames.map((name) => ['/channels' + pointer(name), name]),
-    );
-    const sourceChannel = channelPaths
-      .map((path) => channelNamesByPath.get(path))
-      .find((name) => name !== undefined);
-    const selectedChannels =
-      sourceChannel === undefined ? channelNames : [sourceChannel];
-    const messageNamesByPath = new Map(
-      channelPaths.flatMap((path) =>
-        messages.map(([name]) => [path + '/messages' + pointer(name), name]),
-      ),
-    );
-    const selection = Array.isArray(definition.messages)
-      ? definition.messages.map((message, index) => {
-          const resolved = resolve(document, message);
-          const candidates = messages
-            .filter(([, value]) => value === resolved)
-            .map(([name]) => name);
-          const source = referencePaths(
-            references,
-            [...operationPath, 'messages', String(index)],
-            '',
-          )
-            .map((path) => messageNamesByPath.get(path))
-            .find((name) => name !== undefined && candidates.includes(name));
-          return {
-            index: String(index),
-            names: source === undefined ? candidates : [source],
-          };
-        })
-      : undefined;
-    for (const [message, definitionMessage] of messages) {
-      const selected = selection?.filter(({ names }) =>
-        names.includes(message),
-      );
-      if (!definitionMessage || selected?.length === 0) continue;
-      const payload = resolve(document, definitionMessage.payload);
-      if (!payload) continue;
-      const schemaFormat =
-        typeof payload.schemaFormat === 'string'
-          ? payload.schemaFormat
-          : undefined;
-      const schema =
-        schemaFormat === undefined
-          ? payload
-          : resolve(document, payload.schema);
-      if (!schema) continue;
-      const ambiguous =
-        selectedChannels.length !== 1 ||
-        selected?.some(({ names }) => names.length > 1);
-      const direction =
-        !ambiguous &&
-        (definition.action === 'send' || definition.action === 'receive')
-          ? definition.action
-          : undefined;
-      for (const channelName of selectedChannels) {
-        uses.set(JSON.stringify([operation, channelName, message]), {
-          operation,
-          channelName,
-          selectionIndexes: selected?.map(({ index }) => index) ?? [],
-          message,
-          direction,
-          schema,
-          schemaFormat,
-        });
+function documentUses(
+  document: Document,
+  references: Document,
+  field: SchemaField,
+) {
+  const uses = new Map<string, Map<string, PayloadUse>>();
+  const exchanges = [
+    [false, operationUses(document, references)],
+    [true, replyUses(document, references)],
+  ] as const;
+  for (const [reply, operations] of exchanges) {
+    for (const [
+      operation,
+      { direction, selectedChannels, messages, messageIdentities, selection },
+    ] of operations) {
+      const exchangeUses = new Map<string, PayloadUse>();
+      uses.set(JSON.stringify([operation, reply]), exchangeUses);
+      for (const [message, definitionMessage] of messages) {
+        const selected = selection?.filter(({ names }) =>
+          names.includes(message),
+        );
+        if (!definitionMessage || selected?.length === 0) continue;
+        const payload = resolveSchema(document, definitionMessage[field]);
+        const wrapper = record(payload);
+        const schemaFormat =
+          field === 'payload' && typeof wrapper?.schemaFormat === 'string'
+            ? wrapper.schemaFormat
+            : undefined;
+        const schema =
+          schemaFormat === undefined
+            ? payload
+            : resolveSchema(document, wrapper?.schema);
+        if (schema === undefined && field === 'payload') continue;
+        const ambiguous =
+          selectedChannels.length !== 1 ||
+          selected?.some(({ names }) => names.length > 1);
+        for (const channelName of selectedChannels) {
+          exchangeUses.set(JSON.stringify([channelName, message]), {
+            field,
+            operation,
+            reply,
+            channelName,
+            selectionIndexes: selected?.map(({ index }) => index) ?? [],
+            message,
+            identity: messageIdentities.get(message),
+            direction: ambiguous ? undefined : direction,
+            schema,
+            payload,
+            schemaFormat,
+          });
+        }
       }
     }
   }
   return uses;
 }
 
-function referenceScope(document: Document, use: PayloadUse) {
+function messageOrigins(use: PayloadUse) {
   const message = ['messages', use.message];
-  const suffix =
-    use.schemaFormat === undefined ? ['payload'] : ['payload', 'schema'];
-  const origins = [
-    ['channels', use.channelName, ...message, ...suffix],
-    ['operations', use.operation, 'channel', ...message, ...suffix],
-    ...use.selectionIndexes.map((index) => [
-      'operations',
-      use.operation,
-      'messages',
-      index,
-      ...suffix,
-    ]),
+  const operation = [
+    'operations',
+    use.operation,
+    ...(use.reply ? ['reply'] : []),
   ];
+  return [
+    ['channels', use.channelName, ...message],
+    [...operation, 'channel', ...message],
+    ...use.selectionIndexes.map((index) => [...operation, 'messages', index]),
+  ];
+}
+
+function referenceScope(document: Document, use: PayloadUse) {
+  const suffix =
+    use.schemaFormat === undefined ? [use.field] : [use.field, 'schema'];
+  const origins = messageOrigins(use).map((origin) => [...origin, ...suffix]);
   const cache = new Map<string, Set<string>>();
   return (relative: string) => {
     let paths = cache.get(relative);
@@ -200,16 +155,42 @@ function referenceOccurrences(
   };
 }
 
+function* pairedPayloadUses(
+  previous: ReturnType<typeof documentUses>,
+  latest: ReturnType<typeof documentUses>,
+) {
+  const identities = (uses: Map<string, PayloadUse>) =>
+    new Map(
+      [...uses].map(([key, use]) => [
+        key,
+        use.direction ? use.identity : undefined,
+      ]),
+    );
+  for (const [exchange, current] of latest) {
+    const old = previous.get(exchange);
+    if (!old) continue;
+    const matches = matchMessageIdentities(
+      identities(old),
+      identities(current),
+    );
+    for (const [key, use] of current) {
+      const oldKey = matches.get(key);
+      const prior = oldKey === undefined ? undefined : old.get(oldKey);
+      if (prior) yield [prior, use] as const;
+    }
+  }
+}
+
 export function matchPayloadUses(
   before: Document,
   after: Document,
   references: PayloadReferenceDocuments,
+  field: SchemaField = 'payload',
 ) {
-  const previous = documentUses(before, references.before);
+  const previous = documentUses(before, references.before, field);
+  const latest = documentUses(after, references.after, field);
   const pairs = [];
-  for (const [key, current] of documentUses(after, references.after)) {
-    const prior = previous.get(key);
-    if (!prior) continue;
+  for (const [prior, current] of pairedPayloadUses(previous, latest)) {
     const priorScope = referenceScope(references.before, prior);
     const currentScope = referenceScope(references.after, current);
     const priorSchemas = indexPayloadSchemas(prior.schema);
@@ -218,17 +199,53 @@ export function matchPayloadUses(
       priorSchemas.paths,
       priorScope,
     );
+    const currentReferencePathsAt = referenceOccurrences(
+      currentSchemas.paths,
+      currentScope,
+    );
+    const formatChanged = prior.schemaFormat !== current.schemaFormat;
+    const wrapperChanged =
+      (prior.schemaFormat === undefined) !==
+      (current.schemaFormat === undefined);
+    const payloadRoots = new Set(
+      formatChanged
+        ? (
+            [
+              [references.before, prior],
+              [references.after, current],
+            ] as const
+          ).flatMap(([document, use]) =>
+            messageOrigins(use).flatMap((origin) =>
+              referencePaths(document, origin, '').map(
+                (message) => message + '/payload',
+              ),
+            ),
+          )
+        : [],
+    );
     pairs.push({
-      occurrences(path: string) {
+      representationPath(path: string) {
+        for (const root of payloadRoots) {
+          if (path !== root && !path.startsWith(root + '/')) continue;
+          const relative = path.slice(root.length);
+          if (wrapperChanged || relative === '/schemaFormat') return relative;
+        }
+        return undefined;
+      },
+      beforePayload: prior.payload,
+      afterPayload: current.payload,
+      occurrences(path: string, action: 'add' | 'remove' | 'edit') {
         const priorEvidence = pathsRelativeTo(
           before,
           path,
           priorSchemas.bySchema,
+          field,
         );
         const currentEvidence = pathsRelativeTo(
           after,
           path,
           currentSchemas.bySchema,
+          field,
         );
         const relativePaths = new Map(
           priorEvidence
@@ -243,15 +260,29 @@ export function matchPayloadUses(
           if (currentScope(relative).has(path))
             relativePaths.set(relative, true);
         }
+        if (isComponentMembershipChange(references, 'schemas', path, action)) {
+          const changedSide =
+            action === 'add' ? currentReferencePathsAt : referencePathsAt;
+          for (const relative of changedSide(path)) {
+            relativePaths.set(relative, true);
+          }
+        }
         return relativePaths;
       },
+      reply: current.reply,
+      payloadPath:
+        (current.reply
+          ? '/operations' + pointer(current.operation) + '/reply/channel'
+          : '/channels' + pointer(current.channelName)) +
+        '/messages' +
+        pointer(current.message) +
+        pointer(field) +
+        (current.schemaFormat === undefined ? '' : '/schema'),
       operation: current.operation,
       message: current.message,
       direction:
-        prior.direction === current.direction &&
-        prior.schemaFormat === current.schemaFormat
-          ? current.direction
-          : undefined,
+        prior.direction === current.direction ? current.direction : undefined,
+      beforeSchemaFormat: prior.schemaFormat,
       schemaFormat: current.schemaFormat,
       before: prior.schema,
       after: current.schema,
@@ -260,7 +291,25 @@ export function matchPayloadUses(
   return pairs;
 }
 
-function indexPayloadSchemas(root: Document) {
+const compositionKeywords = new Set(['allOf', 'anyOf', 'oneOf']);
+
+function schemaChild(schema: Document, keyword: string, name?: string) {
+  if (keyword === 'items' || keyword === 'additionalProperties') {
+    return { value: record(schema[keyword]), depth: 1 };
+  }
+  if (name !== undefined && keyword === 'properties') {
+    return { value: record(record(schema.properties)?.[name]), depth: 2 };
+  }
+  if (name !== undefined && compositionKeywords.has(keyword)) {
+    const branches = schema[keyword];
+    if (Array.isArray(branches) && Object.hasOwn(branches, name)) {
+      return { value: record(branches[Number(name)]), depth: 2 };
+    }
+  }
+  return undefined;
+}
+
+function indexPayloadSchemas(root: unknown) {
   const bySchema = new WeakMap<Document, string[]>();
   const paths: string[] = [];
   function visit(
@@ -274,8 +323,19 @@ function indexPayloadSchemas(root: Document) {
     occurrences.push(path);
     bySchema.set(schema, occurrences);
     const next = [...ancestors, schema];
-    const items = record(schema.items);
-    if (items) visit(items, path + '/items', next);
+    for (const key of ['items', 'additionalProperties']) {
+      const child = record(schema[key]);
+      if (child) visit(child, path + pointer(key), next);
+    }
+    for (const key of compositionKeywords) {
+      const branches = schema[key];
+      if (!Array.isArray(branches)) continue;
+      branches.forEach((branch, index) => {
+        const child = record(branch);
+        if (child)
+          visit(child, path + pointer(key) + pointer(String(index)), next);
+      });
+    }
     for (const [name, value] of Object.entries(
       record(schema.properties) ?? {},
     )) {
@@ -283,7 +343,9 @@ function indexPayloadSchemas(root: Document) {
       if (property) visit(property, path + '/properties' + pointer(name), next);
     }
   }
-  visit(root, '', []);
+  const schema = record(root);
+  if (schema) visit(schema, '', []);
+  else paths.push('');
   return { bySchema, paths };
 }
 
@@ -291,31 +353,38 @@ function pathsRelativeTo(
   document: Document,
   path: string,
   schemas: WeakMap<Document, string[]>,
+  schemaField: SchemaField,
 ) {
   const segments = path.slice(1).split('/');
   const component = segments[0] === 'components';
   const collection = component ? segments.slice(1) : segments;
-  const [section, , role, , field, aliasedField] = collection;
+  const reply = collection[0] === 'operations' && collection[2] === 'reply';
+  const exchange = reply
+    ? [...collection.slice(0, 2), ...collection.slice(3)]
+    : collection;
+  const [section, , role, , field, aliasedField] = exchange;
   let schemaDepth: number;
   if (component && section === 'schemas') schemaDepth = 2;
-  else if (component && section === 'messages' && role === 'payload') {
+  else if (component && section === 'messages' && role === schemaField) {
     schemaDepth = 3;
   } else if (
-    (section === 'channels' || section === 'operations') &&
+    (section === 'channels' ||
+      section === 'operations' ||
+      (component && section === 'replies')) &&
     role === 'messages' &&
-    field === 'payload'
+    field === schemaField
   ) {
     schemaDepth = 5;
   } else if (
-    section === 'operations' &&
+    (section === 'operations' || (component && section === 'replies')) &&
     role === 'channel' &&
-    collection[3] === 'messages' &&
-    aliasedField === 'payload'
+    exchange[3] === 'messages' &&
+    aliasedField === schemaField
   ) {
     schemaDepth = 6;
   } else return [];
 
-  let index = schemaDepth + (component ? 1 : 0);
+  let index = schemaDepth + Number(component) + Number(reply);
   let cursor = record(
     segments
       .slice(0, index)
@@ -344,18 +413,16 @@ function pathsRelativeTo(
       evidence = occurrences.map((relative) => relative + suffix);
     }
 
-    if (segments[index] === 'items') {
-      cursor = record(cursor.items);
-      index++;
-    } else if (
-      segments[index] === 'properties' &&
-      index + 1 < segments.length
-    ) {
-      cursor = record(
-        record(cursor.properties)?.[pointerSegment(segments[index + 1])],
-      );
-      index += 2;
-    } else break;
+    const child = schemaChild(
+      cursor,
+      segments[index],
+      segments[index + 1] === undefined
+        ? undefined
+        : pointerSegment(segments[index + 1]),
+    );
+    if (!child) break;
+    cursor = child.value;
+    index += child.depth;
   }
   return evidence;
 }

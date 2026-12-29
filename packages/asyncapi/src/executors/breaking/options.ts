@@ -18,6 +18,7 @@ export interface BreakingOptions {
   reportFile?: string;
   overrideFile?: string;
   payloadAnalyzer?: 'builtin' | 'none';
+  shadow?: boolean;
   policy?: PolicySelection;
   renames?: Record<string, string>;
 }
@@ -67,6 +68,11 @@ export function resolveBreakingOptions(
       layerOptions.payloadAnalyzer !== 'none'
     )
       throw new Error('Set payloadAnalyzer to builtin or none.');
+    if (
+      layerOptions.shadow !== undefined &&
+      typeof layerOptions.shadow !== 'boolean'
+    )
+      throw new Error('Set shadow to true or false.');
     const selection = readPolicySelection(layerOptions.policy);
     source = selection.source ?? source;
     policies.push(selection);

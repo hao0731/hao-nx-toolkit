@@ -7,7 +7,7 @@ export interface PayloadReferenceDocuments {
   after: Document;
 }
 
-function localPointer(reference: string): string[] | undefined {
+export function localPointer(reference: string): string[] | undefined {
   if (!reference.startsWith('#')) return undefined;
   let fragment: string;
   try {
@@ -23,6 +23,39 @@ function own(value: unknown, key: string): unknown {
   return value && typeof value === 'object' && Object.hasOwn(value, key)
     ? (value as Document)[key]
     : undefined;
+}
+
+export function referenceValue(
+  document: Document,
+  segments: readonly string[],
+) {
+  return segments.reduce<unknown>(own, document);
+}
+
+/** Identify an entry created or deleted in the source bundle itself. */
+export function isComponentMembershipChange(
+  documents: PayloadReferenceDocuments,
+  section: 'schemas' | 'messages',
+  path: string,
+  action: 'add' | 'remove' | 'edit',
+) {
+  const [root, collection, kind, segment, ...rest] = path.split('/');
+  if (
+    root !== '' ||
+    collection !== 'components' ||
+    kind !== section ||
+    segment === undefined ||
+    rest.length ||
+    action === 'edit'
+  )
+    return false;
+  const entry = (document: Document) =>
+    own(own(own(document, 'components'), section), pointerSegment(segment));
+  return action === 'add'
+    ? entry(documents.before) === undefined &&
+        entry(documents.after) !== undefined
+    : entry(documents.before) !== undefined &&
+        entry(documents.after) === undefined;
 }
 
 /** Trace the payload path through the references present in the bundle. */

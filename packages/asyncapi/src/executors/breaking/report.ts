@@ -2,7 +2,8 @@ import type { ExecutorContext } from '@nx/devkit';
 import { link, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { readWorkspaceFile, workspacePath } from '../../config/files';
-import type { Decision, Finding } from '../../baseline/compare';
+import type { Decision, Finding, PreviewFinding } from '../../baseline/compare';
+import type { CounterexampleEvidence } from '../../baseline/witness/counterexample';
 import {
   completePolicy,
   type PolicyOrigin,
@@ -25,6 +26,7 @@ export interface Report extends PolicyReport {
   toolVersions: Record<string, string>;
   status: 'pass' | 'breaking' | 'review-required' | 'error' | 'skipped-new';
   findings: Finding[];
+  shadow?: PreviewFinding[];
 }
 
 export function startReport(project: string): Report {
@@ -44,6 +46,7 @@ export function startReport(project: string): Report {
 }
 
 export function recordFailure(report: Report, error: unknown) {
+  delete report.shadow;
   report.status = 'error';
   report.decision = 'fail';
   report.success = false;
@@ -189,6 +192,44 @@ function describeOrigin({ revision, project, fields, reason }: PolicyOrigin) {
   return `${revision}${project ? ' project ' + project : ''} (mode: ${fields.mode}, unclassified: ${fields.unclassified}${reason ? ', reason: ' + reason : ''}).`;
 }
 
+function describeAnalyzer(analyzer: Finding['analyzer']) {
+  if (!analyzer) return undefined;
+  const { name, version, dialect } = analyzer;
+  return `${name}@${version}${dialect ? ' (' + dialect + ')' : ''}`;
+}
+
+function describeSchemaFormats(formats: Finding['schemaFormats']) {
+  if (!formats) return '';
+  const describe = ({ mediaType, dialect }: typeof formats.before) =>
+    dialect ? `${mediaType} (${dialect})` : mediaType;
+  const before = describe(formats.before);
+  const after = describe(formats.after);
+  return before === after
+    ? `; format: ${after}`
+    : `; formats: ${before} -> ${after}`;
+}
+
+function printCounterexample(finding: Finding & CounterexampleEvidence) {
+  const { changedConstraint, counterexample, counterexampleReason, direction } =
+    finding;
+  if (changedConstraint) {
+    const before = JSON.stringify(changedConstraint.before) ?? 'absent';
+    const after = JSON.stringify(changedConstraint.after) ?? 'absent';
+    console.log(`  Constraint changed from ${before} to ${after}.`);
+  }
+  if (counterexample !== undefined) {
+    const result =
+      direction === 'send'
+        ? 'current accepts, baseline rejects'
+        : 'baseline accepts, current rejects';
+    console.log(
+      `  Validated counterexample (${result}) ${JSON.stringify(counterexample)}`,
+    );
+  } else if (counterexampleReason) {
+    console.log(`  ${counterexampleReason}`);
+  }
+}
+
 export async function emitReport(
   context: ExecutorContext,
   report: Report,
@@ -233,20 +274,56 @@ export async function emitReport(
         );
     }
     for (const finding of report.findings) {
-      const { analyzer, operation, direction, schemaPath } = finding;
-      const context = analyzer
-        ? ` [${[
-            `${analyzer.name}@${analyzer.version}`,
-            operation,
-            direction,
-            schemaPath === '' ? '/' : schemaPath,
-          ]
-            .filter((part) => part !== undefined)
-            .join(' ')}; native: ${finding.nativeClassification}]`
-        : '';
+      const {
+        analyzer,
+        operation,
+        direction,
+        messageName,
+        schemaPath,
+        schemaFormats,
+      } = finding;
+      const use = [
+        describeAnalyzer(analyzer),
+        operation,
+        direction,
+        messageName,
+        schemaPath === '' ? '/' : schemaPath,
+      ]
+        .filter((part) => part !== undefined)
+        .join(' ');
+      const formats = describeSchemaFormats(schemaFormats);
+      const context =
+        use || formats
+          ? ` [${use}${formats}; native: ${finding.nativeClassification ?? 'no matched edit'}${finding.semanticResult ? '; semantic: ' + finding.semanticResult : ''}]`
+          : '';
       console.log(
         `[${finding.classification}/${finding.action}] ${finding.ruleId ? finding.ruleId + ' ' : ''}${finding.location}${context}: ${finding.message}`,
       );
+      printCounterexample(finding as Finding & CounterexampleEvidence);
+    }
+    if (report.shadow) {
+      console.log(
+        `Shadow preview (advisory): ${report.shadow.length} observations.`,
+      );
+      for (const row of report.shadow) {
+        const active =
+          row.active
+            .map(
+              ({ classification, action, classificationSource, path }) =>
+                `${classification}/${action}${classificationSource === 'override' ? ' (override)' : ''}${path === undefined ? '' : ' at ' + (path || '/')}`,
+            )
+            .join(', ') || 'no active finding';
+        const native =
+          row.native
+            .map(
+              (edit) =>
+                `${edit.nativeClassification} ${edit.nativeAction} ${edit.path || '/'}${edit.overrideClassification ? ' overridden to ' + edit.overrideClassification : ''}${edit.applicable ? '' : ' (related alias)'}`,
+            )
+            .join(', ') || 'no matching edit';
+        console.log(
+          `[shadow] ${row.project ?? report.project} ${[row.operation, row.direction, row.messageName, row.location || row.schemaPath || '/'].filter(Boolean).join(' ')} (${row.ruleId}, ${describeAnalyzer(row.analyzer) ?? 'no analyzer'}${describeSchemaFormats(row.schemaFormats)}) active ${active}; proposed ${row.proposed.classification}/${row.proposed.action}; native ${native}. ${row.reason}`,
+        );
+      }
     }
   }
 }
