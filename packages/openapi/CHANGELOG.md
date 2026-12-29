@@ -1,5 +1,9 @@
 # OpenAPI changelog
 
+## 0.8.0 (unreleased)
+
+- If you use the Go adapter, upgrade both packages together. The 0.8.0 adapter requires OpenAPI Core `^0.8.0`. Existing contract settings still apply.
+
 ## 0.7.0 (2026-12-28)
 
 - Use `policy.source=baseline` to apply the comparison commit's mode to breaking checks, including verified renames. Reports include policy provenance. The default remains `current`.

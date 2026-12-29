@@ -42,6 +42,6 @@ analyzer was selected. A format review identifies the formats and the reason
 analysis could not proceed. Text reports include the same use information,
 showing the root path as `/`.
 
-By default, an unclassified finding fails the task. With `unclassified=warn`,
+By default, an unclassified finding fails the task. With `--policy.unclassified=warn` under current policy,
 an isolated unclassified finding warns and succeeds. `payloadAnalyzer=none`
 uses the native diff classifications and still validates both bundles.

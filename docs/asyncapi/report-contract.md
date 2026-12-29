@@ -17,6 +17,12 @@ when Nx exits unsuccessfully.
 | `findings[].nativeClassification`, `nativeAction`, `path`, `before`, `after`, `nativeEdits`        | Original native classification, add/remove/edit action, JSON Pointer and available values. `nativeEdits` retains the individual edits that contribute evidence for one finding. If there is no native edit, the native-specific fields can be absent.                  |
 | `shadow`                                                                                           | Opt-in advisory observations containing proposed and active decisions with original native evidence, where available. A shadow observation has no effect on active findings, policy or success.                                                                        |
 
+For supported schema breaks, `changedConstraint` shows the old and new
+values and `counterexample` can illustrate the incompatibility. If present,
+`counterexampleReason` explains why an example could not be validated.
+[Read the example in the reported direction](../asyncapi-examples.md).
+Use `decision` and `success` even when no example is available.
+
 New fields can be added. Some fields are specific to a baseline kind, a
 finding, or a selected feature. Consumers can ignore unknown fields. Use
 `ruleId` and structured paths to match a finding. Human-readable text,
@@ -41,5 +47,5 @@ ruleset. `parser-schema-id-renumbered` records a compatible parser annotation
 edit. An input or execution failure is reported as `comparison-error`.
 
 The [versioned report fixtures](../../e2e/asyncapi-e2e/src/compatibility/v0.7.0/README.md)
-capture published v0.7.0 output. The installed E2E test reruns the same inputs
-and checks structured fields, status, native evidence, and provenance.
+capture published v0.7.0 output. Use them to check how your report reader handles older
+results that omit the new evidence fields.

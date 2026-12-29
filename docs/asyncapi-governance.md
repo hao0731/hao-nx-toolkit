@@ -1,6 +1,8 @@
 # Review AsyncAPI compatibility settings
 
-Run both Git compatibility checks in CI. The independent governance target
+In 0.8.0, set `NX_BASE` to a trusted, fetched commit. Enable governance once
+with `pnpm nx g @hao-nx-toolkit/asyncapi:init --governance` and commit the
+generated project. Run both Git compatibility checks in CI. The independent governance target
 checks every managed contract, including projects outside the affected set.
 
 ```sh

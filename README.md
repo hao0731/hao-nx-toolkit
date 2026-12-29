@@ -2,7 +2,9 @@
 
 Add API checks, code generation, or dependency rules to an existing Nx workspace. Install only the plugins you need from npm.
 
-**New in 0.7.0** — [Check AsyncAPI payload changes and use Git baseline policy in CI](./docs/releases/0.7.0.md).
+**On npm** — [0.7.0](./docs/releases/0.7.0.md)
+
+**Preparing for 0.8.0?** [See which AsyncAPI changes can affect CI and how to preview them](./docs/releases/0.8.0.md).
 
 ## Choose a plugin
 
@@ -43,15 +45,15 @@ To check a change to an internal API whose consumers deploy with it, try `--poli
 
 To keep the exception on one contract, set `"policy": { "mode": "warn" }` inside its `metadata.<protocol>.breaking` in `project.json`. With the default `policy.source=current`, CLI settings take precedence over project settings, then the plugin's `options.breaking` defaults in `nx.json`. Choose the native rules separately.
 
-| Contract                                                                                   | How to change what gets reported                                                                                                           |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| [OpenAPI](./packages/openapi/README.md#compare-with-a-baseline)                            | Set rule severities in an oasdiff file and use `failOn` to select the threshold.                                                           |
-| [AsyncAPI](./packages/asyncapi/README.md#payload-compatibility-and-native-classifications) | Review payload changes by operation direction in 0.7.0. Use `overrideFile` for explicit rules and `policy.unclassified` for unknown edits. |
-| [Protobuf](./packages/protobuf/README.md#compatibility-and-contract-inventory)             | Select Buf rule categories and exclusions in the contract's `buf.yaml`.                                                                    |
+| Contract                                                                       | How to change what gets reported                                                                                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [OpenAPI](./packages/openapi/README.md#compare-with-a-baseline)                | Set rule severities in an oasdiff file and use `failOn` to select the threshold.                                                                  |
+| [AsyncAPI](./packages/asyncapi/README.md#message-and-operation-compatibility)  | Check each operation’s send or receive direction. Use `overrideFile` for explicit rules and `policy.unclassified` for unresolved content changes. |
+| [Protobuf](./packages/protobuf/README.md#compatibility-and-contract-inventory) | Select Buf rule categories and exclusions in the contract's `buf.yaml`.                                                                           |
 
 ### Use the policy in force before a merge request
 
-In 0.7.0, pin `--policy.source=baseline` and the comparison commit in protected CI. If a project changes `enforce` to `warn`, this comparison still enforces the old policy. A new policy takes effect once its commit becomes the baseline.
+Starting with 0.7.0, pin `--policy.source=baseline` and the comparison commit in protected CI. If a project changes `enforce` to `warn`, this comparison still enforces the old policy. A new policy takes effect once its commit becomes the baseline.
 
 Export `NX_BASE` as the trusted, fetched commit SHA. Run [each plugin's deletion check](./examples/gitlab/README.md) separately to catch projects missing from the current graph. Then run the affected checks.
 
@@ -60,7 +62,7 @@ pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --for
   '--reportFile=dist/reports/{protocol}/{projectName}.json'
 ```
 
-The Git baseline supplies `policy.mode` and, for AsyncAPI, `policy.unclassified`. Protect task selection, tool versions and comparison rules separately. Use `current` with a standalone `baselineFile` or a CLI mode override.
+The Git baseline supplies `policy.mode` and, for AsyncAPI, `policy.unclassified`. In 0.8.0, AsyncAPI Git comparisons also flag changes to the effective analyzer and tracked override rules. These [settings reviews](./docs/asyncapi-governance.md) can block a task even in warning mode. Protect task selection, tool versions and comparison rules separately. Use `current` with a standalone `baselineFile` or a CLI mode override.
 
 Read `status` for what changed, `decision` for the policy outcome and `success` for the task result. Warning mode still fails on invalid inputs, tool errors, missing required baselines or failed report writes. Unexplained deletions still fail the inventory check.
 

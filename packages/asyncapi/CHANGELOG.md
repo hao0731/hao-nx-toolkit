@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- Check messages and headers per operation, including replies in the opposite direction. Detect changes to channel addresses, encodings, correlation IDs, Kafka keys and AMQP destinations.
+- Compare supported schema constraints and compositions. Reports retain native edits and include validated counterexamples for supported breaks. Unresolved changes can require review.
+- Use `--shadow=true` to compare active decisions with the built-in analyzer’s proposals. The preview preserves the task outcome.
+- Git comparisons require separate review of changes to the active analyzer and tracked override rules, even when content changes only warn.
+
 ## 0.7.0 (2026-12-28)
 
 - The default `builtin` analyzer classifies supported payload edits by `send` or `receive`. Reports preserve native evidence. Set `payloadAnalyzer=none` for 0.6.0 classifications.

@@ -1,7 +1,8 @@
 # AsyncAPI for Nx
 
-Validate and lint AsyncAPI 3.0.0 event contracts, bundle their local references into
-one YAML file, and generate Go or Java models for your services.
+Validate, lint and bundle AsyncAPI 3.0.0 event contracts. Check changes
+against a Git commit or a saved bundle, and generate Go or Java models
+for your services.
 
 ## Create your first event contract
 
@@ -222,7 +223,9 @@ pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE"
 
 Run the governance target independently of `nx affected` so removed projects are
 still checked. Governance checks both inventories and compares the contents of
-explicitly renamed contracts. For a rename, set `renames` in the AsyncAPI plugin's
+explicitly renamed contracts. In 0.8.0, both Git checks also review the
+effective analyzer and tracked override rules. The inventory check covers
+managed contracts outside the affected set. For a rename, set `renames` in the AsyncAPI plugin's
 `options.breaking` in `nx.json`, mapping the historical name to the current name.
 Keep that mapping one-to-one. If the project name is unchanged, the comparison
 reads the entry declared in the historical project automatically. Use
@@ -295,10 +298,17 @@ entry declared by the historical project. Remove CLI `policy.mode` and
 
 Protect the CI configuration, comparison SHA and selector so a change under
 review cannot choose its own policy. Control task selection, tool versions,
-native diff rules in `overrideFile`, the payload analyzer and lint rules
-separately. Continue running the independent deletion check.
+and lint rules separately. A change to the effective analyzer (including a
+CLI switch) or tracked override rules can block a Git check even in warning
+mode. See [compatibility settings review](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-governance.md).
 
 ### Message and operation compatibility
+
+In 0.8.0, the default analyzer remains `builtin`. A check that passed in
+0.7.0 can now fail when a sender adds an event, a receiver tightens a
+constraint, or an operation changes its reply contract. Use
+[shadow mode](#preview-semantic-decisions-in-shadow-mode) to inspect the
+proposed decisions alongside the active results.
 
 Upgrading from 0.6.0? The default `breaking.payloadAnalyzer=builtin` can
 change the result of a check without any change to your policy. If you
@@ -320,7 +330,8 @@ removing one breaks a receiver. Reordering a selection or switching to an
 equivalent selection is compatible when the reference targets establish
 identity. A matched action reversal or channel address change is breaking.
 The analyzer keeps native evidence and applies the compatibility policy to
-the reconciled result.
+the reconciled result. For Kafka keys and AMQP destinations, see
+[which bindings are checked](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-bindings.md).
 
 An operation's reply selects its declared messages or all messages on its
 reply channel. The analyzer checks reply headers and payloads in the
@@ -336,17 +347,18 @@ require review when the lookup cannot be established. Editing a correlation
 ID description or making an inherited encoding explicit preserves the
 effective contract.
 
-The built-in analyzer supports a subset of the AsyncAPI 3.0.0 Schema Object
-and explicit JSON Schema Draft 07 payloads. It compares scalar constants and
+The built-in analyzer checks a [subset of schema constraints](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-schema.md)
+for AsyncAPI 3.0.0 Schema Objects and explicit
+[JSON Schema Draft 07 payloads](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-formats.md). It compares scalar constants and
 enums, type unions, numeric bounds and multiples, string lengths, array and
 object cardinality, homogeneous items, property schemas, and supported
 compositions. Schema annotations are documentation. A data property named
 `description` follows ordinary property rules.
 
-See the [AsyncAPI 3.0.0 rule catalog](../../docs/asyncapi/coverage/3.0.0.md)
+See the [AsyncAPI 3.0.0 rule catalog](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi/coverage/3.0.0.md)
 for per-field coverage, toolkit rule IDs and limits on dialects, recursive
 references, traits and protocol bindings. The
-[upgrade guide](../../docs/asyncapi/upgrade.md) covers changes since v0.7.0.
+[upgrade guide](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi/upgrade.md) covers changes since v0.7.0.
 
 | Change from baseline to current                                  | `send`     | `receive`  |
 | ---------------------------------------------------------------- | ---------- | ---------- |
@@ -356,37 +368,40 @@ references, traits and protocol bindings. The
 | Add optional `note: string` to an open object                    | Compatible | Breaking   |
 | Add optional `note: string` to an object closed in both versions | Breaking   | Compatible |
 
-Each row assumes a single change to an otherwise unconstrained example.
+These are semantic verdicts for one change at a time. A native break
+that conflicts with a compatible verdict still requires review.
 An open object already accepts `{"note": 42}`. A receiver that now requires
 `note` to be a string when present would reject that previously valid input.
 
 When the analyzer cannot resolve a material change for a matched use, the
 change requires review unless the native diff already reports a break.
-Uncertain operation or message matches and edits outside the analyzer's
-coverage keep their native classification. The plugin follows local JSON
+An ambiguous message selection can require review. Unrelated native edits
+retain their own classifications. The plugin follows local JSON
 Pointer `$ref` chains in each revision's bundle through operations, channels,
 messages and payload schemas. It tracks aliases at nested property, item,
 additional-property and composition positions. The
 operation's reference identifies the selected channel or message key even
 when several keys resolve to the same object. An older flattened bundle can
-still be compared. Material changes to ambiguous selections and header uses require review.
+still be compared. Missing evidence for a changed header can require review.
 Other component edits retain their native classification when the analyzer
 cannot establish a relationship to a selected message.
 
 Set `payloadAnalyzer` in the workspace plugin's `options.breaking`, in a
 project's `metadata.asyncapi.breaking`, or with the executor option. Project
-settings override the workspace and a CLI value overrides both. Use
-`none` for the native-only classification behavior from 0.6.0. To see which
-findings change, run both commands against the same fetched commit and
-compare `classification`, `classificationSource`, `nativeEdits` and
-`semanticResult`. Review newly reported breaks and review findings before
-switching your workspace default to `builtin`. You can keep the native-only
-setting for a specific project while migrating the workspace.
+settings override the workspace and a CLI value overrides both. Select
+`none` for native content classifications. Both modes validate the
+inputs. With a saved bundle and current policy, run each command separately
+and compare `classification`, `classificationSource`, `nativeEdits` and
+`semanticResult`. Replace the example path with your saved baseline.
 
 ```sh
-pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=none --format=json
-pnpm nx run order-events:breaking --against="$NX_BASE" --payloadAnalyzer=builtin --format=json
+pnpm nx run order-events:breaking --baselineFile=artifacts/order-events.yaml --policy.source=current --payloadAnalyzer=none --format=json
+pnpm nx run order-events:breaking --baselineFile=artifacts/order-events.yaml --policy.source=current --payloadAnalyzer=builtin --format=json
 ```
+
+For Git comparisons, changing the analyzer from the baseline setting can
+produce a separate `payload-analyzer-changed` finding. To inspect a proposal
+while keeping the active analyzer, use `--shadow=true` on its own.
 
 This registration uses the migration switch as a workspace default.
 
@@ -458,7 +473,7 @@ changes for verified renames only.
 
 The active findings, overrides, status, decision and task exit still follow the
 normal comparison. Each JSON `shadow` row includes both the active findings
-associated with a schema change and the proposed semantic classification and
+associated with a change and the proposed semantic classification and
 policy action. The analyzer compares matched payload uses independently of
 native edits, even when a native decision is conclusive or the edit is absent.
 An empty `native` list means no matching native edit. A native `non-breaking`
@@ -470,7 +485,7 @@ inputs and execution failures fail the task without a completed preview.
 
 ### Compatibility reports
 
-Use the [JSON report contract](../../docs/asyncapi/report-contract.md) for
+Use the [JSON report contract](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi/report-contract.md) for
 stable field meanings and archived comparisons.
 
 ```sh
@@ -481,12 +496,16 @@ Nx affected selection chooses which projects run, while `against` sets the
 comparison baseline. In a report, `status` describes what the comparison
 detected and `decision` describes the final policy outcome. Use `success`
 to obtain the matching Nx result. Findings include the effective `classification`, its `classificationSource`,
-and the policy `action`. The original native edit remains available in
+and the policy `action`. When a native edit exists, look for
 `nativeClassification`, `nativeAction`, `path`, and its available `before` and
 `after` values. Findings that reconcile aliases also list the original
-edits in `nativeEdits`. Semantic findings include the analyzer name and
-version, rule ID, operation, direction, and schema-relative path. Reports
-include the baseline, current revision, effective policy and native
+edits in `nativeEdits`. For schema findings, check the rule ID, operation, direction and
+schema-relative path. Supported breaks can include a
+[validated example](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-examples.md)
+in `counterexample`. If the analyzer cannot validate an example, the
+decision still applies.
+
+Reports include the baseline, current revision, effective policy and native
 comparison engine. The policy includes its selected `source`. With baseline
 policy, `policyOrigin` records the commit, historical project when present,
 and whether each field came from the project, workspace or defaults. A verified
