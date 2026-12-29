@@ -248,3 +248,95 @@ it('requires review if a wide payload obscures an identifier scope the parser ex
     { path: '', result: 'unknown', coveredPaths: [] },
   ]);
 });
+
+it.each([
+  [
+    'string',
+    [{ path: '/properties/detail/properties/code/$id', result: 'compatible' }],
+  ],
+  [
+    'integer',
+    [
+      {
+        path: '/properties/detail/properties/code/type',
+        result: 'incompatible',
+      },
+      { path: '/properties/detail/properties/code/$id', result: 'compatible' },
+    ],
+  ],
+] as const)(
+  'compares an unused identifier inside a referenced component when code becomes %s',
+  (type, expected) => {
+    function revision(id: string, type: string) {
+      const result = bundle(undefined, 'string');
+      const detail = {
+        type: 'object',
+        properties: { code: { $id: id, type } },
+      };
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: { ...detail, 'x-parser-schema-id': 'Detail' },
+      });
+      Object.assign(result.references.components.schemas, { Detail: detail });
+      return result;
+    }
+
+    const { observations } = observePayloadChanges(
+      revision('https://example.org/v1/code', 'string'),
+      revision('https://example.org/v2/code', type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject(expected);
+  },
+);
+
+it('compares an unused component identifier when the original pointer still selects the same component', () => {
+  function revision(id: string) {
+    const result = bundle(undefined, 'string');
+    const detail = { $id: id, type: 'string' };
+    Object.assign(result.document.components.schemas.Order.properties, {
+      detail: { ...detail, 'x-parser-schema-id': 'Detail' },
+    });
+    Object.assign(result.references.components.schemas, { Detail: detail });
+    return result;
+  }
+
+  const { observations } = observePayloadChanges(
+    revision('https://example.org/v1/detail'),
+    revision('https://example.org/v2/detail'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/detail/$id', result: 'compatible' },
+  ]);
+});
+
+it('keeps a type break past the scope budget with a stable identifier and reference', () => {
+  const siblings = Object.fromEntries(
+    Array.from({ length: 8191 }, (_, index) => [
+      'field' + index,
+      { type: 'string' },
+    ]),
+  );
+  function revision(type: string) {
+    return bundle('https://example.org/order', type, (code, detail) => ({
+      code,
+      detail,
+      ...siblings,
+    }));
+  }
+
+  const { observations } = observePayloadChanges(
+    revision('string'),
+    revision('integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/code/type', result: 'incompatible' },
+  ]);
+});

@@ -248,6 +248,7 @@ export function matchPayloadUses(
         return {
           before: originalSchema(references.before, prior),
           after: originalSchema(references.after, current),
+          documents: references,
         };
       },
       representationPath(path: string) {

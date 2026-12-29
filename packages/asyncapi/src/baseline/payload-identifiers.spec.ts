@@ -253,3 +253,60 @@ it('keeps a sibling reference in review after its absolute target identifier cha
     }),
   ).toEqual([expect.objectContaining({ result: 'unknown', coveredPaths: [] })]);
 });
+
+it.each([8190, 8191])(
+  'preserves a type break with %i unchanged sibling fields',
+  (count) => {
+    const siblings = Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        'field' + index,
+        { type: 'string' },
+      ]),
+    );
+    const payload = (type: string) => ({
+      type: 'object',
+      properties: { code: { type }, ...siblings },
+    });
+
+    expect(
+      builtinPayloadAnalyzer.analyze({
+        before: payload('string'),
+        after: payload('integer'),
+        direction: 'receive',
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        path: '/properties/code/type',
+        result: 'incompatible',
+      }),
+    ]);
+  },
+);
+
+it('preserves an independent type break beside a shared schema subtree', () => {
+  let branch: Record<string, unknown> = { type: 'string' };
+  for (let depth = 0; depth < 12; depth++) {
+    branch = {
+      type: 'object',
+      properties: { left: branch, right: branch },
+    };
+  }
+  const payload = (type: string) => ({
+    $id: 'https://example.org/event',
+    type: 'object',
+    properties: { code: { type }, branch },
+  });
+
+  expect(
+    builtinPayloadAnalyzer.analyze({
+      before: payload('string'),
+      after: payload('integer'),
+      direction: 'receive',
+    }),
+  ).toEqual([
+    expect.objectContaining({
+      path: '/properties/code/type',
+      result: 'incompatible',
+    }),
+  ]);
+});

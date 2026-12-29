@@ -6,6 +6,7 @@ import { range } from './schema/length';
 import {
   mayHaveIdentifierReferences,
   resolveIdentifierReferences,
+  type OriginalSchemas,
 } from './schema/identifier';
 import {
   additionalSchema,
@@ -40,7 +41,7 @@ export interface PayloadInput {
   after: unknown;
   schemaFormat?: string;
   direction: PayloadDirection;
-  originalSchemas?: { before: unknown; after: unknown };
+  originalSchemas?: OriginalSchemas;
 }
 
 export interface PayloadFinding {

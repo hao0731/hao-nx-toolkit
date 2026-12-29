@@ -1,4 +1,9 @@
 import { pointer } from '../pointer';
+import {
+  localPointer,
+  referenceValue,
+  type PayloadReferenceDocuments,
+} from '../payload-references';
 
 type Schema = Record<string, unknown>;
 
@@ -47,10 +52,32 @@ function* children(
 }
 
 type Identifier = { value: unknown; uri?: string };
-type Reference = { value: unknown; uri?: string; relative: boolean };
+type Reference = {
+  value: unknown;
+  uri?: string;
+  relative: boolean;
+  targetInspected: boolean;
+};
 type SchemaPosition = { schema: Schema; path: string; base?: string };
 
-function referenceKeywords(value: unknown) {
+export interface OriginalSchemas {
+  before: unknown;
+  after: unknown;
+  documents?: PayloadReferenceDocuments;
+}
+
+function componentSchema(document: Schema | undefined, ref: unknown) {
+  if (!document || typeof ref !== 'string') return undefined;
+  const path = localPointer(ref);
+  // A top-level component has no containing Schema Object whose identifier
+  // could affect the base of references inside the component.
+  if (path?.length !== 3 || path[0] !== 'components' || path[1] !== 'schemas')
+    return undefined;
+  const schema = record(referenceValue(document, path));
+  return schema && !Object.hasOwn(schema, '$ref') ? schema : undefined;
+}
+
+function referenceKeywords(value: unknown, document?: Schema) {
   const identifiers = new Map<string, Identifier>();
   const references = new Map<string, Reference>();
   let remaining = maxSchemaNodes;
@@ -74,11 +101,16 @@ function referenceKeywords(value: unknown) {
     const { schema, path } = entry;
     if (Object.hasOwn(schema, '$ref')) {
       const absolute = identifierUri(schema.$ref);
+      const target = componentSchema(document, schema.$ref);
+      const targetInspected = !!target && !active.has(target);
       references.set(path, {
         value: schema.$ref,
         uri: absolute ?? identifierUri(schema.$ref, entry.base),
         relative: absolute === undefined,
+        targetInspected,
       });
+      if (targetInspected && !enqueue(target, path))
+        return { identifiers, references, complete: false };
       continue;
     }
     active.add(schema);
@@ -111,7 +143,8 @@ function indexReferences(
     ReadonlyMap<string, Reference>,
   ])[],
 ) {
-  const paths = new Set<string>();
+  const uninspected = new Set<string>();
+  let hasReferences = false;
   const relativeScopes = new Set<string>();
   const uris = new Set<string>();
   const resources = new Set<string>();
@@ -124,7 +157,8 @@ function indexReferences(
       [after, before],
     ] as const) {
       for (const [path, ref] of current) {
-        paths.add(path);
+        hasReferences = true;
+        if (!ref.targetInspected) uninspected.add(path);
         if (ref.uri) {
           uris.add(ref.uri);
           resources.add(ref.uri.split('#', 1)[0]);
@@ -141,6 +175,9 @@ function indexReferences(
         // when an outer identifier changes.
         if (ref.relative && (!ref.uri || ref.uri !== other.get(path)?.uri)) {
           for (const scope of schemaScopes(path)) {
+            // A target's own identifier has no bearing on how the incoming
+            // reference was resolved in its containing schema.
+            if (scope === path) continue;
             if (relativeScopes.has(scope)) break;
             relativeScopes.add(scope);
           }
@@ -165,12 +202,12 @@ function indexReferences(
   // Identifiers in a parser-expanded component may enclose reference
   // keywords that are unavailable at the original use site.
   const coveredPaths = new Map<string, boolean>();
-  function isExpanded(path: string): boolean {
+  function mayHideReferences(path: string): boolean {
     const unchecked: string[] = [];
     let covered = false;
     for (const scope of schemaScopes(path)) {
       const cached = coveredPaths.get(scope);
-      if (paths.has(scope) || cached !== undefined) {
+      if (uninspected.has(scope) || cached !== undefined) {
         covered = cached ?? true;
         break;
       }
@@ -180,23 +217,125 @@ function indexReferences(
     return covered;
   }
 
-  return { hasReferences: paths.size > 0, relativeScopes, mayName, isExpanded };
+  return { hasReferences, relativeScopes, mayName, mayHideReferences };
+}
+
+// The scope analysis counts occurrences. An existence check only needs to
+// visit each input object once, even when the parser shares schema objects.
+function keywordPresence(value: unknown, document?: Schema) {
+  const seen = new WeakSet<Schema>();
+  const pending: Schema[] = [];
+  let identifier = false;
+  let reference = false;
+
+  function enqueue(value: unknown) {
+    const schema = record(value);
+    if (!schema || seen.has(schema)) return;
+    seen.add(schema);
+    pending.push(schema);
+  }
+
+  enqueue(value);
+  for (let schema = pending.pop(); schema; schema = pending.pop()) {
+    if (Object.hasOwn(schema, '$ref')) {
+      reference = true;
+      enqueue(componentSchema(document, schema.$ref));
+    } else {
+      if (Object.hasOwn(schema, '$id')) identifier = true;
+      for (const child of children(schema)) enqueue(child.value);
+    }
+    if (identifier && reference) break;
+  }
+  return { identifier, reference };
+}
+
+// A shape-preserving edit can prove its identifier scopes unchanged even
+// when there are too many schema occurrences to index by path. Only accept
+// a one-to-one mapping of schema objects, so shared children cost one visit.
+function identifiersUnchanged(
+  before: unknown,
+  after: unknown,
+  documents?: PayloadReferenceDocuments,
+): boolean {
+  const priorPairs = new WeakMap<Schema, Schema>();
+  const currentPairs = new WeakMap<Schema, Schema>();
+  const pending: [unknown, unknown][] = [[before, after]];
+  for (let pair = pending.pop(); pair; pair = pending.pop()) {
+    const left = record(pair[0]);
+    const right = record(pair[1]);
+    if (!left || !right) {
+      if (left !== right) return false;
+      continue;
+    }
+    const matched = priorPairs.get(left);
+    if (matched === right) continue;
+    if (matched || currentPairs.has(right)) return false;
+    priorPairs.set(left, right);
+    currentPairs.set(right, left);
+
+    if (Object.hasOwn(left, '$ref') || Object.hasOwn(right, '$ref')) {
+      if (left.$ref !== right.$ref) return false;
+      if (documents) {
+        const prior = componentSchema(documents.before, left.$ref);
+        const current = componentSchema(documents.after, right.$ref);
+        if (!prior || !current) return false;
+        pending.push([prior, current]);
+      }
+      continue;
+    }
+    if (left.$id !== right.$id) return false;
+    const schemas = (node: Schema) =>
+      new Map(
+        Array.from(children(node))
+          .filter(({ value }) => record(value))
+          .map(
+            ({ key, member, value }) =>
+              [
+                pointer(key) + (member === undefined ? '' : pointer(member)),
+                value,
+              ] as const,
+          ),
+      );
+    const prior = schemas(left);
+    const current = schemas(right);
+    if (prior.size !== current.size) return false;
+    for (const [path, value] of prior) pending.push([value, current.get(path)]);
+  }
+  return true;
 }
 
 export function mayHaveIdentifierReferences(
   before: unknown,
   after: unknown,
-  originals?: { before: unknown; after: unknown },
+  originals?: OriginalSchemas,
 ) {
   const pairs = [
     [referenceKeywords(before), referenceKeywords(after)] as const,
   ];
   if (originals)
     pairs.push([
-      referenceKeywords(originals.before),
-      referenceKeywords(originals.after),
+      referenceKeywords(originals.before, originals.documents?.before),
+      referenceKeywords(originals.after, originals.documents?.after),
     ]);
-  if (pairs.some((pair) => pair.some(({ complete }) => !complete))) return true;
+  if (pairs.some((pair) => pair.some(({ complete }) => !complete))) {
+    const keywords = [
+      keywordPresence(before),
+      keywordPresence(after),
+      keywordPresence(originals?.before, originals?.documents?.before),
+      keywordPresence(originals?.after, originals?.documents?.after),
+    ];
+    return (
+      keywords.some(({ identifier }) => identifier) &&
+      keywords.some(({ reference }) => reference) &&
+      (!identifiersUnchanged(before, after) ||
+        (!!originals &&
+          !identifiersUnchanged(
+            originals.before,
+            originals.after,
+            originals.documents,
+          )))
+    );
+  }
   const refs = indexReferences(
     pairs.map(([prior, current]) => [prior.references, current.references]),
   );
@@ -217,7 +356,7 @@ export function mayHaveIdentifierReferences(
         refs.relativeScopes.has(path) ||
         refs.mayName(oldId) ||
         refs.mayName(newId) ||
-        refs.isExpanded(path)
+        refs.mayHideReferences(path)
       )
         return true;
     }
