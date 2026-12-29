@@ -16,6 +16,13 @@ function record(value: unknown): Schema | undefined {
     : undefined;
 }
 
+function definesIdentifier(schema: Schema): boolean {
+  // Empty URI references inherit the existing resource and name no fragment.
+  return (
+    Object.hasOwn(schema, '$id') && schema.$id !== '' && schema.$id !== '#'
+  );
+}
+
 const singleSchemas = [
   'additionalItems',
   'additionalProperties',
@@ -52,7 +59,11 @@ function* children(
   }
 }
 
-type Identifier = { value: unknown; uri?: string };
+type Identifier = {
+  value: unknown;
+  uri?: string;
+  unresolvedBase?: readonly string[];
+};
 type Reference = {
   occurrence: string;
   value: unknown;
@@ -124,7 +135,7 @@ function nestedSchema(
   const inheritedIds: string[] = [];
   for (let index = rootLength; schema && index < path.length;) {
     if (Object.hasOwn(schema, '$ref')) return undefined;
-    if (Object.hasOwn(schema, '$id')) {
+    if (definesIdentifier(schema)) {
       if (typeof schema.$id !== 'string') return undefined;
       inheritedIds.push(schema.$id);
       base = identifierUri(schema.$id, base);
@@ -151,7 +162,13 @@ function nestedSchema(
   return {
     schema,
     ...(inheritedIds.length && {
-      inherited: { value: JSON.stringify(inheritedIds), uri: base },
+      inherited: {
+        value: JSON.stringify(inheritedIds),
+        uri: base,
+        ...(base === undefined && {
+          unresolvedBase: inheritedIds.map(resourcePart).filter(Boolean),
+        }),
+      },
     }),
   };
 }
@@ -239,7 +256,7 @@ function referenceKeywords(
     active.add(schema);
     pending.push({ leave: schema });
     let base = entry.base;
-    if (Object.hasOwn(schema, '$id')) {
+    if (definesIdentifier(schema)) {
       base = identifierUri(schema.$id, base);
       identifiers.set(path, {
         value:
@@ -247,6 +264,16 @@ function referenceKeywords(
             ? JSON.stringify([inherited.value, schema.$id])
             : schema.$id,
         uri: base,
+        ...(base === undefined &&
+          inherited &&
+          typeof schema.$id === 'string' && {
+            unresolvedBase: [
+              ...(inherited.unresolvedBase ?? [
+                resourcePart(inherited.uri ?? ''),
+              ]),
+              resourcePart(schema.$id),
+            ].filter(Boolean),
+          }),
       });
     } else if (inherited) {
       identifiers.set(path, inherited);
@@ -291,6 +318,7 @@ function indexReferences(
   const resources = new Set<string>();
   let unresolvedResource = false;
   const unresolvedFragments = new Set<string>();
+  const fragments = new Set<string>();
 
   for (const [before, after] of pairs) {
     for (const [current, other] of [
@@ -300,6 +328,10 @@ function indexReferences(
       for (const [path, ref] of current) {
         hasReferences = true;
         if (!ref.targetInspected) uninspected.add(ref.occurrence);
+        if (typeof ref.value === 'string') {
+          const fragment = referenceFragment(ref.value);
+          if (fragment) fragments.add(fragment);
+        }
         if (ref.uri) {
           uris.add(ref.uri);
           resources.add(ref.uri.split('#', 1)[0]);
@@ -342,6 +374,14 @@ function indexReferences(
 
   function mayName(id: Identifier | undefined): boolean {
     if (!id) return false;
+    // When the base is unknown, a plain-name identifier can only
+    // be selected by a reference carrying the same fragment.
+    if (
+      !id.uri &&
+      typeof id.value === 'string' &&
+      /^#[a-z][a-z0-9._:-]*$/i.test(id.value)
+    )
+      return fragments.has(id.value.slice(1));
     if (unresolvedResource) return true;
     if (unresolvedFragments.size) {
       if (typeof id.value !== 'string') return true;
@@ -352,7 +392,7 @@ function indexReferences(
     }
     if (!id.uri) return uris.size > 0;
     // A fragment reference can select a subschema of a named resource.
-    return uris.has(id.uri) || resources.has(id.uri.replace(/#$/, ''));
+    return uris.has(id.uri) || resources.has(id.uri);
   }
 
   // Identifiers in a parser-expanded component may enclose reference
@@ -403,7 +443,7 @@ function keywordPresence(
       identifier ||= target?.inherited !== undefined;
       enqueue(target?.schema);
     } else {
-      if (Object.hasOwn(schema, '$id')) identifier = true;
+      if (definesIdentifier(schema)) identifier = true;
       for (const child of children(schema)) enqueue(child.value);
     }
     if (identifier && reference) break;
@@ -450,7 +490,9 @@ function identifiersUnchanged(
       }
       continue;
     }
-    if (left.$id !== right.$id) return false;
+    const leftId = definesIdentifier(left) ? left.$id : undefined;
+    const rightId = definesIdentifier(right) ? right.$id : undefined;
+    if (leftId !== rightId) return false;
     const schemas = (node: Schema) =>
       new Map(
         Array.from(children(node))
@@ -469,6 +511,30 @@ function identifiersUnchanged(
     for (const [path, value] of prior) pending.push([value, current.get(path)]);
   }
   return true;
+}
+
+function resourcePart(value: string) {
+  return value.split('#', 1)[0];
+}
+
+function changesReferenceBase(before?: Identifier, after?: Identifier) {
+  const beforeValue = before ? before.value : '';
+  const afterValue = after ? after.value : '';
+  if (typeof beforeValue !== 'string' || typeof afterValue !== 'string')
+    return true;
+  // A fragment-only identifier and an omitted identifier both inherit the
+  // resource URI for outgoing references. Named references are checked apart.
+  if (!resourcePart(beforeValue) && !resourcePart(afterValue)) return false;
+  const beforeBase =
+    before?.unresolvedBase ??
+    [resourcePart(before?.uri ?? beforeValue)].filter(Boolean);
+  const afterBase =
+    after?.unresolvedBase ??
+    [resourcePart(after?.uri ?? afterValue)].filter(Boolean);
+  return (
+    beforeBase.length !== afterBase.length ||
+    beforeBase.some((part, index) => part !== afterBase[index])
+  );
 }
 
 export function mayHaveIdentifierReferences(
@@ -546,7 +612,7 @@ export function mayHaveIdentifierReferences(
       )
         continue;
       if (
-        refs.relativeScopes.has(path) ||
+        (refs.relativeScopes.has(path) && changesReferenceBase(oldId, newId)) ||
         refs.mayName(oldId) ||
         refs.mayName(newId) ||
         refs.mayHideReferences(path)
@@ -560,13 +626,15 @@ export function mayHaveIdentifierReferences(
 function identifierUri(value: unknown, base?: string) {
   if (
     typeof value !== 'string' ||
-    !value ||
     /[^a-z\d\-._~:/?#[\]@!$&'()*+,;=%]|%(?![\da-f]{2})/i.test(value)
   ) {
     return undefined;
   }
   try {
-    return new URL(value, base).href;
+    const uri = new URL(value, base);
+    // A trailing empty fragment identifies the same resource as no fragment.
+    if (!uri.hash) uri.hash = '';
+    return uri.href;
   } catch {
     return undefined;
   }
@@ -593,7 +661,7 @@ export function resolveIdentifierReferences(
   function index(node: Schema, inherited?: string, depth = 0): boolean {
     if (depth >= 48 || bases.size >= maxSchemaNodes) return false;
     const ref = Object.hasOwn(node, '$ref');
-    const namesResource = !ref && Object.hasOwn(node, '$id');
+    const namesResource = !ref && definesIdentifier(node);
     const base = namesResource ? identifierUri(node.$id, inherited) : inherited;
     if (namesResource && base === undefined) return false;
     if (bases.has(node)) return bases.get(node) === base;

@@ -736,3 +736,165 @@ it('retains a separate type break with two unchanged nested alias scopes', () =>
     { path: '/properties/detail/properties/code/$id', result: 'compatible' },
   ]);
 });
+
+it.each(['string', 'integer'] as const)(
+  'compares a plain-name identifier beside a reference with its own base when code becomes %s',
+  (type) => {
+    const revision = (id: string, type: string) =>
+      bundle(undefined, type, (code, detail) => ({
+        code: { ...code, $id: id },
+        scoped: {
+          $id: 'https://example.org/stable',
+          type: 'object',
+          properties: { detail },
+        },
+      }));
+    const { observations } = observePayloadChanges(
+      revision('#code1', 'string'),
+      revision('#code2', type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      ...(type === 'string'
+        ? []
+        : [{ path: '/properties/code/type', result: 'incompatible' }]),
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each(['string', 'integer'] as const)(
+  'compares a plain-name identifier enclosing a pointer when code becomes %s',
+  (type) => {
+    const { observations } = observePayloadChanges(
+      bundle('#code1', 'string'),
+      bundle('#code2', type),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      ...(type === 'string'
+        ? []
+        : [{ path: '/properties/code/type', result: 'incompatible' }]),
+      { path: '/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each([
+  [undefined, ''],
+  ['', undefined],
+  ['#', ''],
+] as const)(
+  'compares empty identifier spellings %j and %j beside a reference with its own base',
+  (before, after) => {
+    const revision = (id: string | undefined, type: string) =>
+      bundle(undefined, type, (code, detail) => ({
+        code: { ...code, ...(id === undefined ? {} : { $id: id }) },
+        scoped: {
+          $id: 'https://example.org/stable',
+          type: 'object',
+          properties: { detail },
+        },
+      }));
+    const { observations } = observePayloadChanges(
+      revision(before, 'string'),
+      revision(after, 'integer'),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '/properties/code/type', result: 'incompatible' },
+      { path: '/properties/code/$id', result: 'compatible' },
+    ]);
+  },
+);
+
+it.each([
+  [
+    'relative inherited resources',
+    '#container',
+    '#container',
+    'v1/container.json',
+    'v2/container.json',
+    undefined,
+  ],
+  [
+    'opaque inherited resources',
+    'urn:v1',
+    'urn:v2',
+    undefined,
+    undefined,
+    'nested.json',
+  ],
+])(
+  'flags a possible redirect in a nested target with %s',
+  (
+    _name,
+    beforeResource,
+    afterResource,
+    beforeRelative,
+    afterRelative,
+    targetId,
+  ) => {
+    function revision(containerId: string, parentId: string | undefined) {
+      const result = bundle(undefined, 'string');
+      Object.assign(result.document.components.schemas.Order.properties, {
+        detail: { type: 'object', properties: { note: { type: 'string' } } },
+      });
+      Object.assign(result.references.components.schemas.Order.properties, {
+        detail: {
+          $ref: '#/components/schemas/Container/properties/parent/properties/contained',
+        },
+      });
+      Object.assign(result.references.components.schemas, {
+        Container: {
+          $id: containerId,
+          type: 'object',
+          properties: {
+            parent: {
+              ...(parentId === undefined ? {} : { $id: parentId }),
+              type: 'object',
+              properties: {
+                contained: {
+                  ...(targetId === undefined ? {} : { $id: targetId }),
+                  type: 'object',
+                  properties: { note: { $ref: '#/components/schemas/Detail' } },
+                },
+              },
+            },
+          },
+        },
+      });
+      return result;
+    }
+
+    const { observations } = observePayloadChanges(
+      revision(beforeResource, beforeRelative),
+      revision(afterResource, afterRelative),
+      builtinPayloadAnalyzer,
+      [],
+    );
+
+    expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+      { path: '', result: 'unknown', coveredPaths: [] },
+    ]);
+  },
+);
+
+it('preserves a type break when an absolute identifier gains an empty fragment', () => {
+  const { observations } = observePayloadChanges(
+    bundle('https://example.org/order', 'string'),
+    bundle('https://example.org/order#', 'integer'),
+    builtinPayloadAnalyzer,
+    [],
+  );
+  expect(observations.map(({ verdict }) => verdict)).toMatchObject([
+    { path: '/properties/code/type', result: 'incompatible' },
+    { path: '/$id', result: 'compatible' },
+  ]);
+});

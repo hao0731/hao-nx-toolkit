@@ -52,6 +52,8 @@ it('recognizes Draft 07 widening with stable root and nested identifiers', () =>
 });
 
 it.each([
+  [undefined, ''],
+  ['', undefined],
   [undefined, 'https://example.org/event'],
   ['https://example.org/event', undefined],
   ['https://example.org/event', 'https://example.org/event-v2'],
