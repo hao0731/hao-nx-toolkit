@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-12-29)
 
 - Check messages and headers per operation, including replies in the opposite direction. Detect changes to channel addresses, encodings, correlation IDs, Kafka keys and AMQP destinations.
 - Compare supported schema constraints and compositions. Reports retain native edits and include validated counterexamples for supported breaks. Unresolved changes can require review.

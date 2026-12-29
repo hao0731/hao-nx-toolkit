@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-12-29)
 
 - Existing Buf rules, generation settings and breaking policies continue to work without changes.
 

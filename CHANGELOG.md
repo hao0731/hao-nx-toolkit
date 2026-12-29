@@ -1,4 +1,4 @@
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-12-29)
 
 - **AsyncAPI** — Check selected messages, headers, replies, schema constraints and supported bindings in the direction each operation uses them. A change that passed in 0.7.0 can now fail. Use `--shadow=true` to inspect how the analyzer reached its proposal.
 - **AsyncAPI in CI** — Git comparisons flag changes to the active analyzer and tracked override rules even in warning mode. Use a saved bundle to compare content under different settings.

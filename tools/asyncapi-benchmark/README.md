@@ -67,12 +67,12 @@ The following results use corpus `asyncapi-v3-compatibility-1` with fingerprint 
 
 Both versions agreed across the three baseline modes. Repeating v0.7.0 produced identical classifications and policy decisions. Neither version provided shadow evidence. v0.6.0 also lacked a payload analyzer, and it made no compatible claims for the independent validator to sample. In v0.7.0, the isolated sender selection expansion is an incorrect pass in each mode. Replaying integer `0` validates against the expanded selection and fails against the baseline object schema. The audit also captures an independent `{}` witness for an incompatible added receive header requirement. That case remains blocked for review because of other findings, which is why its semantic witness does not count as an incorrect pass.
 
-## 0.8.0 candidate results
+## 0.8.0 results
 
-These results use the local `@hao-nx-toolkit/asyncapi@0.8.0` archive with
+These results use the verified `@hao-nx-toolkit/asyncapi@0.8.0` archive with
 SHA-256 `237713031d7a3acac4c665bc14af358c8d11217d857e4b03ccd5b3c10bae2e6f`.
 The corpus fingerprint and three baseline modes match the published
-reference run. The candidate used Nx 24.0.0, Node.js 24.14.1, npm 11.11.0,
+reference run. The 0.8.0 run used Nx 24.0.0, Node.js 24.14.1, npm 11.11.0,
 Git 2.50.1 (Apple Git-155) and Spectral 6.17.1.
 
 | Cohort or direction | Confirmed breaks | False alarms | Incorrect passes | Automatic decisions |           Reviews |
