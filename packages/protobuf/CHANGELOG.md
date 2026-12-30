@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0
+## 0.9.0 (2026-12-30)
 
 - Keep your current Buf configuration, generation settings and compatibility policy. No migration is required.
 
