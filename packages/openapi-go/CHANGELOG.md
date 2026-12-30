@@ -1,6 +1,6 @@
 # OpenAPI Go changelog
 
-## 0.9.0
+## 0.9.0 (2026-12-30)
 
 - Upgrade with `@hao-nx-toolkit/openapi@0.9.0`. The adapter requires Core `^0.9.0`. Existing generation settings still apply.
 

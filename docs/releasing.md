@@ -49,6 +49,18 @@ For future releases, use `pnpm pack` for all six packages so the published expor
 
 After publication, check each package against the public registry. For example, run `npm view @hao-nx-toolkit/openapi dist-tags time --json --registry=https://registry.npmjs.org/`. Use the version's own timestamp in `time`, converted to Asia/Taipei. Update the [compatibility table](../README.md#nx-version-compatibility), release notes and changelogs for the packages released. Keep older entries tied to their publication dates.
 
+## 0.9.0 release
+
+All six plugins were published to npm on **2026-12-30 (Asia/Taipei)**.
+The registry downloads and the [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.9.0)
+archives matched the files from [`02b6aff`](https://github.com/hao0731/hao-nx-toolkit/commit/02b6affcff8cfcaf80d151d78244587f1a8dcedb)
+byte for byte. [PR #56](https://github.com/hao0731/hao-nx-toolkit/pull/56)
+records the SHA-256 checksums. The [release checks](https://github.com/hao0731/hao-nx-toolkit/actions/runs/52635831340)
+passed on Linux with Nx 23.2.0, 23.2.1, 23.3.0 and 24.0.0, on Windows with npm
+and in both Protobuf Docker jobs. A fresh npm installation on macOS arm64
+with Nx 24.0.0 and strict peer checks passed the
+[upgrade guide](./releases/0.9.0.md) examples in both directions.
+
 ## 0.8.0 release
 
 All six plugins were published to npm on **2026-12-29 (Asia/Taipei)**. Registry downloads matched the SHA-256 checksums in [PR #50](https://github.com/hao0731/hao-nx-toolkit/pull/50) and the archives from commit [f4cb4f0](https://github.com/hao0731/hao-nx-toolkit/commit/f4cb4f01cf93abc0efa2369bc4ff4f4b07d43da9) byte for byte. See the [upgrade guide](./releases/0.8.0.md) and [GitHub Release](https://github.com/hao0731/hao-nx-toolkit/releases/tag/v0.8.0).

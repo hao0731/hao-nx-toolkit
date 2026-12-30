@@ -1,4 +1,4 @@
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-30)
 
 - **AsyncAPI** — Keep schema identifiers required by lint. A type break can now be detected with a stable `$id` or alongside a required array with disjoint scalar `oneOf` alternatives.
 - **AsyncAPI in CI** — Choose whether `lint-policy-unverifiable` blocks both Git checks. The default remains `fail`. Detected lint policy changes still block CI.
