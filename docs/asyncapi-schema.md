@@ -10,15 +10,24 @@ Simultaneous scalar and size changes are reported per keyword. Each result accou
 
 - An `allOf` intersection must be representable using supported constraints. An object key is checked against each branch’s own property map and additional property rules.
 - An `anyOf` is the union of the branch values. Reordering and provably redundant branches are compatible. If coverage depends on a combination of branches beyond the supported comparisons, the change requires review.
-- A supported `oneOf` uses object branches with required, mutually exclusive tag values. A discriminator name or an optional tag cannot establish that exactly one branch accepts a value.
+- To compare changes to a `oneOf` directly, use object branches with required, mutually exclusive tag values. A discriminator name or an optional tag alone cannot establish that exactly one branch accepts a value.
 
-When checking whether a source object can contain a changed property, the
-analyzer can establish that a required sibling array has valid items when
-its `oneOf` branches have disjoint scalar types and meet the array bounds.
-If the sibling can be omitted or the array can be empty, an item value is
-unnecessary. Object size constraints can force an otherwise optional
-property to be present. A necessary sibling that remains unresolved can
-still prevent proof of a break.
+## Can another property hide a type change?
+
+Suppose `code` changes from a string to an integer and a required `list`
+must contain at least one item. If each item must match exactly one of
+`string` or `integer`, then `["hello"]` satisfies the list in both versions.
+That is enough to show the break at `/properties/code/type` without
+comparing every possible list. See the [complete payload](./releases/0.9.0.md#check-a-payload-with-required-fields).
+
+An optional list can be omitted and a list with `minItems: 0` can be empty
+unless other constraints prevent it. For example, `minProperties: 2` forces
+both properties to exist in a closed object with only `code` and `list`.
+If a required list needs a nonempty value and both `oneOf` branches accept
+exactly the same strings, no item matches exactly one branch. The type
+change alone cannot demonstrate a break in that case.
+
+## When does a schema change need review?
 
 Changes involving `pattern`, `format`, `not`, `if`, `then`, or `else` can require review when the analyzer cannot establish their effect on containment. A description edit with unchanged pattern and format restrictions produces no additional review. Recursive references, unsupported interactions, and exceeded traversal or composition limits can also prevent a proof. The analyzer reports these cases for review and retains proven findings on unaffected paths.
 
@@ -28,21 +37,19 @@ references. A recursion that prevents proof yields
 `@asyncapi/bundler@1.1.1` can reject circular references during input
 preparation, before semantic analysis can run.
 
-A valid `$id` without an effect on references does not introduce a
-validation constraint. The analyzer can retain type and constraint findings
-for schemas with identifiers, including identifier-only edits that leave
-validation unchanged. A reference elsewhere in the payload can keep its
-original target when the known URI components rule out a match to an edited
-identifier. URI comparison treats an empty fragment as equivalent to no
-fragment and normalizes escapes for unreserved characters. The analyzer inspects
-local pointer aliases and nested schema targets in the original bundle. It
-compares the effective resource at each reference hop, including when the
-parser expands both revisions to the same schema. It can compare normalized
-relative paths even when the document URI is unknown. When an identifier edit
-can redirect a reference, the Draft 07 comparison can evaluate targets named
-by URI within the supplied schema. The change requires review if the analyzer
-cannot establish the targets, including when it reaches the reference
-traversal limit. Invalid references still fail input validation.
+### Can I keep the `$id` required by my linter?
+
+Yes. Keep valid identifiers on the root schema and its subschemas. For
+example, changing `code` from `integer` to `number` still widens the input
+accepted by a receiver. Adding, removing or renaming an identifier is
+semantically compatible when it leaves validation unchanged.
+
+Check references before renaming an identifier. Changing a base URI can
+redirect a relative `$ref` inside that schema, and a reference elsewhere
+can use the identifier to select it. The Draft 07 comparison can check
+targets named in the supplied schema. If a target might change and the
+effect is unclear, expect a review. An unresolved local JSON Pointer in
+a saved bundle fails input validation.
 
 ## Partial overrides
 
@@ -52,4 +59,4 @@ An explicit override applies to the paths it covers for the affected operation. 
 
 The JSON report identifies the affected use with `operation`, `messageName`, and `direction`. The `schemaPath` is a JSON Pointer relative to the matched payload. An empty pointer refers to the entire payload. The `message` explains why the analyzer could not establish compatibility. The text report includes the same context for reading findings in CI.
 
-A valid unresolved comparison has severity `review-required`. It fails by default and warns when `unclassified=warn`. Invalid input, such as a bundle containing an unresolved local pointer, fails validation before semantic comparison.
+If the native diff already identifies a break, an unresolved semantic result alone does not remove it. An unclassified content finding has severity `review-required` and fails by default. Set `policy.unclassified=warn` to allow that finding to warn. Check the [decision table](../packages/asyncapi/README.md#message-and-operation-compatibility) for conflicts, overrides and other outcomes.

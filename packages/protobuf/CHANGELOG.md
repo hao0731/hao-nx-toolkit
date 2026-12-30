@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Keep your current Buf configuration, generation settings and compatibility policy. No migration is required.
+
 ## 0.8.0 (2026-12-29)
 
 - Existing Buf rules, generation settings and breaking policies continue to work without changes.

@@ -122,9 +122,10 @@ Known contract dependencies remain visible when targets conflict. Set distinct
 target names in `nx.json` and give each generator a separate output directory.
 Spectral resolves extensions that cannot be enumerated when lint runs.
 
-Git compatibility and deletion checks request review if a local ruleset extension
-changes or its dependencies cannot be compared. Historical local extensions
-must be tracked in Git.
+Track the ruleset and its local extensions in Git. Changes to those files
+block both Git compatibility checks. If the files are unchanged but rely on
+modules or custom functions, you can [allow a warning](#compatibility-and-contract-inventory).
+This setting has no effect on the `lint` task.
 
 Consumers can import `resolveAsyncApiContract`, `createBundleDependency`, and
 `createBundleInput` from `@hao-nx-toolkit/asyncapi/devkit`. They describe the
@@ -223,7 +224,7 @@ pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE"
 
 Run the governance target independently of `nx affected` so removed projects are
 still checked. Governance checks both inventories and compares the contents of
-explicitly renamed contracts. In 0.8.0, both Git checks also review the
+explicitly renamed contracts. Both Git checks also review the
 effective analyzer and tracked override rules. The inventory check covers
 managed contracts outside the affected set. For a rename, set `renames` in the AsyncAPI plugin's
 `options.breaking` in `nx.json`, mapping the historical name to the current name.
@@ -246,9 +247,22 @@ Use only one of `against` and `baselineFile` at any one level. The default
 readable Git inventory that proves the contract is new and accounts for all
 removed names. Inventory removals and changes to scan scope, ignore rules or
 lint policy can block the task even in warning mode.
-Set `options.breaking.governance.lintPolicyUnverifiable` to `warn` in the
-workspace plugin registration to allow an unchanged ruleset with unverifiable
-dependencies to warn in both Git checks.
+
+If your only blocker is `lint-policy-unverifiable`, you can keep the finding
+as a warning in `breaking` and `check-deletions`. In the AsyncAPI plugin's
+existing `options.breaking` in `nx.json`, add the following field alongside
+your other settings.
+
+```json
+{
+  "governance": { "lintPolicyUnverifiable": "warn" }
+}
+```
+
+The default is `fail`. Both Git checks use the **current workspace** setting
+even with `policy.source=baseline`. The option applies only to unchanged
+lint rulesets with dependencies the checks cannot verify. Changed rules,
+invalid inputs and other blocking findings still fail the task.
 See [lint policy governance](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/asyncapi-governance.md#warn-when-a-lint-policy-cannot-be-verified).
 
 The default `policy.mode=enforce` fails on breaking findings and
@@ -287,7 +301,8 @@ pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.so
 pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline
 ```
 
-Baseline mode reads the contract inventory and policy from the same resolved
+Baseline mode reads the contract inventory and the content policy fields
+`mode` and `unclassified` from the same resolved
 Git commit as the comparison documents. Each field inherits from that
 historical project, then its historical workspace registration, then plugin
 defaults. This also applies to a project moved to another directory and to a
@@ -308,11 +323,17 @@ mode. See [compatibility settings review](https://github.com/hao0731/hao-nx-tool
 
 ### Message and operation compatibility
 
-In 0.8.0, the default analyzer remains `builtin`. A check that passed in
-0.7.0 can now fail when a sender adds an event, a receiver tightens a
-constraint, or an operation changes its reply contract. Use
-[shadow mode](#preview-semantic-decisions-in-shadow-mode) to inspect the
-proposed decisions alongside the active results.
+The default analyzer is `builtin`. Upgrading from 0.8.0? Keep the `$id`
+values your lint rules require. A valid identifier that leaves reference
+targets unchanged no longer hides a type change. An edit that can redirect
+a `$ref` still needs review if the targets cannot be determined.
+
+For example, changing `code` from a string to an integer breaks both
+directions, even if the payload requires a nonempty `list` whose items
+must match exactly one of `string` or `integer`. The list can contain
+`["hello"]` in both revisions. See the [0.9.0 upgrade guide](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/releases/0.9.0.md)
+for the complete example and the [shadow mode](#preview-semantic-decisions-in-shadow-mode)
+instructions to inspect proposed decisions alongside active results.
 
 Upgrading from 0.6.0? The default `breaking.payloadAnalyzer=builtin` can
 change the result of a check without any change to your policy. If you
@@ -366,7 +387,7 @@ references, traits and protocol bindings. The
 
 | Change from baseline to current                                  | `send`     | `receive`  |
 | ---------------------------------------------------------------- | ---------- | ---------- |
-| Change `id` from string to integer                               | Breaking   | Breaking   |
+| Change a data property `id` from string to integer               | Breaking   | Breaking   |
 | Add a value to a string enum                                     | Breaking   | Compatible |
 | Make an existing optional property required                      | Compatible | Breaking   |
 | Add optional `note: string` to an open object                    | Compatible | Breaking   |
@@ -440,7 +461,7 @@ verified renames use the same reconciliation. Policy applies to the resulting
 classification and determines whether it passes, warns or fails.
 
 To treat address edits as non-breaking, save the following JSON as
-`diff-rules.json` beside the contract's entry file and set
+`diff-rules.json` in the contract project root and set
 `"overrideFile": "diff-rules.json"` inside `metadata.asyncapi.breaking`. Project paths resolve from the project root.
 Workspace and CLI paths resolve from the workspace root. For declared
 renames, governance reads the effective override of the current project.

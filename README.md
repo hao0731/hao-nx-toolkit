@@ -2,7 +2,7 @@
 
 Add API checks, code generation, or dependency rules to an existing Nx workspace. Install only the plugins you need from npm.
 
-**New in 0.8.0** — [See which AsyncAPI changes can affect CI and how to preview them](./docs/releases/0.8.0.md).
+**Preparing for 0.9.0?** [See how AsyncAPI checks schemas with `$id` and when a lint policy can warn in CI](./docs/releases/0.9.0.md).
 
 ## Choose a plugin
 
@@ -39,7 +39,7 @@ Prefer a disposable workspace? The [runnable examples](./examples/README.md) can
 
 For the HTTP example, [install oasdiff](./docs/contracts-tools.md#install-the-go-tools). Once the contract exists on `origin/main`, run `pnpm nx run shipping-api:breaking --against=origin/main`. For a new contract, [save a bundle before your first edit](./packages/openapi/README.md#compare-with-a-baseline).
 
-To check a change to an internal API whose consumers deploy with it, try `--policy.mode=warn`. This keeps breaking findings in the report and lets the task succeed with a warning. The default is `enforce`.
+To check a change to an internal API whose consumers deploy with it, try `--policy.mode=warn`. A content break alone then produces a warning and the task succeeds. The default is `enforce`.
 
 To keep the exception on one contract, set `"policy": { "mode": "warn" }` inside its `metadata.<protocol>.breaking` in `project.json`. With the default `policy.source=current`, CLI settings take precedence over project settings, then the plugin's `options.breaking` defaults in `nx.json`. Choose the native rules separately.
 
@@ -60,7 +60,9 @@ pnpm nx affected -t breaking --against="$NX_BASE" --policy.source=baseline --for
   '--reportFile=dist/reports/{protocol}/{projectName}.json'
 ```
 
-The Git baseline supplies `policy.mode` and, for AsyncAPI, `policy.unclassified`. In 0.8.0, AsyncAPI Git comparisons also flag changes to the effective analyzer and tracked override rules. These [settings reviews](./docs/asyncapi-governance.md) can block a task even in warning mode. Protect task selection, tool versions and comparison rules separately. Use `current` with a standalone `baselineFile` or a CLI mode override.
+The Git baseline supplies `policy.mode` and, for AsyncAPI, `policy.unclassified`. Use `current` with a standalone `baselineFile` or a CLI mode override.
+
+AsyncAPI Git checks can still block changes to the analyzer, tracked override rules or lint policy. Starting in 0.9.0, you can [allow a warning for an unverifiable lint dependency](./docs/asyncapi-governance.md#warn-when-a-lint-policy-cannot-be-verified). Both checks read that option from the current `nx.json`, even with baseline policy. Protect changes to that file, task selection, tool versions and comparison rules in CI.
 
 Read `status` for what changed, `decision` for the policy outcome and `success` for the task result. Warning mode still fails on invalid inputs, tool errors, missing required baselines or failed report writes. Unexplained deletions still fail the inventory check.
 

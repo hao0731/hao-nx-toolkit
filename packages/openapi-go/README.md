@@ -6,7 +6,7 @@ Generate Go clients, models, and Chi, standard HTTP, or Echo v5 servers from Ope
 
 Start at the root of a workspace with stable Nx `^23.2.0 || ^24.0.0`. Install Go and put `gofmt` and [oapi-codegen 2.9.0](https://github.com/hao0731/hao-nx-toolkit/blob/main/docs/contracts-tools.md#install-the-go-tools) on `PATH`. With npm, replace `pnpm nx` with `npx nx`.
 
-Install matching releases of OpenAPI and OpenAPI Go. The 0.8.0 adapter requires `@hao-nx-toolkit/openapi@^0.8.0`. Upgrade both packages together if you use an earlier release. If you already have an OpenAPI contract project, skip the contract generator and substitute your project name for `shipping-api`.
+Install matching releases of OpenAPI and OpenAPI Go. The 0.9.0 adapter requires `@hao-nx-toolkit/openapi@^0.9.0`. Upgrade both packages together if you use an earlier release. If you already have an OpenAPI contract project, skip the contract generator and substitute your project name for `shipping-api`.
 
 ```sh
 pnpm nx add @hao-nx-toolkit/openapi

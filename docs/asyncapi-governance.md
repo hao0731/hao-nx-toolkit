@@ -1,18 +1,20 @@
 # Review AsyncAPI compatibility settings
 
-In 0.8.0, set `NX_BASE` to a trusted, fetched commit. Enable governance once
+Use a trusted, fetched commit for `NX_BASE`. This example assumes you have
+already fetched `origin/main`. Enable governance once
 with `pnpm nx g @hao-nx-toolkit/asyncapi:init --governance` and commit the
 generated project. Run both Git compatibility checks in CI. The independent governance target
 checks every managed contract, including projects outside the affected set.
 
 ```sh
-pnpm nx affected -t breaking --against="$NX_BASE"
-pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE"
+export NX_BASE="$(git rev-parse origin/main)"
+pnpm nx run asyncapi-governance:check-deletions --against="$NX_BASE" --policy.source=baseline
+pnpm nx affected -t breaking --base="$NX_BASE" --against="$NX_BASE" --policy.source=baseline
 ```
 
 Both targets compare effective settings with the pinned commit for projects
-that are present in both revisions, including verified renames. The workspace
-plugin supplies defaults and project metadata takes precedence. A runtime
+that are present in both revisions, including verified renames. For analyzer selection and override rules, workspace settings
+supply defaults and project metadata takes precedence. A runtime
 `payloadAnalyzer` selection takes precedence over both. Changing the active
 analyzer or adding, removing, or changing a persisted native override rule
 requires review even when the content policies warn.
@@ -31,11 +33,15 @@ bundle compared with `--baselineFile` uses current settings.
 
 ## Warn when a lint policy cannot be verified
 
-Both Git checks fail by default when comparable Spectral ruleset files are
-unchanged but the ruleset has dependencies the checks cannot compare. To keep
-this review visible while allowing CI to proceed, add
-`options.breaking.governance.lintPolicyUnverifiable` to the AsyncAPI plugin
-registration in the current `nx.json`.
+A Spectral ruleset can extend an npm module or load custom functions.
+Even if the tracked files are identical, Git cannot establish that these
+dependencies behave the same way. By default, `lint-policy-unverifiable`
+blocks both `breaking` and `check-deletions`. Changing `policy.mode` or
+`policy.unclassified` does not relax this check.
+
+Starting in 0.9.0, merge the following setting into your **existing**
+AsyncAPI registration in `nx.json` to keep this review as a warning.
+Preserve your other plugins, options and inclusion filters.
 
 ```json
 {
@@ -58,6 +64,10 @@ the report has `status=review-required`, `decision=warn` and `success=true`.
 The setting applies independently of the content policy, including
 `policy.source=baseline`. Detected ruleset changes, inventory failures and
 missing or malformed required local ruleset files still fail the task.
+
+To restore blocking, remove the option or set it to `"fail"`. The option
+does not affect `lint` or a saved-bundle comparison. Review changes to
+`nx.json` in protected CI because the baseline does not pin this exception.
 
 Protect the CI workflow and its baseline selection separately. Apply your
 review controls to changes to the workflow, tool declarations, and lockfile.

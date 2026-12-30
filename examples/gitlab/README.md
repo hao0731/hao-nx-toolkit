@@ -11,11 +11,17 @@ OpenAPI checks the inventory there and applies the policy in `breaking`.
 For a standalone `baselineFile`, use `--policy.source=current` on `breaking`.
 Keep the independent Git inventory check.
 
-With AsyncAPI 0.8.0, the Git checks also compare the effective analyzer
+Since AsyncAPI 0.8.0, the Git checks also compare the effective analyzer
 and tracked override rules. A change to these settings can fail the job
 even if content findings only warn. Review the
 [compatibility settings](../../docs/asyncapi-governance.md) before changing
 the job or a contract’s configuration.
+
+From 0.9.0, protect changes to the AsyncAPI plugin registration in
+`nx.json` as well. Both Git checks read `breaking.governance.lintPolicyUnverifiable`
+from the current registration's `options`, even with `--policy.source=baseline`.
+The default is `fail`. Choose `warn` only if you accept a review without
+blocking CI when unchanged lint rules depend on code the checks cannot compare.
 
 ## OpenAPI
 
